@@ -1,6 +1,7 @@
 /** Portable data for the shared print preview. No Yjs state or editable source is published. */
 import type { ExportMetadata, ExportPage, PageRenderOptions } from './interfaces';
 import { isBlockVisible, isComponentVisible, visibleWorksheetPages } from './utils/visibility';
+import type { PreparedPrintMath } from './preparedPrintMath';
 
 export const PRINT_RUNTIME_FILES = [
     'exe_print/runtime.js',
@@ -20,8 +21,8 @@ export interface PrintPackage {
     translations: Record<string, string>;
     i18n: string;
     navLabels?: PageRenderOptions['navLabels'];
-    /** Whether the package carries MathJax: the preview never loads it otherwise. */
-    mathJax?: boolean;
+    /** Formula-bearing exercises and headings prepared by the exporting environment. */
+    math?: PreparedPrintMath;
 }
 
 /** A separate, read-only snapshot; hidden ancestors, blocks and components never reach it. */

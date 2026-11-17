@@ -17,10 +17,6 @@ vi.mock('../../../src/shared/export/exporters/printActivityModes', () => ({
     listInteractiveActivities: () => [{ id: 'activity', type: 'guess', pageTitle: 'Home', blockTitle: 'Riddle', supported: true }],
     hasTeacherOnlyContent: () => true,
 }));
-vi.mock('../common/LatexPreRenderer.js', () => ({ default: {
-    hasLatex: html => html.includes('formula'), preRender: vi.fn(async html => ({ html, success: true })),
-    preRenderDataGameLatex: vi.fn(async html => ({ html, success: true })),
-} }));
 vi.mock('../common/MoleculeCapture.js', () => ({ default: { capture: vi.fn(async () => 'data:image/png;base64,capture') } }));
 import { createExportedPrintPreview, PREPARATION_TIMEOUT_MS } from './exportedPrintPreview.js';
 
@@ -33,12 +29,11 @@ describe('exported print preview adapter', () => {
         document.getElementById('opener').focus();
         preview = createExportedPrintPreview({ metadata: { title: 'Course' }, pages: [],
             translations: { 'Print preview': 'Vista previa' }, assetPaths: [['image', 'figure.png']], themeFiles: ['style.css'],
-            materialIcons: [], i18n: '', navLabels: { licenseLabel: 'Licencia' }, mathJax: true }, 'https://example.test/html/course/');
+            materialIcons: [], i18n: '', navLabels: { licenseLabel: 'Licencia' } }, 'https://example.test/html/course/');
     });
     afterEach(() => { preview.destroy(); vi.restoreAllMocks(); vi.useRealTimers(); delete window.MathJax; });
 
     it.each([
-        ['preRenderLatex', 'formula'],
         ['captureMolecule', {}],
     ])('bounds stalled %s loading, rejects incomplete output and permits retry', async (hook, input) => {
         vi.useFakeTimers();
@@ -67,31 +62,10 @@ describe('exported print preview adapter', () => {
         expect(new URL(append.mock.calls[1][0].src).searchParams.get('exe-print-attempt')).toBe('2');
     });
 
-    it('bounds MathJax startup after script load and retries with a fresh runtime', async () => {
-        vi.useFakeTimers();
-        vi.spyOn(console, 'error').mockImplementation(() => {});
-        window.MathJax = { config: { startup: { typeset: false } }, tex2svgPromise: vi.fn(),
-            startup: { promise: new Promise(() => {}) } };
-        doubles.document.mockImplementation(async options => {
-            await options.preRenderLatex('formula');
-            return { success: true, html: '<html><body>Formula</body></html>' };
-        });
-        const pending = preview.open();
-        await vi.advanceTimersByTimeAsync(PREPARATION_TIMEOUT_MS);
-        await pending;
-        expect(preview.controller.loadingEl.textContent).toContain('Print resources did not finish loading');
-        vi.spyOn(document.head, 'append').mockImplementation(script => {
-            window.MathJax = { tex2svgPromise: vi.fn(), startup: { promise: Promise.resolve() } };
-            queueMicrotask(() => script.onload());
-        });
-        await preview.open();
-        expect(preview.controller.ready).toBe(true);
-    });
-
     it.each(['close', 'options'])('cancels stalled loading on %s and ignores late completion before retry', async action => {
         vi.useFakeTimers();
         doubles.document.mockImplementation(async options => {
-            await options.preRenderLatex('formula');
+            await options.captureMolecule({});
             return { success: true, html: '<html><body>Current</body></html>' };
         });
         const append = vi.spyOn(document.head, 'append').mockImplementation(() => {});
@@ -127,6 +101,25 @@ describe('exported print preview adapter', () => {
         await preview.open();
         expect(preview.controller.ready).toBe(true);
         expect(append).toHaveBeenCalledTimes(2);
+    });
+
+    it('draws deferred server molecules while reusing prepared formulas in both layouts', async () => {
+        preview.destroy();
+        const placeholder = 'data:image/gif;base64,placeholder';
+        const formula = '<span class="exe-math-rendered"><svg></svg><math><mi>x</mi></math></span>';
+        const activity = { activity: { ideviceType: '3dmol', title: 'Molecule', items: [],
+            preRenderedBody: `<ol><li class="worksheet-item"><div>${formula}</div><figure><img src="${placeholder}"></figure></li></ol>` }, omissions: [] };
+        preview = createExportedPrintPreview({ metadata: {}, pages: [], translations: {}, assetPaths: [], themeFiles: [], materialIcons: [],
+            math: { formulas: [], molecules: [[placeholder, { modelData: 'model' }]], activities: { activity: { document: activity, worksheet: activity } } },
+        }, 'https://example.test/course/');
+        const append = vi.spyOn(document.head, 'append').mockImplementation(script => queueMicrotask(() => script.onload()));
+        await preview.open();
+        const prepared = doubles.document.mock.calls[0][0].activities.preparedActivities.activity;
+        expect(prepared.document.activity.preRenderedBody).toContain(formula);
+        expect(prepared.document.activity.preRenderedBody).toContain('data:image/png;base64,capture');
+        expect(prepared.worksheet.activity.preRenderedBody).not.toContain(placeholder);
+        expect(append).toHaveBeenCalledOnce();
+        expect(append.mock.calls[0][0].src).toContain('3Dmol-min.js');
     });
 
     it('uses the shared shell and defaults, supports mode changes and returns focus on close', async () => {
@@ -194,50 +187,34 @@ describe('exported print preview adapter', () => {
         await hooks.preRenderLatex('ordinary text');
         expect(loaded).toEqual([]);
         await hooks.preRenderLatex('formula');
-        await hooks.preRenderDataGameLatex('DataGame');
         await hooks.captureMolecule({});
         expect(loaded).toEqual([
-            'https://example.test/html/course/libs/exe_math/tex-mml-svg.js',
             'https://example.test/html/course/idevices/3dmol/3Dmol-min.js',
         ]);
         // Diagrams arrive pre-rendered by the export: there is no hook to load a library for them.
         expect(hooks.preRenderMermaid).toBeUndefined();
     });
 
-    it('never loads MathJax from a package that does not carry it', async () => {
+    it('uses prepared SVG and MathML without loading or changing an existing MathJax runtime', async () => {
         preview.destroy();
-        preview = createExportedPrintPreview({ metadata: { title: 'No maths' }, pages: [], translations: {},
-            assetPaths: [], themeFiles: [], materialIcons: [], i18n: '', mathJax: false }, 'https://example.test/course/');
-        await preview.open();
-        const hooks = doubles.document.mock.calls.at(-1)[0];
+        const formula = '\\(x^2\\)';
+        const rendered = '<span class="exe-math-rendered"><svg></svg><math><mi>x</mi></math></span>';
+        const activities = { activity: { document: { activity: null, omissions: [] }, worksheet: { activity: null, omissions: [] } } };
+        preview = createExportedPrintPreview({ metadata: { title: `Course ${formula}` }, pages: [], translations: {},
+            assetPaths: [], themeFiles: [], materialIcons: [], i18n: '', math: { formulas: [[formula, rendered]], activities } },
+            'https://example.test/course/', { 'content/resources/rabbit.svg': 'blob:rabbit' });
+        const math = window.MathJax = { startup: { promise: new Promise(() => {}) } };
         const append = vi.spyOn(document.head, 'append');
-        await expect(hooks.preRenderLatex('formula')).resolves.toEqual({ html: 'formula', success: true });
-        await expect(hooks.preRenderDataGameLatex('DataGame')).resolves.toEqual({ html: 'DataGame', success: true });
-        expect(append).not.toHaveBeenCalled();
-        expect(window.MathJax).toBeUndefined();
-        expect(preview.controller.ready).toBe(true);
-    });
-
-    it('loads math extensions from the blob map and keeps assets local', async () => {
-        preview.destroy();
-        preview = createExportedPrintPreview({ metadata: { title: 'Blob course' }, pages: [], translations: {},
-            assetPaths: [], themeFiles: [], materialIcons: [], i18n: '', mathJax: true }, 'https://example.test/blob-course/', {
-            'libs/exe_math/tex-mml-svg.js': 'blob:math-engine',
-            'libs/exe_math/input/tex/extensions/color.js': 'blob:math-color',
-            'content/resources/rabbit.svg': 'blob:rabbit',
-        });
         await preview.open();
         const hooks = doubles.document.mock.calls.at(-1)[0];
-        const loaded = [];
-        vi.spyOn(document.head, 'append').mockImplementation(script => {
-            loaded.push(script.src);
-            queueMicrotask(() => script.onload());
-        });
-        await hooks.preRenderLatex('formula');
-        expect(window.MathJax.startup.typeset).toBe(false);
-        await window.MathJax.loader.require('https://example.test/blob-course/libs/exe_math/input/tex/extensions/color.js');
-        expect(loaded).toEqual(['blob:math-engine', 'blob:math-color']);
-        expect(hooks.resolveResourceUrls('<img src="{{context_path}}/content/resources/rabbit.svg">')).toBe('<img src="blob:rabbit">');
+        expect((await hooks.preRenderLatex(`<h1>1. Course ${formula}</h1>`)).html).toBe(`<h1>1. Course ${rendered}</h1>`);
+        expect(hooks.activities.preparedActivities).toBe(activities);
+        expect(hooks.preRenderDataGameLatex).toBeUndefined();
+        await preview.controller.generateIdevicesWorksheet();
+        expect(doubles.worksheet.mock.calls.at(-1)[0].preparedActivities).toBe(activities);
+        expect(append).not.toHaveBeenCalled();
+        expect(window.MathJax).toBe(math);
+        expect(hooks.resolveResourceUrls('<img src="content/resources/rabbit.svg">')).toBe('<img src="blob:rabbit">');
     });
 
     it('boots the standalone entry, supports reopening and retains the UI in the back-forward cache', async () => {

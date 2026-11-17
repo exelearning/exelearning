@@ -4,7 +4,7 @@ import { PrintPreviewExporter } from '../../../src/shared/export/exporters/Print
 import { WorksheetExporter } from '../../../src/shared/export/exporters/WorksheetExporter';
 import { listInteractiveActivities, hasTeacherOnlyContent } from '../../../src/shared/export/exporters/printActivityModes';
 import { resolvePrintResourceUrls } from '../../../src/shared/export/printPackage';
-import LatexPreRenderer from '../common/LatexPreRenderer.js';
+import { renderPreparedPrintText, resolvePreparedPrintMolecules } from '../../../src/shared/export/preparedPrintMath';
 import MoleculeCapture from '../common/MoleculeCapture.js';
 
 export const PREPARATION_TIMEOUT_MS = 25000;
@@ -79,48 +79,10 @@ export function createExportedPrintPreview(data, root, resourceUrls = {}) {
         fetchLibraryFiles: async () => new Map(),
         fetchI18nFile: async () => data.i18n,
     };
-    const math = async signal => {
-        const url = resourceUrl('libs/exe_math/tex-mml-svg.js');
-        const config = window.MathJax?.config || window.MathJax || {};
-        try {
-            if (!window.MathJax?.tex2svgPromise) {
-                config.startup = { ...config.startup, typeset: false };
-                config.loader = {
-                    ...config.loader,
-                    paths: { ...config.loader?.paths, mathjax: new URL('libs/exe_math', root).href, fonts: '[mathjax]/fonts' },
-                    // Blob previews have no directory for extensions and dynamic font ranges.
-                    // MathJax's loader supports a custom require returning a Promise.
-                    require: url => {
-                        const absolute = new URL(url, root).href;
-                        const path = absolute.startsWith(root) ? absolute.slice(root.length) : null;
-                        return loadScript(resourceUrls[path] || absolute);
-                    },
-                };
-                window.MathJax = config;
-                await duringPreparation(() => loadScript(url), signal);
-            }
-            await duringPreparation(() => window.MathJax?.startup?.promise, signal);
-        } catch (error) {
-            // A failed startup promise stays rejected/pending in MathJax. Retain
-            // its configuration, not that runtime, so the next attempt can start.
-            scripts.get(url)?.script.remove();
-            scripts.delete(url);
-            window.MathJax = config;
-            throw error;
-        }
-    };
-    // The export packages MathJax only when the printed content can have formulas, and
-    // pre-renders the Mermaid diagrams, so neither library is loaded otherwise.
+    // Printing only inserts formulas already prepared during export; it never loads MathJax.
     const hooks = signal => ({
         resolveResourceUrls,
-        preRenderLatex: async html => {
-            if (data.mathJax && LatexPreRenderer.hasLatex(html)) await math(signal);
-            return LatexPreRenderer.preRender(html);
-        },
-        preRenderDataGameLatex: async html => {
-            if (data.mathJax && /DataGame/i.test(html)) await math(signal);
-            return LatexPreRenderer.preRenderDataGameLatex(html);
-        },
+        preRenderLatex: async html => renderPreparedPrintText(html, data.math?.formulas),
         captureMolecule: async view => {
             await loadScript(resourceUrl('idevices/3dmol/3Dmol-min.js'));
             return MoleculeCapture.capture(view);
@@ -136,7 +98,7 @@ export function createExportedPrintPreview(data, root, resourceUrls = {}) {
         signal.addEventListener('abort', cancelLoads, { once: true });
         const timer = setTimeout(() => controller.abort(new Error('PRINT_RESOURCES_TIMEOUT')), PREPARATION_TIMEOUT_MS);
         const preparationHooks = hooks(signal);
-        for (const key of ['preRenderLatex', 'preRenderDataGameLatex', 'captureMolecule']) {
+        for (const key of ['preRenderLatex', 'captureMolecule']) {
             const hook = preparationHooks[key];
             preparationHooks[key] = async (...args) => {
                 try {
@@ -149,7 +111,11 @@ export function createExportedPrintPreview(data, root, resourceUrls = {}) {
         }
         let result;
         try {
-            result = await render({ ...options, ...preparationHooks });
+            const preparedActivities = await resolvePreparedPrintMolecules(
+                data.math, preparationHooks.captureMolecule,
+                options.activities?.mode === 'omit' ? [] : options.activities?.selectedActivities ?? options.selectedActivities,
+            );
+            result = await render({ ...options, ...preparationHooks, preparedActivities });
             // Exporters can recover from individual rendering errors. A cancelled
             // or incomplete resource load must still prevent publishing this result.
             signal.throwIfAborted();
@@ -175,7 +141,7 @@ export function createExportedPrintPreview(data, root, resourceUrls = {}) {
         hasTeacherOnlyContent: () => hasTeacherOnlyContent(data.pages),
         cancelGeneration,
         generateDocument: options => generate(options, prepared => new PrintPreviewExporter(documentModel, resources).generatePreview({
-            ...prepared, assetExportPathMap: assetPaths, materialIconDataUris: new Map(data.materialIcons), navLabels: data.navLabels,
+            ...prepared, activities: prepared.activities && { ...prepared.activities, preparedActivities: prepared.preparedActivities }, assetExportPathMap: assetPaths, materialIconDataUris: new Map(data.materialIcons), navLabels: data.navLabels,
         })),
         generateWorksheet: options => generate(options, prepared => new WorksheetExporter(documentModel).generate(prepared)),
     });

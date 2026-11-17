@@ -52,6 +52,12 @@ describe('ServerLatexPreRenderer', () => {
     });
 
     describe('preRender', () => {
+        it('includes accessible MathML from the same compiled expression as its SVG', async () => {
+            const result = await new ServerLatexPreRenderer().preRender('<p>\\(\\frac{1}{2}\\)</p>');
+            expect(result.html).toContain('<svg');
+            expect(result.html).toContain('<math');
+            expect(result.html).toContain('<mfrac');
+        });
         it('should pre-render inline LaTeX to SVG', async () => {
             const html = '<p>The formula \\(x^2\\) is simple.</p>';
             const result = await renderer.preRender(html);

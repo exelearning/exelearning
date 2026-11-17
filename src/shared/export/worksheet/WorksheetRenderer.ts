@@ -2141,6 +2141,15 @@ function renderActivity(activity: PrintableActivity, labels: Required<WorksheetL
     let html = `<article class="worksheet-activity" data-idevice="${escapeText(activity.ideviceType)}">`;
     html += renderActivityHeading(activity);
 
+    html += activity.preRenderedBody ?? renderActivityBody(activity, labels);
+    return html + '</article>';
+}
+
+/** Render after adaptation/sanitization, before formula pre-rendering or the contextual heading. */
+export function renderActivityBody(activity: PrintableActivity, labels: WorksheetLabels = {}): string {
+    const text = resolveWorksheetLabels(labels);
+    let html = '';
+
     if (activity.instructions) {
         html += `<div class="worksheet-instructions">${activity.instructions}</div>`;
     }
@@ -2148,7 +2157,7 @@ function renderActivity(activity: PrintableActivity, labels: Required<WorksheetL
     // The shared answer space goes above the questions: on a crossword the grid is what the
     // student works in, and the clues below refer to its numbers.
     if (activity.board) {
-        html += renderBoard(activity.board, labels);
+        html += renderBoard(activity.board, text);
     }
 
     // A number tells one question from another, so a lone question does not need one. An explicit
@@ -2163,15 +2172,13 @@ function renderActivity(activity: PrintableActivity, labels: Required<WorksheetL
     // An activity whose whole exercise is its board, such as a matching one, has no questions.
     if (activity.items.length > 0) {
         html += activity.items.every(item => item.direction)
-            ? renderCluesByDirection(activity.items, labels, activity.clueHeadings)
+            ? renderCluesByDirection(activity.items, text, activity.clueHeadings)
             : `<ol class="${listClass}">${activity.items.map(renderItem).join('')}</ol>`;
     }
 
     if (activity.textAfter) {
         html += `<div class="worksheet-after">${activity.textAfter}</div>`;
     }
-
-    html += '</article>';
 
     return html;
 }

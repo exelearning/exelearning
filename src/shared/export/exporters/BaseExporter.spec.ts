@@ -1,3 +1,4 @@
+import { ServerLatexPreRenderer } from '../prerender/ServerLatexPreRenderer';
 /**
  * BaseExporter tests
  */
@@ -376,7 +377,7 @@ describe('BaseExporter', () => {
                     false,
                 );
                 const data = packageData(files);
-                expect(data.mathJax).toBe(false);
+                expect(data.math.activities).toEqual({});
                 expect(rendered).toEqual([
                     '<pre class="mermaid">graph LR; A-->B</pre>',
                     '<pre class="wide mermaid">graph TD</pre>',
@@ -471,12 +472,19 @@ describe('BaseExporter', () => {
                     [page([text('c', '<p>Text</p>')])],
                     { addMathJax: true },
                 ],
-            ])('packages MathJax when the formulas are in %s', async (_where, pages, meta) => {
-                const files = await exporter.testPrintPackage({ addPrintButton: true, ...meta }, pages);
-                expect(requested).toContain(MATH);
-                expect(files.has(`libs/${MATH}`)).toBe(true);
-                expect(packageData(files).mathJax).toBe(true);
-            });
+            ])(
+                'prepares formulas without packaging a print engine when they are in %s',
+                async (_where, pages, meta) => {
+                    const renderer = new ServerLatexPreRenderer();
+                    const files = await exporter.testPrintPackage({ addPrintButton: true, ...meta }, pages, {
+                        preRenderLatex: html => renderer.preRender(html),
+                        preRenderDataGameLatex: html => renderer.preRenderDataGameLatex(html),
+                    });
+                    expect(requested).not.toContain(MATH);
+                    expect(files.has(`libs/${MATH}`)).toBe(false);
+                    expect(packageData(files).math).toBeDefined();
+                },
+            );
         });
     });
 

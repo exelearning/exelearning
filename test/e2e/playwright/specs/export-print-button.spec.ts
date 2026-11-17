@@ -148,14 +148,33 @@ test.describe('Export print button project property (addPrintButton)', () => {
         const uuid = await createProject(page, 'Print preparation recovery');
         await gotoWorkarea(page, uuid);
         await waitForAppReady(page);
-        await page.evaluate(() => {
-            const bridge = (window as any).eXeLearning.app.project._yjsBridge;
-            bridge.documentManager.getMetadata().set('language', 'en');
-            const binding = bridge.structureBinding;
-            const node = binding.createPage('Formula');
-            const block = binding.createBlock(node.id, 'Formula');
-            binding.createComponent(node.id, block, 'text', { htmlContent: '<p>\\(x^2+1\\)</p>' });
-        });
+        await page.evaluate(
+            payload => {
+                const bridge = (window as any).eXeLearning.app.project._yjsBridge;
+                bridge.documentManager.getMetadata().set('language', 'en');
+                const binding = bridge.structureBinding;
+                const node = binding.createPage('Molecule');
+                const block = binding.createBlock(node.id, 'Molecule');
+                binding.createComponent(node.id, block, '3dmol', { htmlContent: payload });
+                // Exercise server-like export: formulas can be rendered here, WebGL pictures cannot.
+                (window as any).MoleculeCapture = { capture: async () => null };
+            },
+            `<div class="dmole-DataGame">${encryptDataGame(
+                JSON.stringify({
+                    activityMode: 'test',
+                    selectsGame: [
+                        {
+                            modelData: '1\nHydrogen\nH 0 0 0',
+                            modelFormat: 'xyz',
+                            quextion: 'Identify the atom \\(x^2\\)',
+                            options: ['H', 'O'],
+                            numberOptions: 2,
+                            typeSelect: 0,
+                        },
+                    ],
+                }),
+            )}</div>`,
+        );
         const files = await exportPackage(page, 'html5', true);
         const context = await browser.newContext();
         const exported = await context.newPage();
@@ -169,7 +188,7 @@ test.describe('Export print button project property (addPrintButton)', () => {
                 await route.fulfill({ status: 404 });
                 return;
             }
-            if (hold && name === 'libs/exe_math/tex-mml-svg.js') await new Promise<void>(resolve => held.push(resolve));
+            if (hold && name === 'idevices/3dmol/3Dmol-min.js') await new Promise<void>(resolve => held.push(resolve));
             const types: Record<string, string> = {
                 '.html': 'text/html',
                 '.js': 'text/javascript',
@@ -210,9 +229,13 @@ test.describe('Export print button project property (addPrintButton)', () => {
             hold = false;
             for (const release of held.splice(0)) release();
             await expect(exported.locator('.print-preview-print-btn')).toBeEnabled({ timeout: 30_000 });
-            await expect(exported.frameLocator('.print-preview-iframe').locator('.exe-math-rendered svg')).toHaveCount(
+            await expect(exported.frameLocator('.print-preview-iframe').locator('.worksheet-activity')).toContainText(
+                'Identify the atom',
+            );
+            await expect(exported.frameLocator('.print-preview-iframe').locator('.exe-math-rendered math')).toHaveCount(
                 1,
             );
+            expect(Object.keys(files).filter(name => name.startsWith('libs/exe_math/'))).toEqual([]);
             expect(missing).toEqual([]);
         } finally {
             hold = false;
@@ -333,7 +356,7 @@ test.describe('Export print button project property (addPrintButton)', () => {
         const files = await exportPackage(page, 'html5', true);
         expect(Object.keys(files).filter(name => /exe_math|mermaid\./.test(name))).toEqual([]);
         const data = new TextDecoder().decode(files['libs/exe_print/data.js']);
-        expect(data).toContain('"mathJax":false');
+        expect(data).not.toContain('"mathJax"');
         expect(data).toContain('exe-mermaid-rendered');
 
         const context = await browser.newContext();
@@ -445,7 +468,7 @@ test.describe('Export print button project property (addPrintButton)', () => {
         }
     });
 
-    test('packages MathJax when only a game holds a formula and prints that exercise rendered', async ({
+    test('pre-renders a game formula and prints it without a MathJax engine', async ({
         authenticatedPage: page,
         createProject,
         browser,
@@ -471,8 +494,8 @@ test.describe('Export print button project property (addPrintButton)', () => {
         }, game);
         const files = await exportPackage(page, 'html5', true);
         // The formula is only in the game's encrypted data, which the pages' own detection does not read.
-        expect(files['libs/exe_math/tex-mml-svg.js']).toBeDefined();
-        expect(new TextDecoder().decode(files['libs/exe_print/data.js'])).toContain('"mathJax":true');
+        expect(Object.keys(files).filter(name => name.startsWith('libs/exe_math/'))).toEqual([]);
+        expect(new TextDecoder().decode(files['libs/exe_print/data.js'])).toContain('preRenderedBody');
 
         const context = await browser.newContext();
         try {
@@ -484,8 +507,213 @@ test.describe('Export print button project property (addPrintButton)', () => {
             const exercise = frame.locator('.worksheet-activity');
             await expect(exercise).toContainText('when x is 3');
             await expect(exercise.locator('.exe-math-rendered svg')).toHaveCount(1);
+            await expect(exercise.locator('.exe-math-rendered math')).toHaveCount(1);
             await expect(exercise).not.toContainText('\\(x^2\\)');
-            expect(requested).toContain('libs/exe_math/tex-mml-svg.js');
+            expect(requested.filter(name => name.includes('exe_math'))).toEqual([]);
+        } finally {
+            await context.close();
+        }
+    });
+
+    test('preserves saved molecule pictures when preparing question formulas', async ({
+        authenticatedPage: page,
+        createProject,
+        browser,
+    }) => {
+        const uuid = await createProject(page, 'Print molecule formula');
+        await gotoWorkarea(page, uuid);
+        await waitForAppReady(page);
+        const game = `<div class="dmole-DataGame">${encryptDataGame(
+            JSON.stringify({
+                activityMode: 'test',
+                selectsGame: [
+                    {
+                        modelData: '1\nHydrogen\nH 0 0 0',
+                        modelFormat: 'xyz',
+                        quextion: 'Atom \\(x^2\\)',
+                        modelImage:
+                            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aPlsAAAAASUVORK5CYII=',
+                        typeSelect: 0,
+                        options: ['H', 'O'],
+                        numberOptions: 2,
+                    },
+                ],
+            }),
+        )}</div>`;
+        await page.evaluate(content => {
+            const app = (window as any).eXeLearning;
+            const bridge = app.app.project._yjsBridge;
+            bridge.documentManager.getMetadata().set('language', 'en');
+            const binding = bridge.structureBinding;
+            const node = binding.createPage('Molecule');
+            binding.createComponent(node.id, binding.createBlock(node.id, 'Molecule'), '3dmol', {
+                htmlContent: content,
+            });
+            // Export preserves an existing picture and never requires WebGL to prepare formulas.
+            (window as any).__capturePaths = [];
+            (window as any).MoleculeCapture = {
+                capture: async (_view: unknown, base: string) => {
+                    (window as any).__capturePaths.push(base);
+                    return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aPlsAAAAASUVORK5CYII=';
+                },
+            };
+        }, game);
+        const files = await exportPackage(page, 'html5', true);
+        const paths = await page.evaluate(() => (window as any).__capturePaths);
+        expect(paths).toEqual([]);
+        const context = await browser.newContext();
+        try {
+            const requested = await servePackage(context, 'https://print-molecule-formula.test', files);
+            const exported = await context.newPage();
+            await exported.goto('https://print-molecule-formula.test/course/print.html');
+            await expect(exported.locator('.print-preview-print-btn')).toBeEnabled({ timeout: 30_000 });
+            const exercise = exported.frameLocator('.print-preview-iframe').locator('.worksheet-activity');
+            await expect(exercise.locator('.exe-math-rendered math')).toHaveCount(1);
+            await expect(exercise.locator('img[src^="data:image/png"]')).toHaveCount(1);
+            expect(requested.filter(name => /exe_math|3Dmol-min/.test(name))).toEqual([]);
+        } finally {
+            await context.close();
+        }
+    });
+
+    test('exports unsupported formula fragments in every web format without rewriting JSON labels', async ({
+        authenticatedPage: page,
+        createProject,
+    }) => {
+        test.setTimeout(180_000);
+        const uuid = await createProject(page, 'Print formula recovery');
+        await gotoWorkarea(page, uuid);
+        await waitForAppReady(page);
+        const label = String.raw`<em>Show \(x^2\)</em>`;
+        const fragments = String.raw`<p>\(x <strong>+</strong> y\)</p><p>Type \( here</p><noscript>\(x\)</noscript><p>Costs 5$$</p>`;
+        const componentId = await page.evaluate(
+            ({ label, fragments }) => {
+                const bridge = (window as any).eXeLearning.app.project._yjsBridge;
+                bridge.documentManager.getMetadata().set('addMathJax', false);
+                const binding = bridge.structureBinding;
+                const node = binding.createPage('Content');
+                const block = binding.createBlock(node.id, 'Content');
+                binding.createComponent(node.id, block, 'text', { htmlContent: fragments });
+                return binding.createComponent(node.id, block, 'casestudy', {
+                    htmlContent: '<p>Case study</p>',
+                    jsonProperties: {
+                        history: '<p>Case study</p>',
+                        activities: [{ activity: '<p>Question</p>', buttonCaption: label }],
+                        textInfoDurationTextInput: label,
+                        textInfoParticipantsTextInput: label,
+                    },
+                });
+            },
+            { label, fragments },
+        );
+        for (const format of ['html5', 'scorm12', 'scorm2004', 'ims', 'page']) {
+            const files = await exportPackage(page, format, true);
+            expect(files['print.html'], format).toBeDefined();
+            const data = new TextDecoder().decode(files['libs/exe_print/data.js']);
+            const snapshot = JSON.parse(data.slice('window.__exePrintPackage='.length, -1));
+            const components = snapshot.pages.flatMap((page: any) =>
+                page.blocks.flatMap((block: any) => block.components),
+            );
+            const properties = components.find((component: any) => component.id === componentId).properties;
+            expect(properties.activities[0].buttonCaption).toBe(label);
+            expect(properties.textInfoDurationTextInput).toBe(label);
+            expect(properties.textInfoParticipantsTextInput).toBe(label);
+            expect(components.some((component: any) => component.content.includes('Type \\( here'))).toBe(true);
+        }
+    });
+
+    test('prints the formulas of a case study rendered and keeps the label of its button', async ({
+        authenticatedPage: page,
+        createProject,
+        browser,
+    }) => {
+        const uuid = await createProject(page, 'Print case study');
+        await gotoWorkarea(page, uuid);
+        await waitForAppReady(page);
+        const label = String.raw`<em>Show \(w^2\)</em>`;
+        await page.evaluate(label => {
+            const bridge = (window as any).eXeLearning.app.project._yjsBridge;
+            bridge.documentManager.getMetadata().set('language', 'en');
+            const binding = bridge.structureBinding;
+            const node = binding.createPage('Case');
+            binding.createComponent(node.id, binding.createBlock(node.id, 'Case'), 'casestudy', {
+                jsonProperties: {
+                    history: '<p>History \\(x^2\\)</p>',
+                    activities: [
+                        {
+                            activity: '<p>Question \\(y^2\\)</p>',
+                            feedback: '<p>Answer \\(z^2\\)</p>',
+                            buttonCaption: label,
+                        },
+                    ],
+                },
+            });
+        }, label);
+        const files = await exportPackage(page, 'html5', true);
+        const context = await browser.newContext();
+        try {
+            const requested = await servePackage(context, 'https://print-case.test', files);
+            const exported = await context.newPage();
+            await exported.goto('https://print-case.test/course/print.html');
+            await expect(exported.locator('.print-preview-print-btn')).toBeEnabled({ timeout: 30_000 });
+            const frame = exported.frameLocator('.print-preview-iframe');
+            // The iDevice rebuilds this markup from its JSON when the preview loads: its rich text
+            // must arrive with the formulas drawn, as the exported page shows them.
+            for (const part of ['.CSP-History', '.CSP-Activity']) {
+                await expect(frame.locator(`${part} .exe-math-rendered svg`)).toHaveCount(1);
+                await expect(frame.locator(part)).not.toContainText('\\(');
+            }
+            // The label goes into the button's value="", where a drawn formula would break the tag.
+            await expect(frame.locator('.CSP-FeedbackBtn')).toHaveAttribute('value', label);
+            expect(requested.filter(name => name.includes('exe_math'))).toEqual([]);
+        } finally {
+            await context.close();
+        }
+    });
+
+    test('prints trimmed block heading formulas in document, appendix and worksheet modes', async ({
+        authenticatedPage: page,
+        createProject,
+        browser,
+    }) => {
+        const uuid = await createProject(page, 'Print trimmed heading');
+        await gotoWorkarea(page, uuid);
+        await waitForAppReady(page);
+        await page.evaluate(() => {
+            const bridge = (window as any).eXeLearning.app.project._yjsBridge;
+            bridge.documentManager.getMetadata().set('language', 'en');
+            const binding = bridge.structureBinding;
+            const node = binding.createPage('Content');
+            const block = binding.createBlock(node.id, '  Exercise \\(x^2\\)  ');
+            binding.createComponent(node.id, block, 'mathematicaloperations', {
+                htmlContent:
+                    '<div class="mathoperations-DataGame">{"mode":0,"number":2,"min":4,"max":4,"operations":"1000"}</div>',
+            });
+        });
+        const files = await exportPackage(page, 'html5', true);
+        const context = await browser.newContext();
+        try {
+            const requested = await servePackage(context, 'https://print-trimmed.test', files);
+            const exported = await context.newPage();
+            await exported.goto('https://print-trimmed.test/course/print.html');
+            const print = exported.locator('.print-preview-print-btn');
+            await expect(print).toBeEnabled({ timeout: 30_000 });
+            const frame = exported.frameLocator('.print-preview-iframe');
+            // In place the block draws its own heading; the appendix and the worksheet put it on
+            // the exercise, trimmed.
+            const headings = {
+                'in-place': '.box-title',
+                appendix: '.worksheet-activity:not(.worksheet-activity-reference) .worksheet-activity-title',
+                idevices: '.worksheet-activity-title',
+            };
+            for (const [mode, selector] of Object.entries(headings)) {
+                await exported.locator(`input[name="print-activity-mode"][value="${mode}"]`).check();
+                await expect(print).toBeEnabled({ timeout: 30_000 });
+                const heading = frame.locator(selector).filter({ hasText: 'Exercise' });
+                await expect(heading.locator('.exe-math-rendered svg')).toHaveCount(1);
+                await expect(heading).not.toContainText('\\(');
+            }
+            expect(requested.filter(name => name.includes('exe_math'))).toEqual([]);
         } finally {
             await context.close();
         }
@@ -524,7 +752,7 @@ test.describe('Export print button project property (addPrintButton)', () => {
                 }
             }, source);
             const files = await exportPackage(page, 'html5', true);
-            expect(files['libs/exe_math/tex-mml-svg.js']).toBeDefined();
+            expect(Object.keys(files).filter(name => name.startsWith('libs/exe_math/'))).toEqual([]);
             const context = await browser.newContext();
             try {
                 const requested = await servePackage(context, 'https://print-generated.test', files);
@@ -534,11 +762,14 @@ test.describe('Export print button project property (addPrintButton)', () => {
                 await expect(print).toBeEnabled({ timeout: 30_000 });
                 const frame = exported.frameLocator('.print-preview-iframe');
                 if (source === 'fractions') {
-                    for (const mode of ['in-place', 'idevices']) {
+                    for (const mode of ['in-place', 'appendix', 'idevices']) {
                         await exported.locator(`input[name="print-activity-mode"][value="${mode}"]`).check();
                         await expect(print).toBeEnabled({ timeout: 30_000 });
                         await expect(frame.locator('.worksheet-activity .exe-math-rendered svg')).toHaveCount(4);
-                        await expect(frame.locator('.worksheet-activity')).not.toContainText('\\(');
+                        await expect(frame.locator('.worksheet-activity .exe-math-rendered math')).toHaveCount(4);
+                        await expect(
+                            frame.locator('.worksheet-activity:not(.worksheet-activity-reference)'),
+                        ).not.toContainText('\\(');
                     }
                 } else {
                     await expect(frame.locator('#siteFooter .exe-math-rendered svg')).toHaveCount(1);

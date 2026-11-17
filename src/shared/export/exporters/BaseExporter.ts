@@ -23,7 +23,7 @@ import { IdeviceRenderer } from '../renderers/IdeviceRenderer';
 import { PageRenderer } from '../renderers/PageRenderer';
 import { LibraryDetector } from '../utils/LibraryDetector';
 import { PRINT_RUNTIME_FILES, printPackagePages, serializePrintPackage, printPackageEntry } from '../printPackage';
-import { printMetadataHasLatex, printPagesHaveLatex } from '../printMath';
+import { preparePrintMath } from '../preparedPrintMath';
 import { JSON_PROPERTY_LIBRARY_EXCLUSIONS, iterateJsonPropertyStrings } from '../utils/jsonPropertyContent';
 import { generateOdeXml, generateOdeId } from '../generators/OdeXmlGenerator';
 import { ELPX_DOWNLOAD_ONCLICK, formatLicenseText } from '../constants';
@@ -299,8 +299,8 @@ export abstract class BaseExporter {
     /**
      * Package the same preview for every web format, including its manifest-visible dependencies.
      *
-     * Neither library is packaged for it: Mermaid diagrams are pre-rendered here, like on the
-     * pages, and MathJax goes in only when the printed content can need it (see printMath).
+     * Neither rendering library is packaged for printing. Formula-bearing exercises are
+     * converted and pre-rendered here, while the exporting environment has the engines.
      */
     protected async addPrintPreviewFiles(
         pages: ExportPage[],
@@ -318,26 +318,11 @@ export abstract class BaseExporter {
         }
         const strings = resources.get('exe_print/strings.json');
         if (!strings) throw new Error('Print preview translations missing. Run bundle:exporters.');
-        const printPages = await this.preRenderPrintMermaid(printPackagePages(pages), options);
-        const mathJax = meta.addMathJax === true || printMetadataHasLatex(meta) || printPagesHaveLatex(printPages);
-        if (mathJax) {
-            const mathFiles = await this.resources.fetchLibraryFiles(
-                ['exe_math/tex-mml-svg.js'],
-                [
-                    {
-                        name: 'print-math',
-                        type: 'class',
-                        pattern: '',
-                        files: ['exe_math/tex-mml-svg.js'],
-                        isDirectory: true,
-                    },
-                ],
-            );
-            for (const [name, content] of mathFiles) addFile(`libs/${name}`, content);
-        }
         const keys: string[] = JSON.parse(new TextDecoder().decode(strings));
         const language = meta.language || 'en';
         const translations = await this.resources.fetchI18nTranslations(language);
+        const printPages = await this.preRenderPrintMermaid(printPackagePages(pages), options);
+        const prepared = await preparePrintMath(printPages, meta, options, translations);
         const { dataUris } = await this.resolveMaterialIconDataUris(pages);
         const {
             title,
@@ -353,7 +338,7 @@ export abstract class BaseExporter {
             passScore,
             passScoreEveryActivity,
             exelearningVersion,
-        } = meta;
+        } = prepared.metadata;
         addFile(
             'libs/exe_print/data.js',
             serializePrintPackage({
@@ -374,8 +359,8 @@ export abstract class BaseExporter {
                     passScoreEveryActivity,
                     exelearningVersion,
                 },
-                pages: printPages,
-                mathJax,
+                pages: prepared.pages,
+                math: prepared.math,
                 assetPaths: [...(await this.buildAssetExportPathMap())],
                 themeFiles: [...(themeFiles?.keys() || ['style.css', 'style.js'])],
                 materialIcons: [...dataUris],

@@ -220,10 +220,12 @@ export class PrintPreviewExporter {
             // Anything that has to be drawn before it can be printed is drawn first: converting an
             // activity into an exercise is synchronous and has no browser to draw with.
             if (activities && options.captureMolecule) {
+                const isConverted = convertedBy(activities.mode, activities);
                 processedPages = await this.captureDrawings(
                     processedPages,
                     options.captureMolecule,
-                    convertedBy(activities.mode, activities),
+                    (block, component) =>
+                        !activities.preparedActivities?.[component.id] && isConverted(block, component),
                 );
             }
 

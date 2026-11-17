@@ -63,7 +63,7 @@
     // itinerary.codeAccess), appear as raw markup (scrambled-list buttonText), or
     // corrupt an <option value=""> while breaking the value/answer comparison
     // (form dropdown wrongAnswersValue).
-    // Mirrors NON_RENDERABLE_JSON_KEYS in src/shared/export/prerender/ServerLatexPreRenderer.ts.
+    // Mirrors NON_RENDERABLE_JSON_KEYS in src/shared/export/prerender/jsonLatexPolicy.ts.
     const NON_RENDERABLE_JSON_KEYS = new Set(['codeAccess', 'buttonText', 'wrongAnswersValue']);
 
     // Patterns for numbered equation environments (define labels, must be processed first)

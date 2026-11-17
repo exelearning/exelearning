@@ -51,6 +51,12 @@ describe('printPagesHaveLatex', () => {
         expect(printPagesHaveLatex([])).toBe(false);
     });
 
+    it('finds saved formulas whose source has no delimiters, including encrypted games', () => {
+        const saved = '<span class="exe-math-rendered" data-latex="x^2"><svg></svg></span>';
+        expect(printPagesHaveLatex(pages(saved))).toBe(true);
+        expect(printPagesHaveLatex(pages(game({ question: saved })))).toBe(true);
+    });
+
     it.each([false, true])('finds generated fractions in numeric settings (encrypted: %s)', encrypted => {
         const data = JSON.stringify({ mode: 1, number: 2, min: 4, max: 4, operations: ['+'] });
         const content = `<div class="mathoperations-DataGame js-hidden">${encrypted ? encryptDataGame(data) : data}</div>`;

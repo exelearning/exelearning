@@ -30,9 +30,12 @@ import type {
     UnsupportedActivity,
     WorksheetLabels,
     WorksheetModel,
+    PreparedPrintActivities,
 } from '../worksheet/types';
 
 export interface WorksheetOptions {
+    /** Formula-bearing exercises prepared when the exported package was built. */
+    preparedActivities?: PreparedPrintActivities;
     /** Resolve the finished worksheet against an exported package, without fetching local files. */
     resolveResourceUrls?: (html: string) => string;
     /** Trusted formula renderer, run after author HTML has been sanitized. */
@@ -130,24 +133,27 @@ export class WorksheetExporter {
 
                 // Anything that has to be drawn before it can be printed is drawn now: an adapter
                 // has no browser, and by the time one is asked for an exercise it is too late.
-                if (options.captureMolecule) {
+                const prepared = options.preparedActivities?.[component.id]?.worksheet;
+                if (options.captureMolecule && !prepared) {
                     content = await captureMolecules(content, options.captureMolecule);
                 }
 
-                const omissions = new Map<NonNullable<UnsupportedActivity['reason']>, number>();
+                const omissions = new Map<NonNullable<UnsupportedActivity['reason']>, number>(prepared?.omissions);
                 const onOmission = (reason: NonNullable<UnsupportedActivity['reason']>, count = 1) => {
                     omissions.set(reason, (omissions.get(reason) ?? 0) + count);
                 };
                 try {
-                    const activity = adapter.build(content, {
-                        hasIdentityFields: true,
-                        properties: component.properties,
-                        title: options.ideviceTitles?.[component.type],
-                        labels: options.labels,
-                        random: options.random,
-                        ideviceBasePath: options.ideviceBasePath,
-                        onOmission,
-                    });
+                    const activity = prepared
+                        ? prepared.activity
+                        : adapter.build(content, {
+                              hasIdentityFields: true,
+                              properties: component.properties,
+                              title: options.ideviceTitles?.[component.type],
+                              labels: options.labels,
+                              random: options.random,
+                              ideviceBasePath: options.ideviceBasePath,
+                              onOmission,
+                          });
                     if (activity) activities.push(blockTitle ? { ...activity, blockTitle } : activity);
                     else if (omissions.size === 0) onOmission('invalid-data');
                 } catch {

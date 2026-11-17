@@ -2,9 +2,11 @@
  * Html5Exporter tests
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'bun:test';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, spyOn } from 'bun:test';
 import { loadIdeviceConfigs, resetIdeviceConfigCache } from '../../../services/idevice-config';
 import { Html5Exporter } from './Html5Exporter';
+import { ServerLatexPreRenderer } from '../prerender/ServerLatexPreRenderer';
+import { FflateZipProvider } from '../providers/FflateZipProvider';
 import { zipSync, unzipSync, strToU8 } from 'fflate';
 import type {
     ExportDocument,
@@ -363,6 +365,63 @@ describe('Html5Exporter', () => {
     });
 
     describe('Export Process', () => {
+        it('prepares generated print formulas in the server ZIP while preserving editable source', async () => {
+            const pages = structuredClone(samplePages);
+            const content =
+                '<div class="mathoperations-DataGame">{"mode":1,"number":2,"min":4,"max":4,"operations":"1000"}</div>';
+            pages[0].blocks[0].components = [{ id: 'fractions', type: 'mathematicaloperations', order: 0, content }];
+            const source = JSON.stringify(pages);
+            const renderer = new ServerLatexPreRenderer();
+            const result = await new Html5Exporter(
+                new MockDocument({ addPrintButton: true, addMathJax: false }, pages),
+                resources,
+                assets,
+                new FflateZipProvider(),
+            ).export({
+                preRenderLatex: html => renderer.preRender(html),
+                preRenderDataGameLatex: html => renderer.preRenderDataGameLatex(html),
+            });
+            expect(result.success).toBe(true);
+            const files = unzipSync(new Uint8Array(result.data!));
+            expect(files['print.html']).toBeDefined();
+            expect(Object.keys(files).filter(name => name.startsWith('libs/exe_math/'))).toEqual([]);
+            const printData = new TextDecoder().decode(files['libs/exe_print/data.js']);
+            expect(printData).toContain('preRenderedBody');
+            const snapshot = JSON.parse(printData.slice('window.__exePrintPackage='.length, -1));
+            expect(snapshot.math.activities.fractions.document.activity.preRenderedBody).toContain('<svg');
+            expect(snapshot.math.activities.fractions.worksheet.activity.preRenderedBody).toContain('<math');
+            expect(new TextDecoder().decode(files['content.xml'])).toContain('mathoperations-DataGame');
+            expect(JSON.stringify(pages)).toBe(source);
+        });
+
+        it('still exports with a print button when a formula cannot be pre-rendered', async () => {
+            const pages = structuredClone(samplePages);
+            // The renderer leaves a formula with formatting inside it as source, on the pages too.
+            const kept = String.raw`<p>\(x <strong>+</strong> y\)</p>`;
+            pages[0].blocks[0].components = [{ id: 'text', type: 'text', order: 0, content: kept }];
+            const renderer = new ServerLatexPreRenderer();
+            const warn = spyOn(console, 'warn').mockImplementation(() => {});
+            try {
+                const result = await new Html5Exporter(
+                    new MockDocument({ addPrintButton: true, addMathJax: false }, pages),
+                    resources,
+                    assets,
+                    new FflateZipProvider(),
+                ).export({
+                    preRenderLatex: html => renderer.preRender(html),
+                    preRenderDataGameLatex: html => renderer.preRenderDataGameLatex(html),
+                });
+                expect(result.success).toBe(true);
+                const printData = new TextDecoder().decode(
+                    unzipSync(new Uint8Array(result.data!))['libs/exe_print/data.js'],
+                );
+                const snapshot = JSON.parse(printData.slice('window.__exePrintPackage='.length, -1));
+                expect(snapshot.pages[0].blocks[0].components[0].content).toBe(kept);
+            } finally {
+                warn.mockRestore();
+            }
+        });
+
         it('should export successfully', async () => {
             const result = await exporter.export();
 

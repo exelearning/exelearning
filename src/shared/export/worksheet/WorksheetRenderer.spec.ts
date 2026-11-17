@@ -3,6 +3,7 @@ import { PRERENDERED_LATEX_CSS } from '../constants';
 import {
     WORKSHEET_ACTIVITY_STYLES,
     renderActivityFragment,
+    renderActivityBody,
     renderInlineGap,
     renderWorksheet,
     unlinkGaps,
@@ -533,6 +534,19 @@ describe('renderWorksheet', () => {
 });
 
 describe('renderActivityFragment', () => {
+    it('completes partial labels when rendering the standalone body of a crossword', () => {
+        const crossword = activity({
+            ideviceType: 'crossword',
+            items: [
+                { prompt: 'River', direction: 'across', number: 1 },
+                { prompt: 'City', direction: 'down', number: 2 },
+            ],
+        });
+        const body = renderActivityBody(crossword, { across: 'Horizontal' });
+        expect(body).toContain('<h4 class="worksheet-clue-heading">Horizontal</h4>');
+        expect(body).toContain('<h4 class="worksheet-clue-heading">Verticals</h4>');
+        expect(renderActivityBody(crossword)).not.toContain('undefined');
+    });
     it('renders the activity without a document around it', () => {
         const html = renderActivityFragment(activity());
 
