@@ -96,6 +96,8 @@ const acceptAddedAlert = async (page: Page) => {
 };
 // Games without a start button show at once.
 const savedAndStarted = (start?: string) => async (page: Page) => {
+    // Saving reads the form's TinyMCE editors, which a loaded runner can still be rendering.
+    await page.waitForFunction(() => ((window as any).tinymce?.get() ?? []).every((editor: any) => editor.initialized));
     const id = await page.locator('#node-content .idevice_node').first().getAttribute('id');
     await saveIdevice(page, id as string);
     if (start) await page.locator(start).click();
