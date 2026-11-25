@@ -2890,13 +2890,14 @@ var $exeDevice = {
             return false;
         }
         let questionsJson = [];
+        // The definition becomes the question, which the game shows as HTML:
+        // it keeps only its text, written for it. The concept is drawn letter
+        // by letter and stays as it is.
+        const { removeTags, escapeTags } = $exeDevicesEdition.iDevice.common;
         $entries.find('ENTRY').each(function () {
             var $this = $(this),
                 concept = $this.find('CONCEPT').text(),
-                definition = $this
-                    .find('DEFINITION')
-                    .text()
-                    .replace(/<[^>]*>/g, ''); // Elimina HTML
+                definition = escapeTags(removeTags($this.find('DEFINITION').text()));
             if (concept && definition) {
                 questionsJson.push({
                     solution: concept,
