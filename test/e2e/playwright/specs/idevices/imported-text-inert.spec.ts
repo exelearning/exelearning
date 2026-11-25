@@ -73,10 +73,11 @@ const editorShowsImageAsText = async (page: Page) => {
     expect((await editorTexts(page)).join('\n')).toContain(image);
 };
 // Games show the imported text as HTML once the iDevice is saved and the game started.
-const savedAndStarted = (start: string) => async (page: Page) => {
+// Games without a start button show at once.
+const savedAndStarted = (start?: string) => async (page: Page) => {
     const id = await page.locator('#node-content .idevice_node').first().getAttribute('id');
     await saveIdevice(page, id as string);
-    await page.locator(start).click();
+    if (start) await page.locator(start).click();
 };
 // What the game shows keeps the formatting of the text file, but not the handler.
 const shownSanitized = (selector: string, formatting: string) => async (page: Page) => {
@@ -303,6 +304,22 @@ cases.push(
         },
         after: savedAndStarted('#adivinaStartGame-0'),
         kept: shownSanitized('#adivinaDefinition-0', '<sub>2</sub>'),
+    },
+    {
+        device: 'word-search',
+        source: 'definitions with image tags and saves it, which shows the puzzle,',
+        file: {
+            name: 'words.txt',
+            mimeType: 'text/plain',
+            body: `WATER#H<sub>2</sub>O${image}\nTEA#A hot drink${image}\nRATE#A speed`,
+        },
+        imported: async page => {
+            await expect
+                .poll(() => page.evaluate(() => (window as any).$exeDevice.wordsGame.length))
+                .toBeGreaterThanOrEqual(3);
+        },
+        after: savedAndStarted(),
+        kept: shownSanitized('#sopaWords-0', '<sub>2</sub>'),
     },
     {
         device: 'az-quiz-game',

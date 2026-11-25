@@ -326,3 +326,41 @@ describe('word-search Moodle import', () => {
     expect(words).toEqual([{ word: 'paragraph', definition: 'What does &lt;p> start?' }]);
   });
 });
+
+describe('word-search text and glossary imports', () => {
+  const handler = '<img src="x" onerror="window.ran = true">';
+  let device;
+  let added;
+
+  beforeEach(() => {
+    global.$exeDevice = undefined;
+    device = global.loadIdevice(join(__dirname, 'word-search.js'));
+    added = [];
+    vi.spyOn(device, 'addWords').mockImplementation(words => added.push(...words));
+  });
+
+  afterEach(() => {
+    delete window.SanitizeHtml;
+  });
+
+  it('sanitizes the definition of a line, from a file or from Create with AI, and keeps the word as text', () => {
+    window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+
+    device.insertWords([`WATER#H<sub>2</sub>O${handler}`, 'R&D#Research']);
+
+    expect(added[0]).toMatchObject({ word: 'WATER', definition: `sanitized:H<sub>2</sub>O${handler}` });
+    expect(added[1]).toMatchObject({ word: 'R&D', definition: 'Research' });
+  });
+
+  it('writes the word and definition of a glossary entry as text, an unclosed tag included', () => {
+    device.importGlosary(`<?xml version="1.0" encoding="UTF-8"?>
+<GLOSSARY><INFO><ENTRIES><ENTRY>
+  <CONCEPT>WATER</CONCEPT>
+  <DEFINITION>&lt;p&gt;H&lt;sub&gt;2&lt;/sub&gt;O &amp;lt;b&amp;gt; &lt;img src=x onerror=alert(1)</DEFINITION>
+</ENTRY></ENTRIES></INFO></GLOSSARY>`);
+
+    expect(added[0].word).toBe('WATER');
+    expect(added[0].definition.startsWith('H2O &lt;b> ')).toBe(true);
+    expect(added[0].definition).not.toMatch(/<[A-Za-z/!?]/);
+  });
+});
