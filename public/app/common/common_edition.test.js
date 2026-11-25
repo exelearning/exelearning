@@ -195,6 +195,12 @@ describe('common_edition.js', () => {
         expect(removeTags('a < b & c')).toBe('a < b & c');
         expect(removeTags('5 &gt; 3')).toBe('5 > 3');
       });
+
+      it('returns the content of an element read as text with its tags', () => {
+        // A browser reads script, textarea, title, xmp, iframe, noembed and noframes the same
+        // way (see the docstring); happy-dom only style.
+        expect(removeTags('<style><b>x</b></style>')).toBe('<b>x</b>');
+      });
     });
 
     describe('escapeTags', () => {
@@ -215,6 +221,17 @@ describe('common_edition.js', () => {
         expect(escapeTags('x<5 and 5 > 3')).toBe('x<5 and 5 > 3');
       });
 
+      it('writes each "&" that would start a character reference as &amp;', () => {
+        expect(escapeTags('Use &lt;br&gt; here')).toBe('Use &amp;lt;br&amp;gt; here');
+        expect(escapeTags('&#60; &#x3C; &copy 2024')).toBe('&amp;#60; &amp;#x3C; &amp;copy 2024');
+      });
+
+      it('leaves any other "&" as it is', () => {
+        for (const text of ['Tom & Jerry', 'R&D', 'AT&T', '&', '&#', 'Q&A;']) {
+          expect(escapeTags(text)).toBe(text);
+        }
+      });
+
       it('reads no text from a missing value, and a number as its digits', () => {
         expect(escapeTags(undefined)).toBe('');
         expect(escapeTags(null)).toBe('');
@@ -231,17 +248,22 @@ describe('common_edition.js', () => {
           text: `Paris ${image}`,
           elements: 0,
         });
+        // A reference written as text, as Moodle exports "Use &amp;lt;br&amp;gt;".
+        expect(shown(escapeTags(removeTags('Use &amp;lt;br&amp;gt; here')))).toEqual({
+          text: 'Use &lt;br&gt; here',
+          elements: 0,
+        });
       });
 
       it('gives the text back when its result is read with removeTags', () => {
         // No bare "<5" or "-->": happy-dom, unlike a browser, misreads them.
-        for (const text of ['What does <p> do?', 'a < b & c', '</p> and <b>', '100%']) {
+        for (const text of ['What does <p> do?', 'a < b & c', '</p> and <b>', '100%', 'Use &lt;br&gt; here', '&copy 2024', 'R&D, Tom & Jerry']) {
           expect(removeTags(escapeTags(text))).toBe(text);
         }
       });
 
       it('gives the same HTML when a field is imported twice', () => {
-        for (const html of ['What does &lt;p&gt; do?', '&lt;p&gt;Hi&lt;/p&gt;', 'a < b & c', 'Tom &amp; Jerry']) {
+        for (const html of ['What does &lt;p&gt; do?', '&lt;p&gt;Hi&lt;/p&gt;', 'a < b & c', 'Tom &amp; Jerry', '&amp;lt;b&amp;gt;']) {
           const once = escapeTags(removeTags(html));
           expect(escapeTags(removeTags(once))).toBe(once);
         }

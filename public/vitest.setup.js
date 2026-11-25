@@ -1419,19 +1419,33 @@ global.$exeDevices = {
 };
 
 /**
- * Mirrors $exeDevicesEdition.iDevice.common in public/app/common/common_edition.js.
- * removeTags and escapeTags are the real implementations, not mocks: the
- * iDevices strip tags through them when they validate, import or save, and
- * their tests check what they leave. Keep them identical to the library's.
+ * removeTags and escapeTags, read from common_edition.js rather than copied:
+ * the iDevices strip and escape imported text through them when they import,
+ * validate or save, and their tests have to check what the real ones leave.
+ * If they move, this throws.
  */
-const mockIdeviceCommon = {
-  removeTags: html => {
-    const template = document.createElement('template');
-    template.innerHTML = html == null ? '' : String(html);
-    return template.content.textContent;
-  },
-  escapeTags: text => (text == null ? '' : String(text)).replace(/<(?=[A-Za-z\/!?])/g, '&lt;'),
-};
+function readCommonEditionTextMethods() {
+  const file = 'app/common/common_edition.js';
+  const source = readFileSync(join(__vitest_setup_dirname, file), 'utf8');
+  const methods = ['removeTags', 'escapeTags'].map(name => {
+    const start = source.indexOf(`${name}: function (`);
+    if (start === -1) {
+      throw new Error(`vitest.setup: ${name} not found in ${file}`);
+    }
+    // The method ends at the brace that closes its body.
+    let depth = 0;
+    for (let i = source.indexOf('{', start); i < source.length; i++) {
+      if (source[i] === '{') depth++;
+      else if (source[i] === '}' && --depth === 0) return source.slice(start, i + 1);
+    }
+    throw new Error(`vitest.setup: the end of ${name} not found in ${file}`);
+  });
+  // eslint-disable-next-line no-new-func
+  return new Function(`return { ${methods.join(',\n')} };`)();
+}
+
+/** $exeDevicesEdition.iDevice.common of public/app/common/common_edition.js. */
+const mockIdeviceCommon = readCommonEditionTextMethods();
 
 global.$exeDevicesEdition = {
   iDevice: {

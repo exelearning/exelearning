@@ -168,6 +168,13 @@ var $exeDevicesEdition = {
              * shown as plain text can take it as it is; one shown as HTML
              * needs it through escapeTags first.
              *
+             * It can hold tags too. The parser reads the content of script,
+             * style, textarea, title, xmp, iframe, noembed and noframes as
+             * text (also noscript in Firefox, and everything after a
+             * plaintext tag), so markup inside them comes back as written,
+             * as it did with the jQuery copies this replaces. Treat the
+             * result as text: never insert it as HTML without escapeTags.
+             *
              * @param {*} html
              * @returns {string}
              */
@@ -177,17 +184,31 @@ var $exeDevicesEdition = {
                 return template.content.textContent;
             },
             /**
-             * Plain text written for a field shown as HTML. Each "<" that
-             * would open a tag ("<p>", "</p", "<!--") is written as &lt;, so
-             * the text shows as written and runs nothing. Any other "<", as
-             * in "3 < 5", is left as it is. Reading the result with
-             * removeTags gives the text back.
+             * Plain text written for a field shown as HTML, so that it shows
+             * as written and runs nothing. Each "<" that would open a tag
+             * ("<p>", "</p", "<!--") is written as &lt;, and each "&" that
+             * would start a character reference ("&lt;", "&#60;", "&copy")
+             * as &amp;. Any other "<" or "&", as in "3 < 5" or "Tom & Jerry",
+             * is left as it is. Reading the result with removeTags gives the
+             * text back.
              *
              * @param {*} text
              * @returns {string}
              */
             escapeTags: function (text) {
-                return (text == null ? '' : String(text)).replace(/<(?=[A-Za-z\/!?])/g, '&lt;');
+                // Whether the browser would read it as a character: decided by
+                // its own parser, which also knows the references written
+                // without ";" ("&copy"). Only text is parsed here.
+                const decodes = function (reference) {
+                    const template = document.createElement('template');
+                    template.innerHTML = reference;
+                    return template.content.textContent !== reference;
+                };
+                return (text == null ? '' : String(text))
+                    .replace(/&#?[0-9A-Za-z]+;?/g, function (reference) {
+                        return decodes(reference) ? '&amp;' + reference.slice(1) : reference;
+                    })
+                    .replace(/<(?=[A-Za-z\/!?])/g, '&lt;');
             }
         },
         // Gamification
