@@ -269,6 +269,48 @@ describe('common_edition.js', () => {
         }
       });
     });
+
+    describe('sanitizeImportedHtml', () => {
+      const { sanitizeImportedHtml } = globalThis.$exeDevicesEdition.iDevice.common;
+      const handler = '<img src="x" onerror="window.ran = true">';
+
+      afterEach(() => {
+        delete window.SanitizeHtml;
+      });
+
+      it('sanitizes imported HTML as collaborative content is', () => {
+        window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+
+        expect(sanitizeImportedHtml(`<b>H</b><sub>2</sub>O${handler}`)).toBe(`sanitized:<b>H</b><sub>2</sub>O${handler}`);
+      });
+
+      it('keeps text in which nothing opens a tag as it is', () => {
+        const sanitizeCollaborativeHtml = vi.fn(html => `sanitized:${html}`);
+        window.SanitizeHtml = { sanitizeCollaborativeHtml };
+
+        for (const text of ['R&D, Tom & Jerry', '3 < 5', 'Use &lt;br&gt; here', '']) {
+          expect(sanitizeImportedHtml(text)).toBe(text);
+        }
+        expect(sanitizeImportedHtml(null)).toBe('');
+        expect(sanitizeCollaborativeHtml).not.toHaveBeenCalled();
+      });
+
+      it('keeps formatting and drops event handlers with the editor sanitizer', async () => {
+        const { sanitizeCollaborativeHtml } = await import('../utils/sanitizeHtml.js');
+        window.SanitizeHtml = { sanitizeCollaborativeHtml };
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+        const html = sanitizeImportedHtml(`H<sub>2</sub>O${handler}`);
+
+        expect(html).toContain('H<sub>2</sub>O');
+        expect(html).not.toContain('onerror');
+      });
+
+      it('keeps only the text without the sanitizer', () => {
+        expect(sanitizeImportedHtml(`<b>Is it</b> &lt;p&gt;?${handler}`)).toBe('Is it &lt;p>?');
+        expect(sanitizeImportedHtml(undefined)).toBe('');
+      });
+    });
   });
 
   describe('gamification.share.import.cuestionaryxml', () => {

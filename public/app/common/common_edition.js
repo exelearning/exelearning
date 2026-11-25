@@ -209,6 +209,25 @@ var $exeDevicesEdition = {
                         return decodes(reference) ? '&amp;' + reference.slice(1) : reference;
                     })
                     .replace(/<(?=[A-Za-z\/!?])/g, '&lt;');
+            },
+            /**
+             * HTML from an imported file or from Create with AI, for a field
+             * shown as HTML. It is sanitized as content from a collaborator
+             * is: formatting stays; scripts, event handlers and unsafe links
+             * go. Without that sanitizer, only its text is kept, written with
+             * escapeTags. Text in which nothing opens a tag cannot become
+             * markup, so it is kept as it is, "&" and all.
+             *
+             * @param {*} html
+             * @returns {string}
+             */
+            sanitizeImportedHtml: function (html) {
+                const text = html == null ? '' : String(html);
+                if (!/<[A-Za-z\/!?]/.test(text)) return text;
+                const common = $exeDevicesEdition.iDevice.common;
+                const sanitizer = window.SanitizeHtml && window.SanitizeHtml.sanitizeCollaborativeHtml;
+                if (typeof sanitizer === 'function') return sanitizer(text);
+                return common.escapeTags(common.removeTags(text));
             }
         },
         // Gamification

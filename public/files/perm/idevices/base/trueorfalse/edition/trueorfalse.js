@@ -666,23 +666,10 @@ var $exeDevice = {
         $exeDevice.insertQuestions(lines);
     },
 
-    /**
-     * Imported or generated text goes to rich-text editors, where markup is
-     * live, so it is sanitized as content from a collaborator is: formatting
-     * stays, scripts and event handlers go. Without the sanitizer, only the
-     * text is kept.
-     *
-     * @param {string} html
-     * @returns {string}
-     */
-    sanitizeImported: function (html) {
-        const sanitizer = window.SanitizeHtml && window.SanitizeHtml.sanitizeCollaborativeHtml;
-        if (typeof sanitizer === 'function') return sanitizer(html);
-        const { removeTags, escapeTags } = $exeDevicesEdition.iDevice.common;
-        return escapeTags(removeTags(html));
-    },
-
+    // Imported and generated questions go to rich-text editors, where markup
+    // is live: they are sanitized, keeping their formatting.
     importCuestionaryXML: function (xmlText) {
+        const { sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
         const parser = new DOMParser();
         const xmlDoc = parser.parseFromString(xmlText, 'text/xml');
         if ($(xmlDoc).find('parsererror').length > 0) return false;
@@ -727,8 +714,8 @@ var $exeDevice = {
 
             if (typeof solution !== 'undefined' && questionText) {
                 questionsJson.push({
-                    question: $exeDevice.sanitizeImported(questionText),
-                    feedback: $exeDevice.sanitizeImported(feedback),
+                    question: sanitizeImportedHtml(questionText),
+                    feedback: sanitizeImportedHtml(feedback),
                     suggestion: suggestion,
                     solution: solution,
                 });
@@ -769,6 +756,7 @@ var $exeDevice = {
     insertQuestions: function (lines) {
         const lineFormat =
             /^vof#[^\s#].*?#(0|1)#.*?#.*?|[^\s#].*?#(0|1)#.*?#.*?|[01]#[^#]+$/;
+        const { sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
         let questions = [];
         lines.forEach((line) => {
             if (lineFormat.test(line)) {
@@ -791,12 +779,12 @@ var $exeDevice = {
                     ] = parts;
                 }
 
-                p.question = $exeDevice.sanitizeImported(question);
+                p.question = sanitizeImportedHtml(question);
                 p.solution = ['true', '1'].includes(
                     solutionRaw.trim().toLowerCase()
                 );
-                p.suggestion = $exeDevice.sanitizeImported(suggestion);
-                p.feedback = $exeDevice.sanitizeImported(feedback);
+                p.suggestion = sanitizeImportedHtml(suggestion);
+                p.feedback = sanitizeImportedHtml(feedback);
 
                 questions.push(p);
             }

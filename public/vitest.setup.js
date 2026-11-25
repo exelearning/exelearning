@@ -1419,15 +1419,15 @@ global.$exeDevices = {
 };
 
 /**
- * removeTags and escapeTags, read from common_edition.js rather than copied:
- * the iDevices strip and escape imported text through them when they import,
- * validate or save, and their tests have to check what the real ones leave.
- * If they move, this throws.
+ * removeTags, escapeTags and sanitizeImportedHtml, read from common_edition.js
+ * rather than copied: the iDevices strip, escape and sanitize imported text
+ * through them when they import, validate or save, and their tests have to
+ * check what the real ones leave. If they move, this throws.
  */
 function readCommonEditionTextMethods() {
   const file = 'app/common/common_edition.js';
   const source = readFileSync(join(__vitest_setup_dirname, file), 'utf8');
-  const methods = ['removeTags', 'escapeTags'].map(name => {
+  const methods = ['removeTags', 'escapeTags', 'sanitizeImportedHtml'].map(name => {
     const start = source.indexOf(`${name}: function (`);
     if (start === -1) {
       throw new Error(`vitest.setup: ${name} not found in ${file}`);
