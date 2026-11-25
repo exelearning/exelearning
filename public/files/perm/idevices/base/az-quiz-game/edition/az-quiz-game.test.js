@@ -958,7 +958,7 @@ describe('az-quiz-game save', () => {
     document.querySelector('.roscoDefinitionEdition').value = definition;
   };
 
-  it('writes what reading the fields leaves as text, since the game shows it as HTML', () => {
+  it('writes what reading the definition leaves as text, since the game shows it as HTML', () => {
     // A Moodle definition encoded twice reaches its field as a tag written as entities.
     form('Apple', '&lt;img src="x" onerror="window.ran = true"&gt; A fruit');
 
@@ -966,6 +966,14 @@ describe('az-quiz-game save', () => {
 
     expect(word.definition).toBe('&lt;img src="x" onerror="window.ran = true"> A fruit');
     expect(word.word).toBe('Apple');
+  });
+
+  it('keeps the word as read, since the game compares it as text', () => {
+    form('A&lt;B', 'Less than');
+
+    const [word] = device.validateData().wordsGame;
+
+    expect(word.word).toBe('A<B');
   });
 
   it('keeps ordinary text, and the text of markup, as before', () => {

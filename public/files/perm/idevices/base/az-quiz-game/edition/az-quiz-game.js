@@ -975,13 +975,15 @@ var $exeDevice = {
 
         let words = [],
             zr = true;
-        // Reading a field decodes it, and the game shows the word and its
-        // definition as HTML: what the reading leaves is written as text, so a
-        // tag written as entities, typed or imported, shows as written.
+        // Reading a field decodes it. The game compares and shows the word as
+        // text, and escapes it where it writes it as HTML, so it is kept as
+        // read. It shows the definition as HTML: what the reading leaves is
+        // written as text, so a tag written as entities, typed or imported,
+        // shows as written.
         const escapeTags = $exeDevicesEdition.iDevice.common.escapeTags;
 
         $('.roscoWordEdition').each(function () {
-            const word = escapeTags(clear($(this).val().trim()));
+            const word = clear($(this).val().trim());
             words.push(word);
             if (word.length > 0) zr = false;
         });
