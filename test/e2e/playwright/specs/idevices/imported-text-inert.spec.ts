@@ -1,6 +1,12 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '../../fixtures/auth.fixture';
-import { addIdevice, gotoWorkarea, selectFirstPage, waitForAppReady } from '../../helpers/workarea-helpers';
+import {
+    addIdevice,
+    gotoWorkarea,
+    saveIdevice,
+    selectFirstPage,
+    waitForAppReady,
+} from '../../helpers/workarea-helpers';
 
 // An image whose handler would run if the imported text reached the page as markup. It writes
 // to top, so a run inside TinyMCE's frame is seen too.
@@ -61,6 +67,19 @@ const editQuestion = async (page: Page) => {
 };
 const editorShowsImageAsText = async (page: Page) => {
     expect((await editorTexts(page)).join('\n')).toContain(image);
+};
+// Games show the imported text as HTML once the iDevice is saved and the game started.
+const savedAndStarted = (start: string) => async (page: Page) => {
+    const id = await page.locator('#node-content .idevice_node').first().getAttribute('id');
+    await saveIdevice(page, id as string);
+    await page.locator(start).click();
+};
+// What the game shows keeps the formatting of the text file, but not the handler.
+const shownSanitized = (selector: string, formatting: string) => async (page: Page) => {
+    await expect(page.locator(selector)).toContainText(/\S/);
+    const html = await page.locator(selector).innerHTML();
+    expect(html).toContain(formatting);
+    expect(html).not.toContain('onerror');
 };
 // trueorfalse: the fields are rich text, so the formatting stays and only the handler goes.
 const tofFields = ['tofEQuestionEditor', 'tofEFeedBackEditor', 'tofESuggestionEditor'];
@@ -183,6 +202,20 @@ cases.push(
         },
         imported: editorShows('Is the sky blue?', 'tofEQuestionEditor'),
         kept: tofSanitized,
+    },
+    {
+        device: 'quick-questions',
+        source: 'a text file with image tags, saves it and starts the game,',
+        file: {
+            name: 'questions.txt',
+            mimeType: 'text/plain',
+            body: `0#Is H<sub>2</sub>O water?${image}#Yes${image}#No`,
+        },
+        imported: async page => {
+            await expect(page.locator('#quextEQuestion')).toHaveValue(/Is H<sub>2<\/sub>O water\?/);
+        },
+        after: savedAndStarted('#quextStartGame-0'),
+        kept: shownSanitized('#quextQuestion-0', '<sub>2</sub>'),
     },
     {
         device: 'scrambled-list',

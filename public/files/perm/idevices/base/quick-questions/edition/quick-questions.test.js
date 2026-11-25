@@ -448,3 +448,37 @@ describe('quick-questions Moodle import', () => {
     expect(question.options.slice(0, 2)).toEqual(['It starts a &lt;p>', 'Nothing']);
   });
 });
+
+describe('quick-questions text import', () => {
+  const handler = '<img src="x" onerror="window.ran = true">';
+  let device;
+  let added;
+
+  beforeEach(() => {
+    global.$exeDevice = undefined;
+    device = global.loadIdevice(join(__dirname, 'quick-questions.js'));
+    added = [];
+    vi.spyOn(device, 'addQuestions').mockImplementation(questions => added.push(...questions));
+  });
+
+  afterEach(() => {
+    delete window.SanitizeHtml;
+  });
+
+  it('sanitizes the question and options of each line, which also carries Create with AI output', () => {
+    window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+
+    device.insertQuestions([`0#Is H<sub>2</sub>O water?${handler}#Yes${handler}#No`]);
+
+    expect(added[0].quextion).toBe(`sanitized:Is H<sub>2</sub>O water?${handler}`);
+    expect(added[0].options.slice(0, 2)).toEqual([`sanitized:Yes${handler}`, 'No']);
+  });
+
+  it('keeps plain text as it is', () => {
+    device.insertQuestions(['1#R&D or Q&A?#R&D#Q&A']);
+
+    expect(added[0].quextion).toBe('R&D or Q&A?');
+    expect(added[0].options.slice(0, 2)).toEqual(['R&D', 'Q&A']);
+    expect(added[0].solution).toBe(1);
+  });
+});

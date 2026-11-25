@@ -1923,6 +1923,9 @@ var $exeDevice = {
         const lineFormat =
             /^(0|1|2|3)#([^#]+)#([^#]+)#([^#]+)(#([^#]+))?(#([^#]+))?$/;
         let questions = [];
+        // A line comes from a text file or from Create with AI, and the game
+        // shows its question and options as HTML: they are sanitized.
+        const { sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
 
         lines.forEach(function (line) {
             if (lineFormat.test(line)) {
@@ -1930,11 +1933,11 @@ var $exeDevice = {
                     solution = parseInt(linarray[0], 10);
 
                 let p = $exeDevice.getCuestionDefault();
-                p.quextion = linarray[1] || '';
-                p.options[0] = linarray[2] || '';
-                p.options[1] = linarray[3] || '';
-                p.options[2] = linarray.length > 4 ? linarray[4] : '';
-                p.options[3] = linarray.length > 5 ? linarray[5] : '';
+                p.quextion = sanitizeImportedHtml(linarray[1] || '');
+                p.options[0] = sanitizeImportedHtml(linarray[2] || '');
+                p.options[1] = sanitizeImportedHtml(linarray[3] || '');
+                p.options[2] = sanitizeImportedHtml(linarray.length > 4 ? linarray[4] : '');
+                p.options[3] = sanitizeImportedHtml(linarray.length > 5 ? linarray[5] : '');
                 p.numberOptions = linarray.length - 2;
                 p.solution = solution > p.numberOptions - 1 ? 0 : solution;
 
