@@ -295,11 +295,46 @@ describe('common_edition.js', () => {
         expect(sanitizeCollaborativeHtml).not.toHaveBeenCalled();
       });
 
+      it('writes as text a "<" of a formula, a ">" after it included', () => {
+        const sanitizeCollaborativeHtml = vi.fn(html => `sanitized:${html}`);
+        window.SanitizeHtml = { sanitizeCollaborativeHtml };
+
+        expect(sanitizeImportedHtml(String.raw`If \(x<y\), then \(y>x\) and the text goes on`)).toBe(
+          String.raw`If \(x&lt;y\), then \(y>x\) and the text goes on`
+        );
+        expect(sanitizeImportedHtml(String.raw`\(x<y\land y>0\) \(a<b c>d\) \(0<x>1\)`)).toBe(
+          String.raw`\(x&lt;y\land y>0\) \(a&lt;b c>d\) \(0&lt;x>1\)`
+        );
+        expect(sanitizeImportedHtml(String.raw`\[a<b\] $$a<b$$`)).toBe(String.raw`\[a&lt;b\] $$a&lt;b$$`);
+        expect(sanitizeImportedHtml(String.raw`\begin{align}a&<b\\c&<d\end{align}`)).toBe(
+          String.raw`\begin{align}a&&lt;b\\c&&lt;d\end{align}`
+        );
+        // Any other tag in a formula is text to TeX too.
+        expect(sanitizeImportedHtml(String.raw`\(${handler}\)`)).toBe(
+          String.raw`\(&lt;img src="x" onerror="window.ran = true">\)`
+        );
+        expect(sanitizeCollaborativeHtml).not.toHaveBeenCalled();
+      });
+
+      it('leaves the markup an editor leaves in a formula, and the text around it, to the sanitizer', () => {
+        window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+
+        expect(
+          sanitizeImportedHtml(
+            String.raw`<b>Bold</b> \(x<y\) \(a<br>b<br />c\) \(<span style="color: red">x</span><!-- c -->\)`
+          )
+        ).toBe(
+          String.raw`sanitized:<b>Bold</b> \(x&lt;y\) \(a<br>b<br />c\) \(<span style="color: red">x</span><!-- c -->\)`
+        );
+        expect(sanitizeImportedHtml('x<y with no formula')).toBe('sanitized:x<y with no formula');
+      });
+
       // With the editor's sanitizer itself, it is checked in trueorfalse.test.js: an await
       // here lets the colour picker timers that init() tests leave behind fire mid-file.
 
       it('keeps only the text without the sanitizer', () => {
         expect(sanitizeImportedHtml(`<b>Is it</b> &lt;p&gt;?${handler}`)).toBe('Is it &lt;p>?');
+        expect(sanitizeImportedHtml(String.raw`\(x<y\) <b>bold</b>`)).toBe(String.raw`\(x&lt;y\) bold`);
         expect(sanitizeImportedHtml(undefined)).toBe('');
       });
     });

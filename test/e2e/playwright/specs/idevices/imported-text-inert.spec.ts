@@ -244,6 +244,36 @@ cases.push(
         kept: shownSanitized('#quextQuestion-0', '<sub>2</sub>'),
     },
     {
+        device: 'quick-questions',
+        source: 'a text file whose question has a formula with "<" and ">" and an image tag, saves it and starts the game,',
+        file: {
+            name: 'questions.txt',
+            mimeType: 'text/plain',
+            body: String.raw`0#When is \(x<y\land y>0\) true?${image}#Always#Never`,
+        },
+        // The "<" in the formula is no tag, not even with a ">" after it: the question is kept whole.
+        // The sanitizer writes that ">" as &gt;.
+        imported: async page => {
+            await expect(page.locator('#quextEQuestion')).toHaveValue(
+                /^When is \\\(x&lt;y\\land y&gt;0\\\) true\?<img/,
+            );
+        },
+        after: savedAndStarted('#quextStartGame-0'),
+        kept: async page => {
+            const question = page.locator('#quextQuestion-0');
+            await expect(question).toContainText('true?');
+            await expect(question.locator('mjx-container, .exe-math-rendered')).toHaveCount(1);
+            // The rendered formula holds all of its TeX.
+            const tex = await question.evaluate(element => {
+                const rendered = element.querySelector('.exe-math-rendered');
+                if (rendered) return rendered.getAttribute('data-latex');
+                const items = (window as any).MathJax?.startup?.document?.getMathItemsWithin?.(element) ?? [];
+                return items.map((item: any) => item.math).join();
+            });
+            expect(tex).toContain(String.raw`x<y\land y>0`);
+        },
+    },
+    {
         device: 'quick-questions-multiple-choice',
         source: 'a text file with image tags, saves it and starts the game,',
         file: {

@@ -218,11 +218,28 @@ var $exeDevicesEdition = {
              * escapeTags. Text in which nothing opens a tag cannot become
              * markup, so it is kept as it is, "&" and all.
              *
+             * A formula (\(…\), \[…\], $$…$$, \begin{…}…\end{…}) is TeX, not
+             * HTML: a "<" in it, as in \(x<y\) or \(x<y\land y>0\), would be
+             * read as a tag and cut the formula or the rest of the text. It
+             * is written as &lt;, which MathJax and the LaTeX prerenderers
+             * read as "<". Only the markup an editor leaves in a formula, a
+             * line break, a formatting tag with quoted attributes or a
+             * comment, is left as markup to the sanitizer, as is the rest of
+             * the text.
+             *
              * @param {*} html
              * @returns {string}
              */
             sanitizeImportedHtml: function (html) {
-                const text = html == null ? '' : String(html);
+                const text = (html == null ? '' : String(html)).replace(
+                    /\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$|\\begin\{([^{}]+)\}[\s\S]*?\\end\{\1\}/g,
+                    function (formula) {
+                        return formula.replace(
+                            /<(?!\/?(?:b|i|u|s|em|strong|span|sub|sup|del|ins|mark|small|big|font|br|wbr|p|div)(?:\s+[A-Za-z][\w:.-]*\s*=\s*(?:"[^"]*"|'[^']*'))*\s*\/?>|!--[\s\S]*?-->)(?=[A-Za-z\/!?])/g,
+                            '&lt;'
+                        );
+                    }
+                );
                 if (!/<[A-Za-z\/!?]/.test(text)) return text;
                 const common = $exeDevicesEdition.iDevice.common;
                 const sanitizer = window.SanitizeHtml && window.SanitizeHtml.sanitizeCollaborativeHtml;
