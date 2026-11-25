@@ -346,3 +346,28 @@ describe('scrambled-list minimum score text', () => {
     expect(device.ci18n.msgPassScore).toBe('Minimum score needed to pass this activity: %s');
   });
 });
+
+describe('scrambled-list text import', () => {
+  const handler = '<img src="x" onerror="window.ran = true">';
+  let device;
+  let added;
+
+  beforeEach(() => {
+    global.$exeDevice = undefined;
+    device = global.loadIdevice(join(__dirname, 'scrambled-list.js'));
+    added = [];
+    vi.spyOn(device, 'addQuestions').mockImplementation(options => added.push(...options));
+  });
+
+  afterEach(() => {
+    delete window.SanitizeHtml;
+  });
+
+  it('sanitizes each element of a line, from a file or from Create with AI', () => {
+    window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+
+    device.insertWords([`H<sub>2</sub>O${handler}#R&D#Third`]);
+
+    expect(added).toEqual([`sanitized:H<sub>2</sub>O${handler}`, 'R&D', 'Third']);
+  });
+});

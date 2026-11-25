@@ -442,9 +442,12 @@ var $exeDevice = {
     insertWords: function (lines) {
         const lineFormat = /^[^#]+(?:#[^#]+){2,}$/;
         let options = [];
+        // A line comes from a text file or from Create with AI, and the
+        // activity shows its elements as HTML: they are sanitized.
+        const { sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
         lines.forEach((line) => {
             if (line && lineFormat.test(line)) {
-                options = line.split('#');
+                options = line.split('#').map(sanitizeImportedHtml);
                 $exeDevice.addQuestions(options);
                 return;
             }

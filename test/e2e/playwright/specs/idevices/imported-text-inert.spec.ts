@@ -406,14 +406,15 @@ cases.push(
     },
     {
         device: 'scrambled-list',
-        source: 'a text file whose element closes its field and adds an image',
-        file: { name: 'list.txt', mimeType: 'text/plain', body: `First">${image}#Second#Third` },
+        source: 'a text file whose element closes its field and adds an image, and saves it,',
+        file: { name: 'list.txt', mimeType: 'text/plain', body: `First">${image}#H<sub>2</sub>O#Third` },
         imported: async page => {
             await expect(page.locator('#sortableListFormList2')).toHaveValue('Third');
+            // The quotation mark stays in the value instead of ending it.
+            await expect(page.locator('#sortableListFormList0')).toHaveValue(/^First"/);
         },
-        kept: async page => {
-            await expect(page.locator('#sortableListFormList0')).toHaveValue(`First">${image}`);
-        },
+        after: savedAndStarted(),
+        kept: shownSanitized('#node-content .exe-sortableList-options', '<sub>2</sub>'),
     },
 );
 
