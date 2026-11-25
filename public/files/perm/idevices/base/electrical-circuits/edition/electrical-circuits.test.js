@@ -1430,3 +1430,40 @@ describe('electrical-circuits Moodle import', () => {
         expect(question.options.slice(0, 2)).toEqual(['It starts a &lt;p>', 'Nothing']);
     });
 });
+
+describe('electrical-circuits text import', () => {
+    const handler = '<img src="x" onerror="window.ran = true">';
+    let device;
+
+    beforeEach(() => {
+        global.$exeDevice = undefined;
+        device = global.loadIdevice(join(__dirname, 'electrical-circuits.js'));
+    });
+
+    afterEach(() => {
+        delete window.SanitizeHtml;
+    });
+
+    it('sanitizes the question and options of a line, from a file or from Create with AI', () => {
+        window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+
+        const { questions } = device.parseAIQuestions([
+            `A <b>series</b> circuit#\draw (0,0) to[R] (2,0);#A#Which <b>type</b>?${handler}#Series${handler}#Parallel`,
+            `series#Which <b>type</b>?${handler}`,
+        ]);
+
+        expect(questions[0].quextion).toBe(`sanitized:Which <b>type</b>?${handler}`);
+        expect(questions[0].options.slice(0, 2)).toEqual([`sanitized:Series${handler}`, 'Parallel']);
+        // Shown with .text(): the markup reads as written.
+        expect(questions[0].description).toBe('A <b>series</b> circuit');
+        expect(questions[1].quextion).toBe(`sanitized:Which <b>type</b>?${handler}`);
+        expect(questions[1].solutionQuestion).toBe('series');
+    });
+
+    it('keeps plain text as it is', () => {
+        const { questions } = device.parseAIQuestions(['R&C#\draw (0,0) to[R] (2,0);#B#R&D or Q&A?#R&D#Q&A']);
+
+        expect(questions[0].quextion).toBe('R&D or Q&A?');
+        expect(questions[0].options.slice(0, 2)).toEqual(['R&D', 'Q&A']);
+    });
+});

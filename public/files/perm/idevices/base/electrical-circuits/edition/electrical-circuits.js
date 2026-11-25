@@ -2727,6 +2727,10 @@ var $exeDevice = {
         const questions = [],
             sourceLines = [],
             invalidLines = [];
+        // The game shows the question and options as HTML: they are
+        // sanitized. The description is shown as text, the circuit through
+        // its sanitized SVG, and the word of a written answer letter by letter.
+        const { sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
 
         (lines || []).forEach((line) => {
             if (typeof line !== 'string' || line.trim().length === 0) {
@@ -2750,11 +2754,11 @@ var $exeDevice = {
                 p.description = $exeDevice.normalizeVisibleCircuitText(description);
                 p.tikzCode = $exeDevice.normalizeTikzCode(tikzCode);
                 p.solution = solutionChar;
-                p.quextion = $exeDevice.normalizeVisibleCircuitText(linarray[3]);
-                p.options[0] = $exeDevice.normalizeVisibleCircuitText(linarray[4]);
-                p.options[1] = $exeDevice.normalizeVisibleCircuitText(linarray[5]);
-                p.options[2] = $exeDevice.normalizeVisibleCircuitText(linarray[6]);
-                p.options[3] = $exeDevice.normalizeVisibleCircuitText(linarray[7]);
+                p.quextion = sanitizeImportedHtml($exeDevice.normalizeVisibleCircuitText(linarray[3]));
+                p.options[0] = sanitizeImportedHtml($exeDevice.normalizeVisibleCircuitText(linarray[4]));
+                p.options[1] = sanitizeImportedHtml($exeDevice.normalizeVisibleCircuitText(linarray[5]));
+                p.options[2] = sanitizeImportedHtml($exeDevice.normalizeVisibleCircuitText(linarray[6]));
+                p.options[3] = sanitizeImportedHtml($exeDevice.normalizeVisibleCircuitText(linarray[7]));
                 p.numberOptions = linarray.length - 4;
                 questions.push(p);
                 sourceLines.push(trimmed);
@@ -2762,7 +2766,7 @@ var $exeDevice = {
                 const linarray1 = trimmed.split('#');
                 p.typeSelect = 2;
                 p.solutionQuestion = linarray1[0];
-                p.quextion = linarray1[1];
+                p.quextion = sanitizeImportedHtml(linarray1[1]);
                 p.percentageShow = 35;
                 if (p.quextion && p.solutionQuestion) {
                     questions.push(p);

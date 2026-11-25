@@ -322,3 +322,67 @@ for (const { device, source, file, input = '#eXeGameImportGame', imported, after
         await kept?.(page);
     });
 }
+
+// electrical-circuits has no file import: its questions come from Create with AI, through the same parser.
+test('electrical-circuits loads questions from Create with AI, saves them and starts the game without running them', async ({
+    authenticatedPage: page,
+    createProject,
+}) => {
+    // Each circuit is compiled with TikZJax before it is added.
+    test.setTimeout(150000);
+    await page.route(`**${probe}`, route => route.fulfill({ status: 404, body: '' }));
+    const uuid = await createProject(page, 'electrical-circuits AI import');
+    await gotoWorkarea(page, uuid);
+    await waitForAppReady(page);
+    await selectFirstPage(page);
+    await addIdevice(page, 'electrical-circuits');
+    await page.locator('#elceTikzCode').waitFor({ state: 'attached' });
+
+    await page
+        .locator('#node-content .exe-form-tabs a')
+        .filter({ hasText: /^\s*(AI|IA)\s*$/ })
+        .first()
+        .click();
+    await page.locator('#eXeETabQuestions').click();
+    await page
+        .locator('#eXeEQuestionsArea')
+        .fill(
+            String.raw`A resistor#\begin{circuitikz}\draw (0,0) to[R=10 \Omega] (3,0);\end{circuitikz}#A#Is R<sub>1</sub> shown?${image}#Yes${image}#No`,
+        );
+    await page.locator('#eXeESaveButton').click();
+    await expect
+        .poll(
+            () =>
+                page.evaluate(() =>
+                    (window as any).$exeDevice.selectsGame.some((q: any) => /R<sub>1/.test(q.quextion)),
+                ),
+            {
+                timeout: 90000,
+            },
+        )
+        .toBe(true);
+    await page
+        .getByRole('dialog')
+        .filter({ hasText: 'The questions have been added successfully' })
+        .getByRole('button', { name: 'Accept' })
+        .click();
+    // Only the imported question, without the one the editor starts with.
+    await page.evaluate(() => {
+        const device = (window as any).$exeDevice;
+        device.selectsGame = device.selectsGame.filter((q: any) => /R<sub>1/.test(q.quextion));
+        device.active = 0;
+        device.showQuestion(0);
+    });
+    await savedAndStarted('#elcpStartGame-0')(page);
+
+    await page.evaluate(src => {
+        const control = document.createElement('img');
+        control.onerror = () => {
+            (window as any).ranControl = true;
+        };
+        control.src = src;
+    }, probe);
+    await page.waitForFunction(() => (window as any).ranControl === true);
+    expect(await page.evaluate(() => (window as any).ranImportedHtml)).toBeUndefined();
+    await shownSanitized('#elcpQuestion-0', '<sub>1</sub>')(page);
+});
