@@ -6,6 +6,7 @@ import {
     saveIdevice,
     selectFirstPage,
     waitForAppReady,
+    waitForPreviewContent,
 } from '../../helpers/workarea-helpers';
 
 // An image whose handler would run if the imported text reached the page as markup. It writes
@@ -73,6 +74,22 @@ const editQuestion = async (page: Page) => {
 };
 const editorShowsImageAsText = async (page: Page) => {
     expect((await editorTexts(page)).join('\n')).toContain(image);
+};
+const importFile = async (page: Page, input: string, file: { name: string; mimeType: string; body: string }) => {
+    // Import reads the file once its change handler is wired, which a loaded runner can delay.
+    await page.waitForFunction(
+        selector => {
+            const element = document.querySelector(selector);
+            return !!element && !!(window as any).jQuery?._data(element, 'events')?.change;
+        },
+        input,
+        { timeout: 30000 },
+    );
+    await page.locator(input).setInputFiles({
+        name: file.name,
+        mimeType: file.mimeType,
+        buffer: Buffer.from(file.body),
+    });
 };
 // Games show the imported text as HTML once the iDevice is saved and the game started.
 // Pastes generated questions into Create with AI and adds them, as the author does.
@@ -462,21 +479,7 @@ for (const { device, source, file, input = '#eXeGameImportGame', ai, imported, a
         if (ai) {
             await pasteIntoCreateWithAI(page, ai);
         } else if (file) {
-            // Import reads the file once its change handler is wired, which a loaded runner can delay.
-            await page.waitForFunction(
-                selector => {
-                    const element = document.querySelector(selector);
-                    return !!element && !!(window as any).jQuery?._data(element, 'events')?.change;
-                },
-                input,
-                { timeout: 30000 },
-            );
-
-            await page.locator(input).setInputFiles({
-                name: file.name,
-                mimeType: file.mimeType,
-                buffer: Buffer.from(file.body),
-            });
+            await importFile(page, input, file);
         }
         await imported(page);
         await after?.(page);
@@ -545,4 +548,37 @@ test('electrical-circuits loads questions from Create with AI, saves them and st
     await page.waitForFunction(() => (window as any).ranControl === true);
     expect(await page.evaluate(() => (window as any).ranImportedHtml)).toBeUndefined();
     await shownSanitized('#elcpQuestion-0', '<sub>1</sub>')(page);
+});
+
+// A glossary definition becomes the question. Its tag has no ">", so a pattern that drops complete
+// tags let it through, and the preview's LaTeX prerenderer closed it with the markup it writes for
+// the formula after it.
+test('quick-questions-multiple-choice imports a glossary whose definition has an unclosed tag and a formula, and the preview shows its text', async ({
+    authenticatedPage: page,
+    createProject,
+}) => {
+    await page.route(`**${probe}`, route => route.fulfill({ status: 404, body: '' }));
+    const uuid = await createProject(page, 'quick-questions-multiple-choice glossary import');
+    await gotoWorkarea(page, uuid);
+    await waitForAppReady(page);
+    await selectFirstPage(page);
+    await addIdevice(page, 'quick-questions-multiple-choice');
+    await importFile(page, '#eXeGameImportGame', {
+        name: 'glossary.xml',
+        mimeType: 'text/xml',
+        body: `<?xml version="1.0" encoding="UTF-8"?>
+<GLOSSARY><INFO><NAME>Glossary</NAME><ENTRIES><ENTRY>
+  <CONCEPT>WATER</CONCEPT>
+  <DEFINITION><![CDATA[<p>A clear liquid</p><img src=${probe} onerror=top.ranImportedHtml=true;// \\(x\\)]]></DEFINITION>
+</ENTRY></ENTRIES></INFO></GLOSSARY>`,
+    });
+    await expect(page.locator('#seleccionaEQuestion')).toHaveValue(/^A clear liquid/);
+    await savedAndStarted()(page);
+
+    expect(await waitForPreviewContent(page)).toBe(true);
+    const preview = page.frameLocator('#preview-iframe');
+    await preview.locator('#seleccionaStartGame-0').click();
+    const question = preview.locator('#seleccionaQuestion-0');
+    await expect(question).toContainText('A clear liquid');
+    await expect(question.locator('img')).toHaveCount(0);
 });

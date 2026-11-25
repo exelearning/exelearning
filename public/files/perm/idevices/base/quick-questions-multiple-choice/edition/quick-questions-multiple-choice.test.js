@@ -595,6 +595,25 @@ describe('quick-questions-multiple-choice Moodle import', () => {
         expect(question.quextion).toBe('What does &lt;p> do?');
         expect(question.options.slice(0, 2)).toEqual(['It starts a &lt;p>', 'Nothing']);
     });
+
+    it('writes the definition of a glossary entry, its question, as text, an unclosed tag included', () => {
+        global.$exeDevice = undefined;
+        const device = global.loadIdevice(join(__dirname, 'quick-questions-multiple-choice.js'));
+        const addQuestions = vi.spyOn(device, 'addQuestions').mockImplementation(() => {});
+        // A pattern that drops complete tags let this one through, and the LaTeX prerenderer
+        // closed it with the markup it writes for the formula.
+        device.importGlosary(`<?xml version="1.0" encoding="UTF-8"?>
+<GLOSSARY><INFO><ENTRIES><ENTRY>
+  <CONCEPT>WATER</CONCEPT>
+  <DEFINITION>&lt;p&gt;H&lt;sub&gt;2&lt;/sub&gt;O &amp;lt;b&amp;gt; &lt;img src=x onerror=alert(1);// \\(x\\)</DEFINITION>
+</ENTRY></ENTRIES></INFO></GLOSSARY>`);
+        const [[[question]]] = addQuestions.mock.calls;
+
+        expect(question.solutionQuestion).toBe('WATER');
+        expect(question.quextion.startsWith('H2O &lt;b> ')).toBe(true);
+        // happy-dom keeps the attributes of the unclosed tag as text; a browser drops them. Neither opens a tag.
+        expect(question.quextion).not.toMatch(/<[A-Za-z/!?]/);
+    });
 });
 
 describe('quick-questions-multiple-choice text import', () => {
