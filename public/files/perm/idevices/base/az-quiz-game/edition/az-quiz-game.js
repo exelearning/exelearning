@@ -975,9 +975,13 @@ var $exeDevice = {
 
         let words = [],
             zr = true;
+        // Reading a field decodes it, and the game shows the word and its
+        // definition as HTML: what the reading leaves is written as text, so a
+        // tag written as entities, typed or imported, shows as written.
+        const escapeTags = $exeDevicesEdition.iDevice.common.escapeTags;
 
         $('.roscoWordEdition').each(function () {
-            const word = clear($(this).val().trim());
+            const word = escapeTags(clear($(this).val().trim()));
             words.push(word);
             if (word.length > 0) zr = false;
         });
@@ -989,7 +993,7 @@ var $exeDevice = {
 
         const definitions = $('.roscoDefinitionEdition')
             .map(function () {
-                return clear($(this).val());
+                return escapeTags(clear($(this).val()));
             })
             .get();
 

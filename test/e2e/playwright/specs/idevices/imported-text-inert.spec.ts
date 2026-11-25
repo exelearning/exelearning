@@ -274,6 +274,20 @@ cases.push(
         kept: shownSanitized('#trivialQuestion-0', '<sub>2</sub>'),
     },
     {
+        device: 'az-quiz-game',
+        source: 'a definition with a tag written as entities, saves it and starts the game,',
+        file: { name: 'words.txt', mimeType: 'text/plain', body: `Apple#${asEntities} A fruit#0` },
+        imported: async page => {
+            await expect(page.locator('.roscoDefinitionEdition').first()).toHaveValue(/A fruit/);
+        },
+        after: savedAndStarted('#roscoStartGame-0'),
+        // Saving reads the field once, and what that leaves shows as written.
+        kept: async page => {
+            await expect(page.locator('#roscoPDefinition-0')).toContainText(`${image} A fruit`);
+            expect(await page.locator('#roscoPDefinition-0 img').count()).toBe(0);
+        },
+    },
+    {
         device: 'scrambled-list',
         source: 'a text file whose element closes its field and adds an image',
         file: { name: 'list.txt', mimeType: 'text/plain', body: `First">${image}#Second#Third` },

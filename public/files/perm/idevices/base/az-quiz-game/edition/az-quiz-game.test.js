@@ -900,3 +900,79 @@ describe('az-quiz-game minimum score text', () => {
         expect(saveAndReadMsgs().msgPassScore).toBe('Nota mínima para superar la actividad: %s');
     });
 });
+
+
+describe('az-quiz-game save', () => {
+  // The real helpers, taken before other suites replace $exeDevicesEdition.
+  const realCommon = global.$exeDevicesEdition.iDevice.common;
+  let device;
+  let saved;
+
+  beforeEach(() => {
+    saved = {
+      $: global.$,
+      jQuery: global.jQuery,
+      document: global.document,
+      translate: global._,
+      edition: global.$exeDevicesEdition,
+      tinymce: global.tinymce,
+    };
+    global.$ = realEnvironment.$;
+    global.jQuery = realEnvironment.jQuery;
+    global.document = realEnvironment.document;
+    global._ = realEnvironment.translate;
+    global.tinymce = { editors: [{ getContent: () => '' }, { getContent: () => '' }] };
+    global.$exeDevicesEdition = {
+      iDevice: {
+        common: realCommon,
+        gamification: {
+          itinerary: { getValues: () => ({}) },
+          progressBar: { getValues: () => ({}) },
+          passScore: { getValues: () => ({}) },
+          scorm: { getValues: () => ({}) },
+        },
+      },
+    };
+    global.$exeDevice = undefined;
+    device = global.loadIdevice(join(__dirname, 'az-quiz-game.js'));
+    device.letters = 'A';
+    vi.spyOn(device, 'getIdeviceID').mockReturnValue('rosco-1');
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+    global.$ = saved.$;
+    global.jQuery = saved.jQuery;
+    global.document = saved.document;
+    global._ = saved.translate;
+    global.$exeDevicesEdition = saved.edition;
+    global.tinymce = saved.tinymce;
+  });
+
+  const form = (word, definition) => {
+    document.body.innerHTML = `
+      <input class="roscoWordEdition">
+      <input class="roscoDefinitionEdition">
+      <img class="roscoStartEdition" src="roscoStart.png">`;
+    document.querySelector('.roscoWordEdition').value = word;
+    document.querySelector('.roscoDefinitionEdition').value = definition;
+  };
+
+  it('writes what reading the fields leaves as text, since the game shows it as HTML', () => {
+    // A Moodle definition encoded twice reaches its field as a tag written as entities.
+    form('Apple', '&lt;img src="x" onerror="window.ran = true"&gt; A fruit');
+
+    const [word] = device.validateData().wordsGame;
+
+    expect(word.definition).toBe('&lt;img src="x" onerror="window.ran = true"> A fruit');
+    expect(word.word).toBe('Apple');
+  });
+
+  it('keeps ordinary text, and the text of markup, as before', () => {
+    form('Apple', 'R&D: <b>a</b> fruit');
+
+    const [word] = device.validateData().wordsGame;
+
+    expect(word.definition).toBe('R&D: a fruit');
+  });
+});
