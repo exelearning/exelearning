@@ -1555,7 +1555,12 @@ var $exeDevice = {
             });
             if (word && questionText) {
                 let wd = {
-                    word: $exeDevicesEdition.iDevice.common.removeTags(word),
+                    // The list of definitions shows the word as HTML, and the
+                    // text of an element read as text can hold tags: it is
+                    // written as text, as the words of a text file are.
+                    word: $exeDevicesEdition.iDevice.common.escapeTags(
+                        $exeDevicesEdition.iDevice.common.removeTags(word)
+                    ),
                     // The definition is shown as HTML: its text is written for
                     // it, so a tag written as entities shows as written.
                     definition: $exeDevicesEdition.iDevice.common.escapeTags(

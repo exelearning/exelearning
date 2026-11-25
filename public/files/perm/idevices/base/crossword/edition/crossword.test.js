@@ -409,6 +409,23 @@ describe('crossword Moodle import', () => {
     // Shown as HTML, the definition reads as written: "<p>", not a paragraph.
     expect(words).toEqual([{ word: 'paragraph', definition: 'What does &lt;p> start?' }]);
   });
+
+  it('writes as text a word whose element is read as text and holds a tag', () => {
+    global.$exeDevice = undefined;
+    const device = global.loadIdevice(join(__dirname, 'crossword.js'));
+    const addWords = vi.spyOn(device, 'addWords').mockImplementation(() => {});
+    device.importCuestionaryXML(`<?xml version="1.0" encoding="UTF-8"?>
+<quiz>
+  <question type="shortanswer">
+    <questiontext format="html"><text>A tag</text></questiontext>
+    <answer fraction="100"><text>&lt;style&gt;&lt;img src=x onerror=alert(1)&gt;&lt;/style&gt;</text></answer>
+  </question>
+</quiz>`);
+    const [[words]] = addWords.mock.calls;
+
+    // The list of definitions shows the word as HTML: its tag stays text.
+    expect(words[0].word).toBe('&lt;img src=x onerror=alert(1)>');
+  });
 });
 
 describe('crossword text and glossary imports', () => {

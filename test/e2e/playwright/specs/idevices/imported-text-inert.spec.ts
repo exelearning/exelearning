@@ -362,6 +362,41 @@ cases.push(
         kept: shownSanitized('#ccgmDefinitions-0', '<sub>2</sub>'),
     },
     {
+        device: 'crossword',
+        source: 'a Moodle quiz whose answer holds a tag in an element read as text, saves it and shows the definitions,',
+        file: {
+            name: 'quiz.xml',
+            mimeType: 'text/xml',
+            // The board has 16 squares, and the puzzle is built around the longest word: the tag
+            // fits it once written as text. Unclosed, it is closed by the markup the list puts
+            // after the word.
+            body: quiz(`  <question type="shortanswer">
+    <questiontext format="html"><text>To fill</text></questiontext>
+    <answer fraction="100"><text>load</text></answer>
+  </question>
+  <question type="shortanswer">
+    <questiontext format="html"><text>Music with words</text></questiontext>
+    <answer fraction="100"><text>song</text></answer>
+  </question>
+  <question type="shortanswer">
+    <questiontext format="html"><text>A tag</text></questiontext>
+    <answer fraction="100"><text><![CDATA[<textarea><svg/onload=f</textarea>]]></text></answer>
+  </question>`),
+        },
+        imported: async page => {
+            await expect
+                .poll(() => page.evaluate(() => (window as any).$exeDevice.wordsGame.length))
+                .toBeGreaterThanOrEqual(3);
+        },
+        after: savedAndStarted('#ccgmShowDefinitions-0'),
+        // The list of definitions writes each word as HTML: the tag shows as text.
+        kept: async page => {
+            const definitions = page.locator('#ccgmDefinitions-0');
+            await expect(definitions).toContainText('<svg/onload=f');
+            await expect(definitions.locator('svg')).toHaveCount(0);
+        },
+    },
+    {
         device: 'guess',
         source: 'definitions with image tags, saves it and starts the game,',
         file: {
