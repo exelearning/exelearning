@@ -363,6 +363,19 @@ describe('word-search iDevice export', () => {
             expect($eXeSopa.instances[instance].counter).toBe(240);
         });
     });
+
+    describe('the list of words', () => {
+        it('keeps a quotation mark of a word inside its value attribute', () => {
+            document.body.innerHTML = '<ul id="sopaWords-0"></ul>';
+
+            window.WordFindGame.append($('#sopaWords-0'), 'a"onclick="x', 'A <b>definition</b>', 0, false, false);
+
+            const input = document.querySelector('#sopaWords-0 input.SSP-Word');
+            expect(input.value).toBe('a"onclick="x');
+            expect(input.getAttributeNames()).toEqual(['class', 'value']);
+            expect(document.querySelector('#sopaWords-0 b').textContent).toBe('definition');
+        });
+    });
 });
 
 describe('word-search minimum score notice', () => {

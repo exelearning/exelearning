@@ -1792,10 +1792,12 @@ $(function () {
             var t = n('.SPP-PuzzleSquare').toArray();
             return t.length - t.filter((t) => t.textContent.trim()).length;
         }),
+            // The word is written in a value attribute: a quotation mark in it,
+            // which an imported word can hold, would end the attribute.
             (a.insertWordBefore = function (t, r) {
                 n(
                     '<li><input class="SSP-Word" value="' +
-                        (r || '') +
+                        String(r || '').replace(/"/g, '&quot;') +
                         '"></li>'
                 ).insertBefore(t);
             }),
@@ -1818,7 +1820,7 @@ $(function () {
                         '<span>' +
                         (e || '') +
                         '</span><input class="SSP-Word SPP-WordsHide" value="' +
-                        (r || '') +
+                        String(r || '').replace(/"/g, '&quot;') +
                         '"></li>'
                 ).appendTo(t);
             }),
