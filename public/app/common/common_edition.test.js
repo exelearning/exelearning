@@ -295,16 +295,8 @@ describe('common_edition.js', () => {
         expect(sanitizeCollaborativeHtml).not.toHaveBeenCalled();
       });
 
-      it('keeps formatting and drops event handlers with the editor sanitizer', async () => {
-        const { sanitizeCollaborativeHtml } = await import('../utils/sanitizeHtml.js');
-        window.SanitizeHtml = { sanitizeCollaborativeHtml };
-        vi.spyOn(console, 'warn').mockImplementation(() => {});
-
-        const html = sanitizeImportedHtml(`H<sub>2</sub>O${handler}`);
-
-        expect(html).toContain('H<sub>2</sub>O');
-        expect(html).not.toContain('onerror');
-      });
+      // With the editor's sanitizer itself, it is checked in trueorfalse.test.js: an await
+      // here lets the colour picker timers that init() tests leave behind fire mid-file.
 
       it('keeps only the text without the sanitizer', () => {
         expect(sanitizeImportedHtml(`<b>Is it</b> &lt;p&gt;?${handler}`)).toBe('Is it &lt;p>?');
