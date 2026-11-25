@@ -2506,12 +2506,16 @@ var $exeDevice = {
     insertWords: function (lines) {
         const lineFormat = /^([^#]+)#([^#]+)(#([^#]+))?(#([^#]+))?$/;
         let words = [];
+        // A line comes from a text file or from Create with AI, and the game
+        // shows the definition as HTML: it is sanitized. The word is drawn
+        // letter by letter, as text.
+        const { sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
         lines.forEach((line) => {
             if (lineFormat.test(line)) {
                 const p = $exeDevice.getCuestionDefault();
                 const parts = line.split('#');
                 p.word = parts[0];
-                p.definition = parts[1];
+                p.definition = sanitizeImportedHtml(parts[1]);
                 if (p.word && p.definition) {
                     words.push(p);
                 }
@@ -2543,12 +2547,12 @@ var $exeDevice = {
         if ($entries.length === 0) return false;
 
         const words = [];
+        // A glossary keeps the text of its definitions, which the game shows
+        // as HTML: read without running anything, then written as text.
+        const { removeTags, escapeTags } = $exeDevicesEdition.iDevice.common;
         $entries.find('ENTRY').each(function () {
             const concept = $(this).find('CONCEPT').text(),
-                definition = $(this)
-                    .find('DEFINITION')
-                    .text()
-                    .replace(/<[^>]*>/g, '');
+                definition = escapeTags(removeTags($(this).find('DEFINITION').text()));
             if (concept && definition) {
                 let wd = {
                     word: concept,

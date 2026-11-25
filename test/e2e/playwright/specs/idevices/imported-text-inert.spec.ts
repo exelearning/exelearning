@@ -291,6 +291,20 @@ cases.push(
         kept: shownSanitized('#ccgmDefinitions-0', '<sub>2</sub>'),
     },
     {
+        device: 'guess',
+        source: 'definitions with image tags, saves it and starts the game,',
+        file: {
+            name: 'words.txt',
+            mimeType: 'text/plain',
+            body: `WATER#H<sub>2</sub>O${image}\nWATERFALL#Falling H<sub>2</sub>O${image}`,
+        },
+        imported: async page => {
+            await expect(page.locator('#adivinaEDefinitionWord')).toHaveValue(/H<sub>2<\/sub>O/);
+        },
+        after: savedAndStarted('#adivinaStartGame-0'),
+        kept: shownSanitized('#adivinaDefinition-0', '<sub>2</sub>'),
+    },
+    {
         device: 'az-quiz-game',
         source: 'a definition with a tag written as entities, saves it and starts the game,',
         file: { name: 'words.txt', mimeType: 'text/plain', body: `Apple#${asEntities} A fruit#0` },
