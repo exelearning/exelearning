@@ -1054,16 +1054,20 @@ var $exeDevice = {
     insertQuestions: function (lines) {
         const lineFormat = /^([^#]+)(#([^#]+)){3,9}$/;
         let valids = 0;
+        // A line comes from a text file or from Create with AI, and the game
+        // shows the question and clues as HTML: they are sanitized. The
+        // solution is compared with the answer and shown as text.
+        const { sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
         lines.forEach((line) => {
             if (lineFormat.test(line)) {
                 const p = $exeDevice.getCuestionDefault(),
                     linarray = line.trim().split('#');
                 p.solution = linarray[0];
-                p.question = linarray[1];
+                p.question = sanitizeImportedHtml(linarray[1]);
 
                 p.numberClues = linarray.length - 2;
                 for (let i = 0; i < p.clues.length; i++)
-                    if (i < p.numberClues) p.clues[i] = linarray[i + 2];
+                    if (i < p.numberClues) p.clues[i] = sanitizeImportedHtml(linarray[i + 2]);
                 valids++;
                 $exeDevice.questionsGame.push(p);
             }

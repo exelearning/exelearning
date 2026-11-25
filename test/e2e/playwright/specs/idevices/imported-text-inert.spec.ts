@@ -351,6 +351,26 @@ cases.push(
         kept: shownSanitized('#descubreMultimedia-0', '<sub>2</sub>'),
     },
     {
+        device: 'identify',
+        source: 'a question and clues with image tags and saves it, which starts the game,',
+        file: {
+            name: 'questions.txt',
+            mimeType: 'text/plain',
+            body: `Water#What is H<sub>2</sub>O?${image}#A liquid${image}#Wet#Clear`,
+        },
+        imported: async page => {
+            await expect
+                .poll(() =>
+                    page.evaluate(() =>
+                        (window as any).$exeDevice.questionsGame.some((q: any) => q.question.includes('H<sub>2')),
+                    ),
+                )
+                .toBe(true);
+        },
+        after: savedAndStarted(),
+        kept: shownSanitized('#idfMessageClue-0', '<sub>2</sub>'),
+    },
+    {
         device: 'az-quiz-game',
         source: 'a definition with a tag written as entities, saves it and starts the game,',
         file: { name: 'words.txt', mimeType: 'text/plain', body: `Apple#${asEntities} A fruit#0` },
