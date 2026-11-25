@@ -430,11 +430,15 @@ for (const { device, source, file, input = '#eXeGameImportGame', ai, imported, a
         if (ai) {
             await pasteIntoCreateWithAI(page, ai);
         } else if (file) {
-            // Import reads the file once its change handler is wired.
-            await page.waitForFunction(selector => {
-                const element = document.querySelector(selector);
-                return !!element && !!(window as any).jQuery?._data(element, 'events')?.change;
-            }, input);
+            // Import reads the file once its change handler is wired, which a loaded runner can delay.
+            await page.waitForFunction(
+                selector => {
+                    const element = document.querySelector(selector);
+                    return !!element && !!(window as any).jQuery?._data(element, 'events')?.change;
+                },
+                input,
+                { timeout: 30000 },
+            );
 
             await page.locator(input).setInputFiles({
                 name: file.name,
