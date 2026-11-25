@@ -703,3 +703,37 @@ describe('discover minimum score text', () => {
         expect(device.ci18n.msgPassScore).toBe('Minimum score needed to pass this activity: %s');
     });
 });
+
+describe('discover cards from Create with AI', () => {
+    const handler = '<img src="x" onerror="window.ran = true">';
+    // insertCards also sets the game mode through jQuery: the real one, as the lifecycle tests use.
+    const jq = window.jQuery;
+    let device;
+    let added;
+    let saved;
+
+    beforeEach(() => {
+        saved = { $: global.$, jQuery: global.jQuery };
+        global.$ = jq;
+        global.jQuery = jq;
+        global.$exeDevice = undefined;
+        device = global.loadIdevice(join(__dirname, 'discover.js'));
+        added = [];
+        vi.spyOn(device, 'addCards').mockImplementation(cards => added.push(...cards));
+    });
+
+    afterEach(() => {
+        delete window.SanitizeHtml;
+        global.$ = saved.$;
+        global.jQuery = saved.jQuery;
+    });
+
+    it('sanitizes the text of each card, keeping plain text as it is', () => {
+        window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+
+        device.insertCards([`H<sub>2</sub>O${handler}#R&D`]);
+
+        expect(added[0].data[0].eText).toBe(`sanitized:H<sub>2</sub>O${handler}`);
+        expect(added[0].data[1].eText).toBe('R&D');
+    });
+});

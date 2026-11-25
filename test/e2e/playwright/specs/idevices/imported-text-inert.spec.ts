@@ -40,9 +40,11 @@ const trueFalse = (question: string) =>
 interface ImportCase {
     device: string;
     source: string;
-    file: { name: string; mimeType: string; body: string };
+    file?: { name: string; mimeType: string; body: string };
     /** The file input of the import, when it is not the shared one. */
     input?: string;
+    /** Text pasted into Create with AI, for an iDevice whose only working import is that one. */
+    ai?: string;
     /** Waits until the import is done, on something the imported markup cannot break. */
     imported: (page: Page) => Promise<void>;
     /** What the author does next with the imported content, before checking that nothing ran. */
@@ -73,6 +75,25 @@ const editorShowsImageAsText = async (page: Page) => {
     expect((await editorTexts(page)).join('\n')).toContain(image);
 };
 // Games show the imported text as HTML once the iDevice is saved and the game started.
+// Pastes generated questions into Create with AI and adds them, as the author does.
+const pasteIntoCreateWithAI = async (page: Page, text: string) => {
+    await page
+        .locator('#node-content .exe-form-tabs a')
+        .filter({ hasText: /^\s*(AI|IA)\s*$/ })
+        .first()
+        .click();
+    await page.locator('#eXeETabQuestions').click();
+    await page.locator('#eXeEQuestionsArea').fill(text);
+    await page.locator('#eXeESaveButton').click();
+};
+// Create with AI confirms the added questions in an alert that blocks the editor until accepted.
+const acceptAddedAlert = async (page: Page) => {
+    await page
+        .getByRole('dialog')
+        .filter({ hasText: 'The questions have been added successfully' })
+        .getByRole('button', { name: 'Accept' })
+        .click();
+};
 // Games without a start button show at once.
 const savedAndStarted = (start?: string) => async (page: Page) => {
     const id = await page.locator('#node-content .idevice_node').first().getAttribute('id');
@@ -322,6 +343,14 @@ cases.push(
         kept: shownSanitized('#sopaWords-0', '<sub>2</sub>'),
     },
     {
+        device: 'discover',
+        source: 'cards from Create with AI with image tags, saves it and starts the game,',
+        ai: `H<sub>2</sub>O${image}#Water\nCO<sub>2</sub>#Carbon dioxide\nNaCl#Salt`,
+        imported: acceptAddedAlert,
+        after: savedAndStarted('#descubreStartGame2-0'),
+        kept: shownSanitized('#descubreMultimedia-0', '<sub>2</sub>'),
+    },
+    {
         device: 'az-quiz-game',
         source: 'a definition with a tag written as entities, saves it and starts the game,',
         file: { name: 'words.txt', mimeType: 'text/plain', body: `Apple#${asEntities} A fruit#0` },
@@ -348,7 +377,7 @@ cases.push(
     },
 );
 
-for (const { device, source, file, input = '#eXeGameImportGame', imported, after, kept } of cases) {
+for (const { device, source, file, input = '#eXeGameImportGame', ai, imported, after, kept } of cases) {
     test(`${device} imports ${source} without running it`, async ({ authenticatedPage: page, createProject }) => {
         // Every request for the probe image fails at once.
         await page.route(`**${probe}`, route => route.fulfill({ status: 404, body: '' }));
@@ -357,17 +386,21 @@ for (const { device, source, file, input = '#eXeGameImportGame', imported, after
         await waitForAppReady(page);
         await selectFirstPage(page);
         await addIdevice(page, device);
-        // Import reads the file once its change handler is wired.
-        await page.waitForFunction(selector => {
-            const element = document.querySelector(selector);
-            return !!element && !!(window as any).jQuery?._data(element, 'events')?.change;
-        }, input);
+        if (ai) {
+            await pasteIntoCreateWithAI(page, ai);
+        } else if (file) {
+            // Import reads the file once its change handler is wired.
+            await page.waitForFunction(selector => {
+                const element = document.querySelector(selector);
+                return !!element && !!(window as any).jQuery?._data(element, 'events')?.change;
+            }, input);
 
-        await page.locator(input).setInputFiles({
-            name: file.name,
-            mimeType: file.mimeType,
-            buffer: Buffer.from(file.body),
-        });
+            await page.locator(input).setInputFiles({
+                name: file.name,
+                mimeType: file.mimeType,
+                buffer: Buffer.from(file.body),
+            });
+        }
         await imported(page);
         await after?.(page);
 
@@ -400,18 +433,10 @@ test('electrical-circuits loads questions from Create with AI, saves them and st
     await addIdevice(page, 'electrical-circuits');
     await page.locator('#elceTikzCode').waitFor({ state: 'attached' });
 
-    await page
-        .locator('#node-content .exe-form-tabs a')
-        .filter({ hasText: /^\s*(AI|IA)\s*$/ })
-        .first()
-        .click();
-    await page.locator('#eXeETabQuestions').click();
-    await page
-        .locator('#eXeEQuestionsArea')
-        .fill(
-            String.raw`A resistor#\begin{circuitikz}\draw (0,0) to[R=10 \Omega] (3,0);\end{circuitikz}#A#Is R<sub>1</sub> shown?${image}#Yes${image}#No`,
-        );
-    await page.locator('#eXeESaveButton').click();
+    await pasteIntoCreateWithAI(
+        page,
+        String.raw`A resistor#\begin{circuitikz}\draw (0,0) to[R=10 \Omega] (3,0);\end{circuitikz}#A#Is R<sub>1</sub> shown?${image}#Yes${image}#No`,
+    );
     await expect
         .poll(
             () =>
@@ -423,11 +448,7 @@ test('electrical-circuits loads questions from Create with AI, saves them and st
             },
         )
         .toBe(true);
-    await page
-        .getByRole('dialog')
-        .filter({ hasText: 'The questions have been added successfully' })
-        .getByRole('button', { name: 'Accept' })
-        .click();
+    await acceptAddedAlert(page);
     // Only the imported question, without the one the editor starts with.
     await page.evaluate(() => {
         const device = (window as any).$exeDevice;

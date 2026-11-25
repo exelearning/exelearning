@@ -1634,6 +1634,8 @@ var $exeDevice = {
             questions = [],
             types = [0, 0, 0];
 
+        // The lines come from Create with AI, and the game shows each card's
+        // text as HTML: it is sanitized, keeping its formatting.
         lines.forEach(function (line) {
             if (lineFormat.test(line)) {
                 const q = $exeDevice.getQuestionDefault();
@@ -1642,7 +1644,7 @@ var $exeDevice = {
                 types[typeGame]++;
                 for (let i = 0; i < q.data.length; i++) {
                     if (i < linarray.length) {
-                        q.data[i].eText = linarray[i];
+                        q.data[i].eText = $exeDevicesEdition.iDevice.common.sanitizeImportedHtml(linarray[i]);
                     }
                 }
                 questions.push(q);
@@ -2123,7 +2125,7 @@ var $exeDevice = {
                 types[typeGame]++;
                 for (let i = 0; i < q.data.length; i++) {
                     if (i < linarray.length) {
-                        q.data[i].eText = linarray[i];
+                        q.data[i].eText = $exeDevicesEdition.iDevice.common.sanitizeImportedHtml(linarray[i]);
                     }
                 }
                 questions.push(q);
