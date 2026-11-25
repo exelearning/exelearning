@@ -274,6 +274,23 @@ cases.push(
         kept: shownSanitized('#trivialQuestion-0', '<sub>2</sub>'),
     },
     {
+        device: 'crossword',
+        source: 'definitions with image tags, saves it and shows the definitions,',
+        file: {
+            name: 'words.txt',
+            mimeType: 'text/plain',
+            body: `WATER#H<sub>2</sub>O${image}\nTEA#A hot drink${image}\nRATE#A speed`,
+        },
+        imported: async page => {
+            await expect
+                .poll(() => page.evaluate(() => (window as any).$exeDevice.wordsGame.length))
+                .toBeGreaterThanOrEqual(3);
+        },
+        // The puzzle shows at once: the link shows its definitions.
+        after: savedAndStarted('#ccgmShowDefinitions-0'),
+        kept: shownSanitized('#ccgmDefinitions-0', '<sub>2</sub>'),
+    },
+    {
         device: 'az-quiz-game',
         source: 'a definition with a tag written as entities, saves it and starts the game,',
         file: { name: 'words.txt', mimeType: 'text/plain', body: `Apple#${asEntities} A fruit#0` },
