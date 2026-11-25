@@ -13,6 +13,8 @@ import {
 const probe = '/imported-text-probe.png';
 const image = `<img src="${probe}" onerror="top.ranImportedHtml = true">`;
 const asEntities = image.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+// The same image without quotation marks, which JSON written into the page would escape.
+const unquotedImage = `<img src=${probe} onerror=top.ranImportedHtml=true>`;
 
 const quiz = (question: string) => `<?xml version="1.0" encoding="UTF-8"?>
 <quiz>
@@ -39,6 +41,8 @@ interface ImportCase {
     device: string;
     source: string;
     file: { name: string; mimeType: string; body: string };
+    /** The file input of the import, when it is not the shared one. */
+    input?: string;
     /** Waits until the import is done, on something the imported markup cannot break. */
     imported: (page: Page) => Promise<void>;
     /** What the author does next with the imported content, before checking that nothing ran. */
@@ -232,6 +236,44 @@ cases.push(
         kept: shownSanitized('#seleccionaQuestion-0', '<sub>2</sub>'),
     },
     {
+        device: 'trivial',
+        source: 'a text file into a topic with image tags, saves it and shows the question,',
+        input: '#trivialLoadGame',
+        file: {
+            name: 'questions.txt',
+            mimeType: 'text/plain',
+            body: `A#Is H<sub>2</sub>O water?${unquotedImage}#Yes${unquotedImage}#No`,
+        },
+        imported: async page => {
+            await expect
+                .poll(() =>
+                    page.evaluate(() =>
+                        (window as any).$exeDevice.temas[0].some((q: any) => q.quextion.includes('Is H')),
+                    ),
+                )
+                .toBe(true);
+        },
+        // A player, the start, and the imported question: what a throw leads to.
+        after: async page => {
+            // The board has two topics, and every topic needs its questions: the second gets the same file.
+            await page.evaluate(() => {
+                const device = (window as any).$exeDevice;
+                device.temas[1] = JSON.parse(JSON.stringify(device.temas[0]));
+            });
+            const id = await page.locator('#node-content .idevice_node').first().getAttribute('id');
+            await saveIdevice(page, id as string);
+            await page.waitForFunction(() => (window as any).$eXeTrivial?.options?.[0]);
+            await page.evaluate(() => {
+                const game = (window as any).$eXeTrivial;
+                (window as any).$('#trivialNameGamers-0 input').val('Ana');
+                game.startGame(0);
+                const index = game.options[0].temas[0].findIndex((q: any) => q.quextion.includes('Is H'));
+                game.showQuestion(0, index, 0);
+            });
+        },
+        kept: shownSanitized('#trivialQuestion-0', '<sub>2</sub>'),
+    },
+    {
         device: 'scrambled-list',
         source: 'a text file whose element closes its field and adds an image',
         file: { name: 'list.txt', mimeType: 'text/plain', body: `First">${image}#Second#Third` },
@@ -244,7 +286,7 @@ cases.push(
     },
 );
 
-for (const { device, source, file, imported, after, kept } of cases) {
+for (const { device, source, file, input = '#eXeGameImportGame', imported, after, kept } of cases) {
     test(`${device} imports ${source} without running it`, async ({ authenticatedPage: page, createProject }) => {
         // Every request for the probe image fails at once.
         await page.route(`**${probe}`, route => route.fulfill({ status: 404, body: '' }));
@@ -254,12 +296,12 @@ for (const { device, source, file, imported, after, kept } of cases) {
         await selectFirstPage(page);
         await addIdevice(page, device);
         // Import reads the file once its change handler is wired.
-        await page.waitForFunction(() => {
-            const input = document.querySelector('#eXeGameImportGame');
-            return !!input && !!(window as any).jQuery?._data(input, 'events')?.change;
-        });
+        await page.waitForFunction(selector => {
+            const element = document.querySelector(selector);
+            return !!element && !!(window as any).jQuery?._data(element, 'events')?.change;
+        }, input);
 
-        await page.locator('#eXeGameImportGame').setInputFiles({
+        await page.locator(input).setInputFiles({
             name: file.name,
             mimeType: file.mimeType,
             buffer: Buffer.from(file.body),

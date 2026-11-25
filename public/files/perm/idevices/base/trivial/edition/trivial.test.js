@@ -498,3 +498,41 @@ describe('trivial Moodle import', () => {
     expect(question.options.slice(0, 2)).toEqual(['It starts a &lt;p>', 'Nothing']);
   });
 });
+
+describe('trivial text import', () => {
+  const handler = '<img src="x" onerror="window.ran = true">';
+  let device;
+
+  beforeEach(() => {
+    global.$exeDevice = undefined;
+    device = global.loadIdevice(join(__dirname, 'trivial.js'));
+    device.temas = [[]];
+    device.activeTema = 0;
+  });
+
+  afterEach(() => {
+    delete window.SanitizeHtml;
+  });
+
+  it('sanitizes the question and options of each line', () => {
+    window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+
+    const [choice, written] = device.importText(
+      `A#Is H<sub>2</sub>O water?${handler}#Yes${handler}#No\nwater#What is H<sub>2</sub>O?${handler}`
+    );
+
+    expect(choice.quextion).toBe(`sanitized:Is H<sub>2</sub>O water?${handler}`);
+    expect(choice.options.slice(0, 2)).toEqual([`sanitized:Yes${handler}`, 'No']);
+    expect(written.quextion).toBe(`sanitized:What is H<sub>2</sub>O?${handler}`);
+    // The word of a written answer is drawn letter by letter, as text.
+    expect(written.solutionQuestion).toBe('water');
+  });
+
+  it('keeps plain text as it is', () => {
+    const [question] = device.importText('B#R&D or Q&A?#R&D#Q&A');
+
+    expect(question.quextion).toBe('R&D or Q&A?');
+    expect(question.options.slice(0, 2)).toEqual(['R&D', 'Q&A']);
+    expect(question.solution).toBe('B');
+  });
+});

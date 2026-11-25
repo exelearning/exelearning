@@ -1743,9 +1743,16 @@ var $exeDevice = {
         let html = '<div class="trivial-IDevice">';
         html += divIntrunstion;
         html += `<div class="game-evaluation-ids js-hidden" data-id="${$exeDevice.getIdeviceID()}" data-evaluationb="${dataGame.evaluation}" data-evaluationid="${dataGame.evaluationID}"></div>`;
+        // The game reads its data back with .text(). Written as text, the
+        // JSON keeps each question as stored, markup included; written as
+        // it is, the page parsed that markup and the reading decoded it.
         html +=
             '<div class="trivial-DataGame js-hidden">' +
-            $exeDevice.Encrypt(dataGame) +
+            $exeDevice
+                .Encrypt(dataGame)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;') +
             '</div>';
         html += linksImages;
         html += linksAudios;
@@ -2963,6 +2970,10 @@ var $exeDevice = {
             questions = JSON.parse(
                 JSON.stringify($exeDevice.temas[$exeDevice.activeTema])
             );
+        // The game shows the question and options of each line as HTML: they
+        // are sanitized. The word of a written answer is drawn letter by
+        // letter, as text.
+        const { sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
 
         lines.forEach(function (line) {
             const p = $exeDevice.getCuestionDefault();
@@ -2977,11 +2988,11 @@ var $exeDevice = {
                     }
                 }
                 p.solution = solution;
-                p.quextion = linarray[1];
-                p.options[0] = linarray[2] || '';
-                p.options[1] = linarray[3] || '';
-                p.options[2] = linarray.length > 4 ? linarray[4] : '';
-                p.options[3] = linarray.length > 5 ? linarray[5] : '';
+                p.quextion = sanitizeImportedHtml(linarray[1]);
+                p.options[0] = sanitizeImportedHtml(linarray[2] || '');
+                p.options[1] = sanitizeImportedHtml(linarray[3] || '');
+                p.options[2] = sanitizeImportedHtml(linarray.length > 4 ? linarray[4] : '');
+                p.options[3] = sanitizeImportedHtml(linarray.length > 5 ? linarray[5] : '');
                 p.numberOptions = linarray.length - 2;
                 questions.push(p);
                 valids++;
@@ -2989,7 +3000,7 @@ var $exeDevice = {
                 var linarray1 = line.trim().split('#');
                 p.typeSelect = 2;
                 p.solutionQuestion = linarray1[0];
-                p.quextion = linarray1[1];
+                p.quextion = sanitizeImportedHtml(linarray1[1]);
                 p.percentageShow = 35;
                 if (p.quextion && p.solutionQuestion) {
                     questions.push(p);
