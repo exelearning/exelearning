@@ -3449,6 +3449,10 @@ var $exeDevice = {
                 /^([0-3]|[ABCD]{0,4})#([^#]+)#([^#]+)#([^#]*)(#([^#]*))?(#([^#]*))?$/i,
             lineFormat1 = /^([^#]+)#([^#]+)(#([^#]+))?(#([^#]+))?$/;
         let questions = [];
+        // A line comes from a text file or from Create with AI, and the game
+        // shows its question and options as HTML: they are sanitized. The
+        // word of a written answer is drawn letter by letter, as text.
+        const { sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
 
         lines.forEach((line) => {
             const p = $exeDevice.getCuestionDefault();
@@ -3464,18 +3468,18 @@ var $exeDevice = {
                     }
                 }
                 p.solution = solutionChar;
-                p.quextion = linarray[1];
-                p.options[0] = linarray[2] || '';
-                p.options[1] = linarray[3] || '';
-                p.options[2] = linarray[4] || '';
-                p.options[3] = linarray[5] || '';
+                p.quextion = sanitizeImportedHtml(linarray[1]);
+                p.options[0] = sanitizeImportedHtml(linarray[2] || '');
+                p.options[1] = sanitizeImportedHtml(linarray[3] || '');
+                p.options[2] = sanitizeImportedHtml(linarray[4] || '');
+                p.options[3] = sanitizeImportedHtml(linarray[5] || '');
                 p.numberOptions = linarray.length - 2;
                 questions.push(p);
             } else if (lineFormat1.test(line)) {
                 const linarray1 = line.trim().split('#');
                 p.typeSelect = 2;
                 p.solutionQuestion = linarray1[0];
-                p.quextion = linarray1[1];
+                p.quextion = sanitizeImportedHtml(linarray1[1]);
                 p.percentageShow = 35;
                 if (p.quextion && p.solutionQuestion) {
                     questions.push(p);

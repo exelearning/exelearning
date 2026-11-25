@@ -218,6 +218,20 @@ cases.push(
         kept: shownSanitized('#quextQuestion-0', '<sub>2</sub>'),
     },
     {
+        device: 'quick-questions-multiple-choice',
+        source: 'a text file with image tags, saves it and starts the game,',
+        file: {
+            name: 'questions.txt',
+            mimeType: 'text/plain',
+            body: `A#Is H<sub>2</sub>O water?${image}#Yes${image}#No`,
+        },
+        imported: async page => {
+            await expect(page.locator('#seleccionaEQuestion')).toHaveValue(/Is H<sub>2<\/sub>O water\?/);
+        },
+        after: savedAndStarted('#seleccionaStartGame-0'),
+        kept: shownSanitized('#seleccionaQuestion-0', '<sub>2</sub>'),
+    },
+    {
         device: 'scrambled-list',
         source: 'a text file whose element closes its field and adds an image',
         file: { name: 'list.txt', mimeType: 'text/plain', body: `First">${image}#Second#Third` },
