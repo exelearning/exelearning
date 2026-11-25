@@ -441,6 +441,77 @@ describe('trueorfalse iDevice', () => {
     });
 
   /**
+   * The imported question, feedback and suggestion go to TinyMCE, where markup
+   * is live, so they are sanitized when they are imported.
+   */
+  describe('imported questions', () => {
+    const handler = '<img src="x" onerror="window.ran = true">';
+    // HTML escaped in the XML text, one of the two forms Moodle writes
+    // (happy-dom misreads the other one, CDATA).
+    const xmlText = html => html.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const moodleXml = (question, feedback) =>
+      '<?xml version="1.0" encoding="UTF-8"?><quiz><question type="truefalse">' +
+      `<questiontext format="html"><text>${xmlText(question)}</text></questiontext>` +
+      `<answer fraction="100"><text>true</text><feedback><text>${xmlText(feedback)}</text></feedback></answer>` +
+      '<answer fraction="0"><text>false</text></answer></question></quiz>';
+    let added;
+
+    beforeEach(() => {
+      added = [];
+      vi.spyOn($exeDevice, 'addQuestions').mockImplementation(questions => added.push(...questions));
+    });
+
+    afterEach(() => {
+      delete window.SanitizeHtml;
+      delete window.ran;
+    });
+
+    const markSanitized = () => {
+      window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+    };
+
+    it('sanitizes the question and feedback of a Moodle question', () => {
+      markSanitized();
+
+      $exeDevice.importCuestionaryXML(moodleXml(`<p>Is it <b>true</b>?${handler}</p>`, `<p>Yes${handler}</p>`));
+
+      expect(added).toHaveLength(1);
+      expect(added[0].question).toBe(`sanitized:<p>Is it <b>true</b>?${handler}</p>`);
+      expect(added[0].feedback).toBe(`sanitized:<p>Yes${handler}</p>`);
+      expect(added[0].solution).toBe(1);
+    });
+
+    it('sanitizes every field of a text line, which also carries Create with AI output', () => {
+      markSanitized();
+
+      $exeDevice.insertQuestions([`Is it <b>true</b>?${handler}#1#A hint${handler}#Yes${handler}`]);
+
+      expect(added).toHaveLength(1);
+      expect(added[0].question).toBe(`sanitized:Is it <b>true</b>?${handler}`);
+      expect(added[0].suggestion).toBe(`sanitized:A hint${handler}`);
+      expect(added[0].feedback).toBe(`sanitized:Yes${handler}`);
+    });
+
+    it('keeps formatting and drops event handlers with the editor sanitizer', async () => {
+      const { sanitizeCollaborativeHtml } = await import('../../../../../../app/utils/sanitizeHtml.js');
+      window.SanitizeHtml = { sanitizeCollaborativeHtml };
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      $exeDevice.importCuestionaryXML(moodleXml(`<p>Is it <b>true</b>?${handler}</p>`, 'Yes'));
+
+      expect(added[0].question).toContain('<b>true</b>');
+      expect(added[0].question).not.toContain('onerror');
+      expect(window.ran).toBeUndefined();
+    });
+
+    it('keeps only the text when the sanitizer is not available', () => {
+      $exeDevice.insertQuestions([`Is it <b>true</b>?${handler} &lt;p&gt;#1#hint#feedback`]);
+
+      expect(added[0].question).toBe('Is it true? &lt;p>');
+    });
+  });
+
+  /**
    * Importing a question file is asynchronous, so the read can complete after
    * the editor closed. The callback used to reach `$exeDevice` through the
    * global, which by then holds whatever iDevice the author opened next.

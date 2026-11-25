@@ -313,6 +313,16 @@ describe('form iDevice edition', () => {
       expect(savedQuestion.answer).toBe('1');
     });
 
+    it('loads an imported question for editing as stored, so an escaped tag stays text', () => {
+      renderTrueFalseEditor();
+      const baseText = '&lt;img src="x" onerror="window.ran = true">';
+      $exeDevice.questionsForm = [{ id: 'imported', activityType: 'true-false', baseText, answer: '1' }];
+
+      $exeDevice.setDataFromTrueFalseQuestion({ dataset: { id: 'imported' } });
+
+      expect(document.getElementById('formPreviewTextarea').value).toBe(baseText);
+    });
+
     it.each([
       [1, 'InputTrue'],
       ['1', 'InputTrue'],
@@ -855,6 +865,16 @@ describe('form iDevice edition', () => {
         vi.advanceTimersByTime(100);
 
         expect(document.querySelector('.small-textarea').value).toBe('Answer A');
+      });
+
+      it('loads an imported question for editing as stored, so an escaped tag stays text', () => {
+        const question = buildSelectionForm();
+        const baseText = '&lt;img src="x" onerror="window.ran = true">';
+        $exeDevice.questionsForm[0].baseText = baseText;
+
+        $exeDevice.setDataFromSelectionQuestion(question);
+
+        expect(document.getElementById('formPreview').value).toBe(baseText);
       });
 
       it('does not fill the form once the edition closed', () => {

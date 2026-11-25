@@ -2,9 +2,10 @@ import type { Page } from '@playwright/test';
 import { expect, test } from '../../fixtures/auth.fixture';
 import { addIdevice, gotoWorkarea, selectFirstPage, waitForAppReady } from '../../helpers/workarea-helpers';
 
-// An image whose handler would run if the imported text reached the page as markup.
+// An image whose handler would run if the imported text reached the page as markup. It writes
+// to top, so a run inside TinyMCE's frame is seen too.
 const probe = '/imported-text-probe.png';
-const image = `<img src="${probe}" onerror="window.ranImportedHtml = true">`;
+const image = `<img src="${probe}" onerror="top.ranImportedHtml = true">`;
 const asEntities = image.replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 const quiz = (question: string) => `<?xml version="1.0" encoding="UTF-8"?>
@@ -34,9 +35,41 @@ interface ImportCase {
     file: { name: string; mimeType: string; body: string };
     /** Waits until the import is done, on something the imported markup cannot break. */
     imported: (page: Page) => Promise<void>;
+    /** What the author does next with the imported content, before checking that nothing ran. */
+    after?: (page: Page) => Promise<void>;
     /** Checks what the iDevice kept, once it is known that nothing ran. */
     kept?: (page: Page) => Promise<void>;
 }
+
+/** Text of the TinyMCE editors (one, or all of them), read through their API. */
+const editorTexts = (page: Page, id?: string, format = 'text'): Promise<string[]> =>
+    page.evaluate(
+        ({ id, format }) => {
+            const tinymce = (window as any).tinymce;
+            const editors = id ? [tinymce.get(id)] : tinymce.get();
+            return editors.filter(Boolean).map((editor: any) => editor.getContent({ format }) as string);
+        },
+        { id, format },
+    );
+const editorShows = (text: string, id?: string) => async (page: Page) => {
+    await expect.poll(async () => (await editorTexts(page, id)).some(content => content.includes(text))).toBe(true);
+};
+// form: opens the imported question for editing, which loads it into TinyMCE.
+const editQuestion = async (page: Page) => {
+    await page.locator('#formPreview .QuestionLabel_edit').first().click();
+    await editorShows('Is the sky blue?')(page);
+};
+const editorShowsImageAsText = async (page: Page) => {
+    expect((await editorTexts(page)).join('\n')).toContain(image);
+};
+// trueorfalse: the fields are rich text, so the formatting stays and only the handler goes.
+const tofFields = ['tofEQuestionEditor', 'tofEFeedBackEditor', 'tofESuggestionEditor'];
+const tofSanitized = async (page: Page) => {
+    expect((await editorTexts(page, 'tofEQuestionEditor', 'html')).join('')).toMatch(/<(b|strong)>blue<\/\1>/);
+    for (const id of tofFields) {
+        expect((await editorTexts(page, id, 'html')).join('')).not.toContain('onerror');
+    }
+};
 
 const cardShown = (input: string, text: RegExp) => async (page: Page) => {
     await expect(page.locator(input)).toHaveValue(text);
@@ -110,6 +143,48 @@ cases.push(
         },
     },
     {
+        device: 'form',
+        source: 'a Moodle true/false question written as entities, and edits it,',
+        file: { name: 'questions.xml', mimeType: 'text/xml', body: trueFalse(`Is the sky blue? ${asEntities}`) },
+        imported: questionShown,
+        after: editQuestion,
+        kept: editorShowsImageAsText,
+    },
+    {
+        device: 'form',
+        source: 'a Moodle multiple-choice question written as entities, and edits it,',
+        file: {
+            name: 'questions.xml',
+            mimeType: 'text/xml',
+            body: multiChoice(`Is the sky blue? ${asEntities}`, ['Yes', 'No']),
+        },
+        imported: questionShown,
+        after: editQuestion,
+        kept: editorShowsImageAsText,
+    },
+    {
+        device: 'trueorfalse',
+        source: 'a Moodle question with an image tag',
+        file: {
+            name: 'questions.xml',
+            mimeType: 'text/xml',
+            body: trueFalse(`<p>Is the sky <b>blue</b>?${image}</p>`),
+        },
+        imported: editorShows('Is the sky blue?', 'tofEQuestionEditor'),
+        kept: tofSanitized,
+    },
+    {
+        device: 'trueorfalse',
+        source: 'a text file with image tags in every field',
+        file: {
+            name: 'questions.txt',
+            mimeType: 'text/plain',
+            body: `Is the sky <b>blue</b>?${image}#1#A hint${image}#Yes${image}`,
+        },
+        imported: editorShows('Is the sky blue?', 'tofEQuestionEditor'),
+        kept: tofSanitized,
+    },
+    {
         device: 'scrambled-list',
         source: 'a text file whose element closes its field and adds an image',
         file: { name: 'list.txt', mimeType: 'text/plain', body: `First">${image}#Second#Third` },
@@ -122,7 +197,7 @@ cases.push(
     },
 );
 
-for (const { device, source, file, imported, kept } of cases) {
+for (const { device, source, file, imported, after, kept } of cases) {
     test(`${device} imports ${source} without running it`, async ({ authenticatedPage: page, createProject }) => {
         // Every request for the probe image fails at once.
         await page.route(`**${probe}`, route => route.fulfill({ status: 404, body: '' }));
@@ -143,6 +218,7 @@ for (const { device, source, file, imported, kept } of cases) {
             buffer: Buffer.from(file.body),
         });
         await imported(page);
+        await after?.(page);
 
         // The same image, loaded now in the page: once its handler has run, the imported one's would have.
         await page.evaluate(src => {

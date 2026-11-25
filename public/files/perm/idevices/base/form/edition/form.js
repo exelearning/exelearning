@@ -2707,7 +2707,9 @@ var $exeDevice = {
         let newTextarea = $exeDevice.ideviceBody.querySelector(
             `TEXTAREA[id^="${$exeDevice.formPreviewId}"]`
         );
-        newTextarea.innerHTML = questionData.baseText.replace(
+        // value, as the other question types do: innerHTML would decode the
+        // &lt; of an escaped tag, and the editor would read it as markup.
+        newTextarea.value = questionData.baseText.replace(
             /<p>\s*(<br\s*\/?>)?\s*<\/p>/gi,
             ''
         );
@@ -2757,7 +2759,8 @@ var $exeDevice = {
         let questionTextarea = $exeDevice.ideviceBody.querySelector(
             `TEXTAREA[id^=${$exeDevice.formPreviewId}`
         );
-        questionTextarea.innerHTML = questionData.baseText.replace(
+        // value, not innerHTML: see setDataFromTrueFalseQuestion.
+        questionTextarea.value = questionData.baseText.replace(
             /<p>\s*(<br\s*\/?>)?\s*<\/p>/gi,
             ''
         );
