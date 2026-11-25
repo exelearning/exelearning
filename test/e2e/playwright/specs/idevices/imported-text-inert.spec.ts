@@ -371,6 +371,26 @@ cases.push(
         kept: shownSanitized('#idfMessageClue-0', '<sub>2</sub>'),
     },
     {
+        device: 'classify',
+        source: 'cards with image tags, saves it and starts the game,',
+        file: {
+            name: 'cards.txt',
+            mimeType: 'text/plain',
+            body: `0#H<sub>2</sub>O${image}\n0#CO<sub>2</sub>\n1#Iron${image}\n1#Gold`,
+        },
+        imported: async page => {
+            await expect
+                .poll(() =>
+                    page.evaluate(() =>
+                        (window as any).$exeDevice.wordsGame.some((q: any) => q.eText.includes('H<sub>2')),
+                    ),
+                )
+                .toBe(true);
+        },
+        after: savedAndStarted('#clasificaStartGame-0'),
+        kept: shownSanitized('#clasificaMainContainer-0', '<sub>2</sub>'),
+    },
+    {
         device: 'az-quiz-game',
         source: 'a definition with a tag written as entities, saves it and starts the game,',
         file: { name: 'words.txt', mimeType: 'text/plain', body: `Apple#${asEntities} A fruit#0` },

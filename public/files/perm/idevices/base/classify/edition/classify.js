@@ -1751,6 +1751,9 @@ var $exeDevice = {
         const lineFormat = /^([0-8])#([^#]+)$/;
         let questions = [],
             valids = [];
+        // A line comes from a text file or from Create with AI, and the game
+        // shows each card's text as HTML: it is sanitized.
+        const { sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
 
         lines.forEach((line) => {
             if (lineFormat.test(line)) {
@@ -1759,7 +1762,7 @@ var $exeDevice = {
                 const [group, eText] = line.trim().split('#');
                 Object.assign(p, {
                     type: 1,
-                    eText,
+                    eText: sanitizeImportedHtml(eText),
                     group: parseInt(group, 10),
                 });
                 questions.push(p);
