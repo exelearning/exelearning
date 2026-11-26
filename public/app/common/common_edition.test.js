@@ -270,6 +270,119 @@ describe('common_edition.js', () => {
       });
     });
 
+    describe('protectImportedLatex', () => {
+      const { protectImportedLatex } = globalThis.$exeDevicesEdition.iDevice.common;
+
+      it.each([
+        [null, ''],
+        [undefined, ''],
+        [42, '42'],
+        ['plain & text, 1 < 2', 'plain & text, 1 < 2'],
+        ['\\(x<y\\)', '\\(x&lt;y\\)'],
+        ['\\[x<y\\] $$a<b$$', '\\[x&lt;y\\] $$a&lt;b$$'],
+        ['\\(x<y\\land y>0\\)', '\\(x&lt;y\\land y>0\\)'],
+        ['\\(0<x>1\\)', '\\(0&lt;x>1\\)'],
+        ['\\(a<b c>d\\)', '\\(a&lt;b c>d\\)'],
+        ['\\(x&lt;y &amp; z\\)', '\\(x&lt;y &amp; z\\)'],
+        ['\\begin{align}a&<b\\\\c&<d\\end{align}', '\\begin{align}a&&lt;b\\\\c&&lt;d\\end{align}'],
+        [
+          '\\begin{align}a<b\\begin{align}c<d\\end{align}e<f\\end{align}',
+          '\\begin{align}a&lt;b\\begin{align}c&lt;d\\end{align}e&lt;f\\end{align}',
+        ],
+        ['\\(x<img src=x onerror=alert(1)>y\\)', '\\(x&lt;img src=x onerror=alert(1)>y\\)'],
+      ])('protects only complete TeX text: %s', (input, expected) => {
+        expect(protectImportedLatex(input)).toBe(expected);
+        expect(protectImportedLatex(expected)).toBe(expected);
+      });
+
+      it.each([
+        '\\[a+b=<BR>c\\]',
+        '\\(<SPAN>x</SPAN>\\)',
+        '\\(<span style=color:red>x</span>\\)',
+        '\\(<SpAn title="a > b" style=\'color:red\'>x</SpAn><br />y\\)',
+        '\\(a<!-- \\) ignored -->b\\)',
+        '\\(a<br>b\\)',
+      ])('leaves editor formatting as HTML: %s', input => {
+        expect(protectImportedLatex(input)).toBe(input);
+      });
+
+      it.each([
+        '<a href="/help" title="\\(">help</a> \\(x=1\\) after',
+        '<a title=\\(>help</a> \\(x=1\\) after',
+        '<!-- \\( -->help \\(x=1\\) after',
+        '<code>\\(</code> starts a formula; <code>\\)</code> ends it.',
+        '<pre>\\(x<y\\)</pre>',
+        '<textarea>\\(x<y\\)</textarea>',
+        '<SCRIPT>\\(x<y\\)</SCRIPT>',
+        '\\(x <code>sample</code> <a>link</a> \\)',
+        '\\(unfinished <b>format</b>',
+        '\\[unfinished x<y',
+        '\\begin{align}x<y\\end{other}',
+        '<code>\\(unfinished',
+      ])('does not pair delimiters in attributes or across code boundaries: %s', input => {
+        expect(protectImportedLatex(input)).toBe(input);
+      });
+
+      it('resumes protection after code and leaves delimiters inside attributes untouched', () => {
+        expect(protectImportedLatex('<code>\\(x<y\\)</code> \\(a<b\\)')).toBe(
+          '<code>\\(x<y\\)</code> \\(a&lt;b\\)'
+        );
+        expect(protectImportedLatex('\\(a<span title="\\) <tag>">b</span><c\\)')).toBe(
+          '\\(a<span title="\\) <tag>">b</span>&lt;c\\)'
+        );
+      });
+
+      // Outside a formula, a tag, a comment or raw text ends where the
+      // browser ends it, whatever the form of its attributes.
+      it.each([
+        // An unquoted value holding "=", a stray "/", other attribute names.
+        [String.raw`<a href=/x?a=b title="\(">help</a> \(x<y\)`, String.raw`<a href=/x?a=b title="\(">help</a> \(x&lt;y\)`],
+        [String.raw`<a title="\(" / x>help</a> \(x<y\)`, String.raw`<a title="\(" / x>help</a> \(x&lt;y\)`],
+        [String.raw`<a @click="\(" :title='\[' data-x=a=b>help</a> \(x<y\)`, String.raw`<a @click="\(" :title='\[' data-x=a=b>help</a> \(x&lt;y\)`],
+        [String.raw`<a title="\(\)"x=">"/>help</a> \(x<y\)`, String.raw`<a title="\(\)"x=">"/>help</a> \(x&lt;y\)`],
+        [String.raw`<a x =  "\(" >help</a> \(x<y\)`, String.raw`<a x =  "\(" >help</a> \(x&lt;y\)`],
+        // Comments, empty or closed by "--!>".
+        [String.raw`<!--> \(x<y\)`, String.raw`<!--> \(x&lt;y\)`],
+        [String.raw`<!---> \(x<y\)`, String.raw`<!---> \(x&lt;y\)`],
+        [String.raw`<!-- \( --!> \(x<y\)`, String.raw`<!-- \( --!> \(x&lt;y\)`],
+        // What the browser reads as a comment.
+        [String.raw`<?x \(?> <a href="#">link</a> \(y<z\)`, String.raw`<?x \(?> <a href="#">link</a> \(y&lt;z\)`],
+        [String.raw`<!x \(> <a href="#">link</a> \(y<z\)`, String.raw`<!x \(> <a href="#">link</a> \(y&lt;z\)`],
+        [String.raw`</ x \(> <a href="#">link</a> \(y<z\)`, String.raw`</ x \(> <a href="#">link</a> \(y&lt;z\)`],
+        // Raw text ends at its end tag, attributes included.
+        [String.raw`<script>\(</script foo> \(x<y\)`, String.raw`<script>\(</script foo> \(x&lt;y\)`],
+        [String.raw`<textarea>\(</textarea/> \(x<y\)`, String.raw`<textarea>\(</textarea/> \(x&lt;y\)`],
+        // Inside a formula, a "<" is a comparison unless it opens a well-formed
+        // tag, though the browser would read the rest of the text as one.
+        [String.raw`<p>When is \(x<y\) true?</p>`, String.raw`<p>When is \(x&lt;y\) true?</p>`],
+        [String.raw`\(x<y\) <b>bold</b> \(a<b\)`, String.raw`\(x&lt;y\) <b>bold</b> \(a&lt;b\)`],
+      ])('reads markup outside a formula as the browser does: %s', (input, expected) => {
+        expect(protectImportedLatex(input)).toBe(expected);
+        expect(protectImportedLatex(expected)).toBe(expected);
+      });
+
+      it.each([
+        // The browser shows nothing after a tag, or a comment, the text ends inside.
+        String.raw`<a title="\(x<y\)`,
+        String.raw`a<b \(x<y\)`,
+        String.raw`<!-- \( never closed \(x<y\)`,
+        String.raw`<?x \(x<y\)`,
+        // Raw text not closed by its own end tag, and plaintext, which never ends.
+        String.raw`<script>\(</scripts> \(x<y\)`,
+        String.raw`<plaintext>\(x<y\) </plaintext> \(a<b\)`,
+      ])('leaves what the browser never shows as text: %s', input => {
+        expect(protectImportedLatex(input)).toBe(input);
+      });
+
+      it('reads a long tag the text ends inside in linear time', () => {
+        const started = performance.now();
+        for (const input of [`<a ${'x'.repeat(50000)}="`, `<a x=${'a/'.repeat(25000)}`, `<a ${'a '.repeat(25000)}`]) {
+          expect(protectImportedLatex(input)).toBe(input);
+        }
+        expect(performance.now() - started).toBeLessThan(1000);
+      });
+    });
+
     describe('sanitizeImportedHtml', () => {
       const { sanitizeImportedHtml } = globalThis.$exeDevicesEdition.iDevice.common;
       const handler = '<img src="x" onerror="window.ran = true">';

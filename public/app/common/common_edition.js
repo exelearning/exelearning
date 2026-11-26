@@ -211,35 +211,149 @@ var $exeDevicesEdition = {
                     .replace(/<(?=[A-Za-z\/!?])/g, '&lt;');
             },
             /**
-             * HTML from an imported file or from Create with AI, for a field
-             * shown as HTML. It is sanitized as content from a collaborator
-             * is: formatting stays; scripts, event handlers and unsafe links
-             * go. Without that sanitizer, only its text is kept, written with
-             * escapeTags. Text in which nothing opens a tag cannot become
-             * markup, so it is kept as it is, "&" and all.
+             * Protect TeX comparisons before an import is parsed as HTML.
+             * Only complete formulas in text are changed; delimiters inside
+             * tags, attributes, comments and code/raw-text elements, found as
+             * the browser finds them, are not math.
+             * Editor formatting stays HTML for the sanitizer/prerenderer.
+             * Entities and matrix "&" separators are left untouched.
+             * This is not a sanitizer: callers must still sanitize HTML or
+             * extract its text and escape it for its eventual destination.
              *
-             * A formula (\(…\), \[…\], $$…$$, \begin{…}…\end{…}) is TeX, not
-             * HTML: a "<" in it, as in \(x<y\) or \(x<y\land y>0\), would be
-             * read as a tag and cut the formula or the rest of the text. It
-             * is written as &lt;, which MathJax and the LaTeX prerenderers
-             * read as "<". Only the markup an editor leaves in a formula, a
-             * line break, a formatting tag with quoted attributes or a
-             * comment, is left as markup to the sanitizer, as is the rest of
-             * the text.
+             * @param {*} html
+             * @returns {string}
+             */
+            protectImportedLatex: function (html) {
+                const text = html == null ? '' : String(html);
+                // Outside a formula, markup is read as the browser's tokenizer
+                // reads it, so that a delimiter in a tag, in any form of
+                // attribute, or in a comment is never taken for TeX. Its
+                // whitespace is tab, line feed, form feed, carriage return and
+                // space only.
+                const comment = /<!--(?:-?>|[\s\S]*?--!?>)/y;
+                const bogusComment = /<(?:!|\?|\/(?![A-Za-z]))[^>]*>/y;
+                const tag = /<\/?([A-Za-z][^\t\n\f\r \/>]*)(?=[\t\n\f\r \/>])(?:[\t\n\f\r \/]|[^\t\n\f\r \/>][^\t\n\f\r \/>=]*(?=[\t\n\f\r \/>=])(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r >"'][^\t\n\f\r >]*(?=[\t\n\f\r >])|(?=>))|(?![\t\n\f\r ]*=)))*>/y;
+                // Inside one, only a well-formed tag is markup: any other "<"
+                // is a comparison, as in "x<y" or "a<b c>d". Read as the
+                // browser reads it, "<y\) true?</p>" would be a tag.
+                const formulaTag = /<\/?([A-Za-z][\w:-]*)(?:\s+[A-Za-z_:][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/y;
+                const formatting = /^<\/?(?:b|i|u|s|em|strong|span|sub|sup|del|ins|mark|small|big|font|br|wbr|p|div)(?:\s+[A-Za-z_:][\w:.-]*\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))*\s*\/?>$/i;
+                const skipped = /^(?:code|pre|script|style|textarea|noscript|title|xmp|iframe|noembed|noframes|plaintext)$/i;
+                const opening = /\\\(|\\\[|\$\$|\\begin\{([^{}]+)\}/y;
+                const output = [];
+                let formula = null;
+                let i = 0;
+                const append = function (part) {
+                    (formula ? formula.parts : output).push(part);
+                };
+                // Where the markup a pattern finds at a position ends. Markup
+                // that the text ends inside runs to its end, as in the browser.
+                const end = function (pattern, at) {
+                    pattern.lastIndex = at;
+                    return pattern.exec(text) ? pattern.lastIndex : text.length;
+                };
+
+                while (i < text.length) {
+                    if (text[i] === '<' && text.startsWith('<!--', i)) {
+                        const stop = end(comment, i);
+                        append(text.slice(i, stop));
+                        i = stop;
+                        continue;
+                    }
+                    let markup = null;
+                    if (text[i] === '<') {
+                        const pattern = formula ? formulaTag : tag;
+                        pattern.lastIndex = i;
+                        markup = pattern.exec(text);
+                    }
+                    if (markup) {
+                        const token = markup[0];
+                        if (token[1] !== '/' && skipped.test(markup[1])) {
+                            // A formula cannot span a code/raw-text element.
+                            if (formula) {
+                                output.push(text.slice(formula.start, i));
+                                formula = null;
+                            }
+                            // It ends at the first "</name" the browser takes
+                            // for its end tag; a plaintext element never ends.
+                            const closingTag = new RegExp('</' + markup[1] + '(?=[\\t\\n\\f\\r />])', 'ig');
+                            closingTag.lastIndex = i + token.length;
+                            const closing = /^plaintext$/i.test(markup[1]) ? null : closingTag.exec(text);
+                            const stop = closing ? end(tag, closing.index) : text.length;
+                            output.push(text.slice(i, stop));
+                            i = stop;
+                            continue;
+                        }
+                        // Inspect an entire tag at once so a delimiter (or
+                        // another "<") in its attributes cannot end a formula.
+                        append(formula && !formatting.test(token)
+                            ? token.replace(/<(?=[A-Za-z\/!?])/g, '&lt;')
+                            : token);
+                        i += token.length;
+                        continue;
+                    }
+                    if (text[i] === '<' && !formula) {
+                        // What the browser reads as a comment: "<!x>", "<?x>",
+                        // "</ x>".
+                        if (/^(?:[!?]|\/(?![A-Za-z]))/.test(text.slice(i + 1, i + 3))) {
+                            const stop = end(bogusComment, i);
+                            output.push(text.slice(i, stop));
+                            i = stop;
+                            continue;
+                        }
+                        // A tag the text ends inside: the browser drops the
+                        // rest, so no formula there is shown.
+                        if (/^\/?[A-Za-z]/.test(text.slice(i + 1, i + 3))) {
+                            output.push(text.slice(i));
+                            break;
+                        }
+                    }
+
+                    if (formula) {
+                        if (formula.environment && text.startsWith(formula.open, i)) {
+                            formula.depth++;
+                            append(formula.open);
+                            i += formula.open.length;
+                            continue;
+                        }
+                        if (text.startsWith(formula.close, i)) {
+                            append(formula.close);
+                            i += formula.close.length;
+                            if (--formula.depth === 0) {
+                                output.push(formula.parts.join(''));
+                                formula = null;
+                            }
+                            continue;
+                        }
+                        append(text[i] === '<' && /[A-Za-z\/!?]/.test(text[i + 1] || '') ? '&lt;' : text[i]);
+                    } else {
+                        opening.lastIndex = i;
+                        const start = opening.exec(text);
+                        if (start) {
+                            const close = start[1] ? '\\end{' + start[1] + '}'
+                                : start[0] === '$$' ? '$$' : start[0] === '\\(' ? '\\)' : '\\]';
+                            formula = { start: i, open: start[0], close: close, environment: start[1], depth: 1, parts: [start[0]] };
+                            i += start[0].length;
+                            continue;
+                        }
+                        output.push(text[i]);
+                    }
+                    i++;
+                }
+                if (formula) output.push(text.slice(formula.start));
+                return output.join('');
+            },
+            /**
+             * HTML from an imported file or Create with AI, for an HTML field.
+             * Keep formatting and TeX while removing active content. Without
+             * the sanitizer, return only escaped text. Text that opens no tag
+             * is kept as it is, including its existing entities and bare "&".
              *
              * @param {*} html
              * @returns {string}
              */
             sanitizeImportedHtml: function (html) {
-                const text = (html == null ? '' : String(html)).replace(
-                    /\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$|\\begin\{([^{}]+)\}[\s\S]*?\\end\{\1\}/g,
-                    function (formula) {
-                        return formula.replace(
-                            /<(?!\/?(?:b|i|u|s|em|strong|span|sub|sup|del|ins|mark|small|big|font|br|wbr|p|div)(?:\s+[A-Za-z][\w:.-]*\s*=\s*(?:"[^"]*"|'[^']*'))*\s*\/?>|!--[\s\S]*?-->)(?=[A-Za-z\/!?])/g,
-                            '&lt;'
-                        );
-                    }
-                );
+                const text = $exeDevicesEdition.iDevice.common.protectImportedLatex(html);
                 if (!/<[A-Za-z\/!?]/.test(text)) return text;
                 const common = $exeDevicesEdition.iDevice.common;
                 const sanitizer = window.SanitizeHtml && window.SanitizeHtml.sanitizeCollaborativeHtml;

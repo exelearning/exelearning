@@ -533,6 +533,43 @@ for (const { device, source, file, input = '#eXeGameImportGame', ai, imported, a
     });
 }
 
+test('quick-questions preserves imported formula formatting and keeps attribute and code delimiters separate', async ({
+    authenticatedPage: page,
+    createProject,
+}) => {
+    const uuid = await createProject(page, 'Imported formula formatting');
+    await gotoWorkarea(page, uuid);
+    await waitForAppReady(page);
+    await selectFirstPage(page);
+    await addIdevice(page, 'quick-questions');
+    await importFile(page, '#eXeGameImportGame', {
+        name: 'questions.txt',
+        mimeType: 'text/plain',
+        body:
+            '0#<a href="/help" title="\\(">help</a> ' +
+            '\\[a+b=<BR><SPAN style=color:red>c</SPAN>\\] ' +
+            '<code>\\(</code> starts; <code>\\)</code> ends. ' +
+            '\\(d<span style=color:red>+e</span>=f\\) ' +
+            // A tag in forms the browser accepts: an unquoted value with "=", and a stray "/".
+            '<a href=/x?a=b title="\\(" / x>more</a> \\(x<y\\) and \\(p<q\\)#Yes#No',
+    });
+    await expect(page.locator('#quextEQuestion')).toHaveValue(/help<\/a>/);
+    expect(await page.locator('#quextEQuestion').inputValue()).toContain('>more</a> \\(x&lt;y\\) and \\(p&lt;q\\)');
+    await savedAndStarted()(page);
+    expect(await waitForPreviewContent(page)).toBe(true);
+    const preview = page.frameLocator('#preview-iframe');
+    await preview.locator('#quextStartGame-0').click();
+    const question = preview.locator('#quextQuestion-0');
+    await expect(question.locator('a')).toHaveText(['help', 'more']);
+    await expect(question.locator('code')).toHaveText(['\\(', '\\)']);
+    // The prerenderer pairs the "\(" of the second title with the next "\)", so it skips "\(x<y\)".
+    await expect(question.locator('.exe-math-rendered')).toHaveCount(3);
+    const formulas = await question
+        .locator('.exe-math-rendered')
+        .evaluateAll(elements => elements.map(element => element.getAttribute('data-latex')?.replace(/\s/g, '')));
+    expect(formulas).toEqual(['\\[a+b=c\\]', '\\(d+e=f\\)', '\\(p<q\\)']);
+});
+
 // electrical-circuits has no file import: its questions come from Create with AI, through the same parser.
 test('electrical-circuits loads questions from Create with AI, saves them and starts the game without running them', async ({
     authenticatedPage: page,

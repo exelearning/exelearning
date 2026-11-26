@@ -504,6 +504,26 @@ describe('trueorfalse iDevice', () => {
       expect(window.ran).toBeUndefined();
     });
 
+    it('keeps formula formatting and text contexts through the real sanitizer', async () => {
+      const { sanitizeCollaborativeHtml } = await import('../../../../../../app/utils/sanitizeHtml.js');
+      window.SanitizeHtml = { sanitizeCollaborativeHtml };
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const question = '<a href="/help" title="\\(">help</a> ' +
+        '\\[a+b=<BR><SPAN style=color:red onclick=alert(1)>c</SPAN>\\] ' +
+        '<code>\\(</code> starts; <code>\\)</code> ends. \\(x<y\\)';
+
+      $exeDevice.importCuestionaryXML(moodleXml(question, 'Yes'));
+
+      const template = document.createElement('template');
+      template.innerHTML = added[0].question;
+      expect(template.content.querySelector('a').textContent).toBe('help');
+      expect(template.content.querySelectorAll('br')).toHaveLength(1);
+      expect(template.content.querySelector('span').textContent).toBe('c');
+      expect(template.content.querySelector('[onclick]')).toBeNull();
+      expect([...template.content.querySelectorAll('code')].map(node => node.textContent)).toEqual(['\\(', '\\)']);
+      expect(template.content.textContent).toBe('help \\[a+b=c\\] \\( starts; \\) ends. \\(x<y\\)');
+    });
+
     it('keeps only the text when the sanitizer is not available', () => {
       $exeDevice.insertQuestions([`Is it <b>true</b>?${handler} &lt;p&gt;#1#hint#feedback`]);
 
