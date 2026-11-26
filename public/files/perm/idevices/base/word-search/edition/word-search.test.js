@@ -364,6 +364,16 @@ describe('word-search text and glossary imports', () => {
     expect(added[0].definition).not.toMatch(/<[A-Za-z/!?]/);
   });
 
+  it('keeps the words of lines and glossary entries as plain text, as typed ones', () => {
+    device.insertWords(['A&lt;B#Less than', 'A&amp;lt;B#Literal reference']);
+    device.importGlosary(`<GLOSSARY><INFO><ENTRIES><ENTRY>
+      <CONCEPT>A&amp;lt;B</CONCEPT><DEFINITION>Less than</DEFINITION>
+    </ENTRY></ENTRIES></INFO></GLOSSARY>`);
+
+    // Their length is the length of the word, not of its escaped form.
+    expect(added.map(item => item.word)).toEqual(['A<B', 'A&lt;B', 'A<B']);
+  });
+
   it.each([
     [String.raw`When is \(x<y\) true?`, String.raw`When is \(x<y\) true?`],
     [String.raw`When is \(x<y\land y>0\) true?`, String.raw`When is \(x<y\land y>0\) true?`],

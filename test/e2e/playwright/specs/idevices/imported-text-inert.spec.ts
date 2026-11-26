@@ -617,6 +617,61 @@ test('crossword preserves canonical Moodle answers through editing, saving and p
     expect(state).toEqual({ words: ['A<B', 'BAT'], letters: ['A', '<', 'B'] });
 });
 
+test('word-search finds a quoted word, keeps the text of a word written with entities and solves the remaining words', async ({
+    authenticatedPage: page,
+    createProject,
+}) => {
+    const uuid = await createProject(page, 'Word-search quoted answer');
+    await gotoWorkarea(page, uuid);
+    await waitForAppReady(page);
+    await selectFirstPage(page);
+    await addIdevice(page, 'word-search');
+    await importFile(page, '#eXeGameImportGame', {
+        name: 'words.txt',
+        mimeType: 'text/plain',
+        body: 'a"b#Quoted word\ncat#An animal\na&amp;lt;b#Less than',
+    });
+    await expect
+        .poll(() => page.evaluate(() => (window as any).$exeDevice.wordsGame.map((item: any) => item.word)))
+        .toEqual(['a"b', 'cat', 'a&lt;b']);
+    await savedAndStarted()(page);
+    expect(await waitForPreviewContent(page)).toBe(true);
+    const preview = page.frameLocator('#preview-iframe');
+    await expect(preview.locator('#sopaPuzzle-0 .SPP-PuzzleSquare').first()).toBeVisible();
+    // The game plays the six characters of the stored text, not the "a<b" decoding it would give.
+    const listed = await preview
+        .locator('#sopaWords-0 input.SSP-Word')
+        .evaluateAll(inputs => inputs.map(input => (input as HTMLInputElement).value));
+    expect(listed).toEqual(['a"b', 'cat', 'a&lt;b']);
+    const cells = await preview.locator('#sopaPuzzle-0').evaluate(element => {
+        const board: string[][] = [];
+        element.querySelectorAll<HTMLButtonElement>('.SPP-PuzzleSquare').forEach(cell => {
+            const x = Number(cell.getAttribute('x'));
+            const y = Number(cell.getAttribute('y'));
+            (board[y] ??= [])[x] = cell.textContent!;
+        });
+        const wordfind = (window as any).wordfind;
+        const found = wordfind.solve(board, ['a"b']).found[0];
+        return Array.from({ length: 3 }, (_, index) =>
+            wordfind.orientations[found.orientation](found.x, found.y, index),
+        );
+    });
+    for (let index = 0; index < cells.length; index++) {
+        const { x, y } = cells[index];
+        const cell = preview.locator('#sopaPuzzle-0 .SPP-PuzzleSquare[x="' + x + '"][y="' + y + '"]');
+        await cell.hover();
+        if (index === 0) await page.mouse.down();
+    }
+    await page.mouse.up();
+    await expect(preview.locator('#sopaPHits-0')).toHaveText('1');
+    await expect(preview.locator('#sopaWords-0 .SPP-WordFound')).toHaveValue('a"b');
+    await preview.locator('#sopaResolve-0').click();
+    await expect(preview.locator('#sopaWords-0 .SPP-WordFound')).toHaveCount(3);
+    await expect
+        .poll(() => preview.locator('#sopaPuzzle-0').evaluate(() => (window as any).$eXeSopa.instances[0].gameOver))
+        .toBe(true);
+});
+
 // electrical-circuits has no file import: its questions come from Create with AI, through the same parser.
 test('electrical-circuits loads questions from Create with AI, saves them and starts the game without running them', async ({
     authenticatedPage: page,

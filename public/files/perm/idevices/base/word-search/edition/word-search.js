@@ -155,14 +155,15 @@ var $exeDevice = {
         const lineFormat = /^([^#]+)#([^#]+)(#([^#]+))?(#([^#]+))?$/;
         let words = [];
         // A line comes from a text file or from Create with AI, and the game
-        // shows the definition as HTML and writes the word into its markup:
-        // the definition is sanitized and the word kept as text.
-        const { removeTags, escapeTags, sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
+        // shows the definition as HTML: the definition is sanitized. The word
+        // stays plain text, as a typed one: the game writes it into a value
+        // attribute as text.
+        const { removeTags, sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
         lines.forEach((line) => {
             if (lineFormat.test(line)) {
                 const p = $exeDevice.getCuestionDefault();
                 const parts = line.split('#');
-                p.word = escapeTags(removeTags(parts[0]));
+                p.word = removeTags(parts[0]);
                 p.definition = sanitizeImportedHtml(parts[1]);
                 if (
                     p.word &&
@@ -200,12 +201,13 @@ var $exeDevice = {
         if ($entries.length === 0) return false;
 
         const words = [];
-        // A glossary keeps the text of its entries, which the game shows as
-        // HTML: read without running anything, then written as text, with the
-        // "<" of a formula kept.
+        // A glossary keeps the text of its entries, read without running
+        // anything. The word stays plain text for the grid, as a typed one;
+        // the definition, shown as HTML, is written as text, with the "<" of
+        // a formula kept.
         const { removeTags, escapeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         $entries.find('ENTRY').each(function () {
-            const concept = escapeTags(removeTags($(this).find('CONCEPT').text())),
+            const concept = removeTags($(this).find('CONCEPT').text()),
                 definition = escapeTags(removeTags(protectImportedLatex($(this).find('DEFINITION').text())));
             if (
                 concept &&

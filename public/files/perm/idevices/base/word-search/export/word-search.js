@@ -1110,13 +1110,12 @@ var $eXeSopa = {
                 : mOptions.score.toFixed(2);
         $container.find('#sopaPScore-' + instanceId).text(sscore);
         $container.find('#sopaPHits-' + instanceId).text(mOptions.hits);
-        $container
-            .find('input.SSP-Word[value="' + mCurWord + '"]')
-            .siblings('span')
-            .css('color', '#de1111');
-        $container
-            .find('input.SSP-Word[value="' + mCurWord + '"]')
-            .addClass('SPP-WordFound');
+        // A word can contain quotation marks or other CSS syntax.
+        const $word = $container.find('input.SSP-Word').filter(function () {
+            return this.value === mCurWord;
+        });
+        $word.siblings('span').css('color', '#de1111');
+        $word.addClass('SPP-WordFound');
 
         message = $eXeSopa.getMessageAnswer(true, points, instanceId);
         $eXeSopa.showMessage(2, message, instanceId);
@@ -1771,9 +1770,9 @@ $(function () {
                                 s = t[e].x,
                                 f = t[e].y,
                                 d = r.orientations[i],
-                                c = $container.find(
-                                    'input.SSP-Word[value="' + a + '"]'
-                                );
+                                c = $container.find('input.SSP-Word').filter(function () {
+                                    return this.value === a;
+                                });
                             if (!c.hasClass('SPP-WordFound')) {
                                 for (var h = 0, v = a.length; h < v; h++) {
                                     var g = d(s, f, h);
@@ -1792,12 +1791,13 @@ $(function () {
             var t = n('.SPP-PuzzleSquare').toArray();
             return t.length - t.filter((t) => t.textContent.trim()).length;
         }),
-            // The word is written in a value attribute: a quotation mark in it,
-            // which an imported word can hold, would end the attribute.
+            // The word is text, as the editor shows it, written in a value
+            // attribute: its "&" and quotation marks are escaped, so that the
+            // attribute holds the word as written and nothing is decoded.
             (a.insertWordBefore = function (t, r) {
                 n(
                     '<li><input class="SSP-Word" value="' +
-                        String(r || '').replace(/"/g, '&quot;') +
+                        String(r || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;') +
                         '"></li>'
                 ).insertBefore(t);
             }),
@@ -1820,7 +1820,7 @@ $(function () {
                         '<span>' +
                         (e || '') +
                         '</span><input class="SSP-Word SPP-WordsHide" value="' +
-                        String(r || '').replace(/"/g, '&quot;') +
+                        String(r || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;') +
                         '"></li>'
                 ).appendTo(t);
             }),
