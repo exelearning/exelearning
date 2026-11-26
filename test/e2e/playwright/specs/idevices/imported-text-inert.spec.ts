@@ -492,6 +492,23 @@ cases.push(
         },
     },
     {
+        device: 'az-quiz-game',
+        source: 'a Moodle answer and question whose markup is written as entities, saves it and starts the game,',
+        file: { name: 'quiz.xml', mimeType: 'text/xml', body: shortAnswer(`Less ${asEntities} than`, 'A&lt;B') },
+        // The fields are HTML source, which saving reads once: they hold the text written for them.
+        imported: async page => {
+            await expect(page.locator('.roscoWordEdition').first()).toHaveValue('A&lt;B');
+        },
+        after: savedAndStarted('#roscoStartGame-0'),
+        kept: async page => {
+            await expect(page.locator('#roscoPDefinition-0')).toContainText(`Less ${image} than`);
+            expect(await page.locator('#roscoPDefinition-0 img').count()).toBe(0);
+            await page.locator('#roscoEdReply-0').fill('A<B');
+            await page.locator('#roscoBtnReply-0').click();
+            await expect(page.locator('#roscotPHits-0')).toHaveText('1');
+        },
+    },
+    {
         device: 'scrambled-list',
         source: 'a text file whose element closes its field and adds an image, and saves it,',
         file: { name: 'list.txt', mimeType: 'text/plain', body: `First">${image}#H<sub>2</sub>O#Third` },

@@ -1,5 +1,12 @@
 import { test, expect } from '../../fixtures/auth.fixture';
-import { waitForAppReady, reloadPage, gotoWorkarea, editIdevice } from '../../helpers/workarea-helpers';
+import {
+    waitForAppReady,
+    reloadPage,
+    gotoWorkarea,
+    editIdevice,
+    saveProject,
+    selectFirstPage,
+} from '../../helpers/workarea-helpers';
 import { WorkareaPage } from '../../pages/workarea.page';
 import type { Page, FrameLocator } from '@playwright/test';
 
@@ -687,6 +694,8 @@ test.describe('A-Z Quiz Game iDevice', () => {
             authenticatedPage: page,
             createProject,
         }) => {
+            // Two complete save/reload/edit cycles precede playing the game.
+            test.setTimeout(90000);
             const projectUuid = await createProject(page, 'AZ Quiz word with markup characters');
             await gotoWorkarea(page, projectUuid);
             await waitForAppReady(page);
@@ -695,6 +704,22 @@ test.describe('A-Z Quiz Game iDevice', () => {
             // A "<" followed by a letter is written as an entity: the field is read as HTML on save.
             await fillWords(page, [{ letter: 'A', word: 'A&lt;B', definition: 'Less than' }]);
             await saveAzQuizGameIdevice(page);
+
+            const id = await page.locator('#node-content .idevice_node.az-quiz-game').first().getAttribute('id');
+            for (let edit = 0; edit < 2; edit++) {
+                await saveProject(page);
+                await reloadPage(page);
+                await selectFirstPage(page);
+                await editIdevice(page, id!);
+                await expect(page.locator('.roscoWordEdition').first()).toHaveValue('A&lt;B');
+                await page.waitForFunction(() =>
+                    ((window as any).tinymce?.get() ?? []).every((editor: any) => editor.initialized),
+                );
+                await saveAzQuizGameIdevice(page);
+                await expect
+                    .poll(() => page.evaluate(() => (window as any).$azquizgame?.options[0]?.wordsGame[0]?.word))
+                    .toBe('A<B');
+            }
 
             const game = page.locator('#node-content .rosco-IDevice').first();
             await game.locator('[id^="roscoStartGame-"]').click();

@@ -338,7 +338,10 @@ var $exeDevice = {
                 index < dataGame.wordsGame.length
                     ? dataGame.wordsGame[index].word
                     : '';
-            $(this).val(word);
+            // validateData reads this field as HTML source. Encode the stored
+            // plain word so reopening and saving never parses its text as tags
+            // or decodes a literal character reference a second time.
+            $(this).val($exeDevicesEdition.iDevice.common.escapeTags(word));
         });
 
         $('.roscoDefinitionEdition').each(function (index) {
@@ -1163,6 +1166,10 @@ var $exeDevice = {
         }
 
         const words = [];
+        // Each word keeps its text, the one saving reads back from its
+        // field, so that its letter is one the text holds: the text is
+        // written for the fields only after the letters are chosen.
+        const { removeTags } = $exeDevicesEdition.iDevice.common;
         $quiz.find('question').each(function () {
             const $question = $(this),
                 type = $question.attr('type');
@@ -1188,9 +1195,7 @@ var $exeDevice = {
                 }
             });
             if (word && questionText) {
-                words.push(
-                    `${$exeDevicesEdition.iDevice.common.removeTags(word)}#${$exeDevicesEdition.iDevice.common.removeTags(questionText)}`
-                );
+                words.push(`${removeTags(word)}#${removeTags(questionText)}`);
             }
         });
 
@@ -1200,7 +1205,7 @@ var $exeDevice = {
                 words
             );
             if (swords.length > 0) {
-                $exeDevice.updateImportFields(swords);
+                $exeDevice.updateImportFields(swords, true);
                 //$('.exe-form-tabs li:first-child a').click();
             } else {
                 eXe.app.alert(_('Sorry, wrong file format'));
@@ -1221,12 +1226,13 @@ var $exeDevice = {
         if ($entries.length === 0) return false;
 
         const words = [];
+        // Each entry keeps its text, as a quiz question does, so that the
+        // letter of its word is one the text holds; the "<" of a formula in
+        // the definition is kept.
+        const { removeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         $entries.find('ENTRY').each(function () {
-            const concept = $(this).find('CONCEPT').text(),
-                definition = $(this)
-                    .find('DEFINITION')
-                    .text()
-                    .replace(/<[^>]*>/g, '');
+            const concept = removeTags($(this).find('CONCEPT').text()),
+                definition = removeTags(protectImportedLatex($(this).find('DEFINITION').text()));
             if (concept && definition) {
                 words.push(`${concept}#${definition}`);
             }
@@ -1238,7 +1244,7 @@ var $exeDevice = {
                 words
             );
             if (swords.length > 0) {
-                $exeDevice.updateImportFields(swords);
+                $exeDevice.updateImportFields(swords, true);
                 //$('.exe-form-tabs li:first-child a').click();
             } else {
                 eXe.app.alert(_('Sorry, wrong file format'));
@@ -1821,7 +1827,10 @@ var $exeDevice = {
         }
     },
 
-    updateImportFields: function (wordsArray) {
+    // The fields are HTML source, which saving reads as text: a word and
+    // definition given as text are written for them.
+    updateImportFields: function (wordsArray, asText = false) {
+        const write = asText ? $exeDevicesEdition.iDevice.common.escapeTags : (text) => text;
         const resetFields = () => {
             $(
                 '.roscoDefinitionEdition, .roscoWordEdition, .roscoURLAudioEdition, .roscoURLImageEdition'
@@ -1851,8 +1860,8 @@ var $exeDevice = {
 
             if (wordData) {
                 const [, wordType, word, definition] = wordData.split('#');
-                $this.find('.roscoDefinitionEdition').eq(0).val(definition);
-                $this.find('.roscoWordEdition').eq(0).val(word);
+                $this.find('.roscoDefinitionEdition').eq(0).val(write(definition));
+                $this.find('.roscoWordEdition').eq(0).val(write(word));
                 $this
                     .find('h3.roscoLetterEdition')
                     .eq(0)
