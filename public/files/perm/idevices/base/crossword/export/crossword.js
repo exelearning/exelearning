@@ -1617,7 +1617,7 @@ var $eXeCrucigrama = {
         const input = `<span class="CCGMP-InputDefDiv"><label class="sr-av">${mOptions.msgs.msgSolutionWord}:</label> 
                <input data-number="${wordindex}" type="text" class="CCGMP-InputWordDef" 
                value="${wordWithUnderscores}"  /></span>`;
-        const word = `<span  class="CCGMP-WordDef">${item.word}</span>`;
+        const word = $('<span>').addClass('CCGMP-WordDef').text(item.word).prop('outerHTML');
 
         const image =
             item.url.length > 3

@@ -410,7 +410,7 @@ describe('crossword Moodle import', () => {
     expect(words).toEqual([{ word: 'paragraph', definition: 'What does &lt;p> start?' }]);
   });
 
-  it('writes as text a word whose element is read as text and holds a tag', () => {
+  it('keeps a word whose element is read as text canonical for the runtime to escape', () => {
     global.$exeDevice = undefined;
     const device = global.loadIdevice(join(__dirname, 'crossword.js'));
     const addWords = vi.spyOn(device, 'addWords').mockImplementation(() => {});
@@ -423,8 +423,19 @@ describe('crossword Moodle import', () => {
 </quiz>`);
     const [[words]] = addWords.mock.calls;
 
-    // The list of definitions shows the word as HTML: its tag stays text.
-    expect(words[0].word).toBe('&lt;img src=x onerror=alert(1)>');
+    // The grid consumes plain text; the definitions list escapes at its HTML sink.
+    expect(words[0].word).toBe('<img src=x onerror=alert(1)>');
+  });
+
+  it('keeps a Moodle answer canonical when it contains a markup character', () => {
+    global.$exeDevice = undefined;
+    const device = global.loadIdevice(join(__dirname, 'crossword.js'));
+    const addWords = vi.spyOn(device, 'addWords').mockImplementation(() => {});
+    device.importCuestionaryXML(`<quiz><question type="shortanswer">
+      <questiontext><text>Less than</text></questiontext>
+      <answer fraction="100"><text>A&amp;lt;B</text></answer>
+    </question></quiz>`);
+    expect(addWords.mock.calls[0][0][0].word).toBe('A<B');
   });
 });
 
@@ -465,6 +476,14 @@ describe('crossword text and glossary imports', () => {
     expect(added[0].definition.startsWith('H2O &lt;b> ')).toBe(true);
     // happy-dom keeps the attributes of the unclosed tag as text; a browser drops them. Neither opens a tag.
     expect(added[0].definition).not.toMatch(/<[A-Za-z/!?]/);
+  });
+
+  it('keeps TXT and glossary words canonical without counting entity encoding as letters', () => {
+    device.insertWords(['A&lt;B#Less than', 'A&amp;lt;B#Literal reference']);
+    device.importGlosary(`<GLOSSARY><INFO><ENTRIES><ENTRY>
+      <CONCEPT>A&amp;lt;B</CONCEPT><DEFINITION>Less than</DEFINITION>
+    </ENTRY></ENTRIES></INFO></GLOSSARY>`);
+    expect(added.map(item => item.word)).toEqual(['A<B', 'A&lt;B', 'A<B']);
   });
 
   it.each([

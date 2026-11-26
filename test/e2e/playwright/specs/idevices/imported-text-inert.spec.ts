@@ -2,8 +2,11 @@ import type { Page } from '@playwright/test';
 import { expect, test } from '../../fixtures/auth.fixture';
 import {
     addIdevice,
+    editIdevice,
     gotoWorkarea,
+    reloadPage,
     saveIdevice,
+    saveProject,
     selectFirstPage,
     waitForAppReady,
     waitForPreviewContent,
@@ -568,6 +571,50 @@ test('quick-questions preserves imported formula formatting and keeps attribute 
         .locator('.exe-math-rendered')
         .evaluateAll(elements => elements.map(element => element.getAttribute('data-latex')?.replace(/\s/g, '')));
     expect(formulas).toEqual(['\\[a+b=c\\]', '\\(d+e=f\\)', '\\(p<q\\)']);
+});
+
+test('crossword preserves canonical Moodle answers through editing, saving and preview', async ({
+    authenticatedPage: page,
+    createProject,
+}) => {
+    test.setTimeout(60000);
+    const uuid = await createProject(page, 'Crossword canonical answers');
+    await gotoWorkarea(page, uuid);
+    await waitForAppReady(page);
+    await selectFirstPage(page);
+    await addIdevice(page, 'crossword');
+    await importFile(page, '#eXeGameImportGame', {
+        name: 'quiz.xml',
+        mimeType: 'text/xml',
+        body: quiz(
+            '<question type="shortanswer"><questiontext><text>Less than</text></questiontext>' +
+                '<answer fraction="100"><text><![CDATA[A&lt;B]]></text></answer></question>' +
+                '<question type="shortanswer"><questiontext><text>An animal</text></questiontext>' +
+                '<answer fraction="100"><text>BAT</text></answer></question>',
+        ),
+    });
+    await expect(page.locator('#ccgmESolutionWord')).toHaveValue('A<B');
+    const id = await page.locator('#node-content .idevice_node').first().getAttribute('id');
+    await savedAndStarted()(page);
+    await saveProject(page);
+    await reloadPage(page);
+    await selectFirstPage(page);
+    await editIdevice(page, id!);
+    await expect(page.locator('#ccgmESolutionWord')).toHaveValue('A<B');
+    await savedAndStarted()(page);
+    expect(await waitForPreviewContent(page)).toBe(true);
+    const preview = page.frameLocator('#preview-iframe');
+    await preview.locator('#ccgmShowDefinitions-0').click();
+    await expect(preview.locator('.CCGMP-WordDef').filter({ hasText: 'A<B' })).toHaveText('A<B');
+    const state = await preview.locator('#ccgmCrossword-0').evaluate(() => {
+        const options = (window as any).$eXeCrucigrama.options[0];
+        const index = options.wordsGame.findIndex((item: any) => item.word === 'A<B');
+        return {
+            words: options.wordsGame.map((item: any) => item.word).sort(),
+            letters: options.mappedWords[index].map(({ row, col }: any) => options.grid[row][col].letter),
+        };
+    });
+    expect(state).toEqual({ words: ['A<B', 'BAT'], letters: ['A', '<', 'B'] });
 });
 
 // electrical-circuits has no file import: its questions come from Create with AI, through the same parser.

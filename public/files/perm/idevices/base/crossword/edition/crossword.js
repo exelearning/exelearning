@@ -1451,15 +1451,14 @@ var $exeDevice = {
     insertWords: function (lines) {
         const lineFormat = /^([^#]+)#([^#]+)(#([^#]+))?(#([^#]+))?$/;
         let words = [];
-        // A line comes from a text file or from Create with AI, and the game
-        // shows the definition, and the word in its report, as HTML: the
-        // definition is sanitized and the word kept as text.
-        const { removeTags, escapeTags, sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
+        // The definition is HTML. The word stays plain text for the grid and
+        // scoring; the runtime escapes it when building the definitions list.
+        const { removeTags, sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
         lines.forEach((line) => {
             if (lineFormat.test(line)) {
                 const p = $exeDevice.getCuestionDefault();
                 const parts = line.split('#');
-                p.word = escapeTags(removeTags(parts[0]));
+                p.word = removeTags(parts[0]);
                 p.definition = sanitizeImportedHtml(parts[1]);
                 if (
                     p.word &&
@@ -1497,12 +1496,11 @@ var $exeDevice = {
         if ($entries.length === 0) return false;
 
         const words = [];
-        // A glossary keeps the text of its entries, which the game shows as
-        // HTML: read without running anything, then written as text, with the
-        // "<" of a formula kept.
+        // Words are plain text for the grid; definitions are written for HTML,
+        // with the "<" of a formula kept.
         const { removeTags, escapeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         $entries.find('ENTRY').each(function () {
-            const concept = escapeTags(removeTags($(this).find('CONCEPT').text())),
+            const concept = removeTags($(this).find('CONCEPT').text()),
                 definition = escapeTags(removeTags(protectImportedLatex($(this).find('DEFINITION').text())));
             if (concept && definition) {
                 let wd = {
@@ -1556,12 +1554,9 @@ var $exeDevice = {
             });
             if (word && questionText) {
                 let wd = {
-                    // The list of definitions shows the word as HTML, and the
-                    // text of an element read as text can hold tags: it is
-                    // written as text, as the words of a text file are.
-                    word: $exeDevicesEdition.iDevice.common.escapeTags(
-                        $exeDevicesEdition.iDevice.common.removeTags(word)
-                    ),
+                    // Keep the word plain for the grid, editor and scoring.
+                    // Its text is escaped at the runtime's HTML output.
+                    word: $exeDevicesEdition.iDevice.common.removeTags(word),
                     // The definition is shown as HTML: its text is written for
                     // it, so a tag written as entities shows as written.
                     definition: $exeDevicesEdition.iDevice.common.escapeTags(
