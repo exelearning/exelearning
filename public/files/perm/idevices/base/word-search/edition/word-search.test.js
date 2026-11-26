@@ -363,4 +363,22 @@ describe('word-search text and glossary imports', () => {
     expect(added[0].definition.startsWith('H2O &lt;b> ')).toBe(true);
     expect(added[0].definition).not.toMatch(/<[A-Za-z/!?]/);
   });
+
+  it.each([
+    [String.raw`When is \(x<y\) true?`, String.raw`When is \(x<y\) true?`],
+    [String.raw`When is \(x<y\land y>0\) true?`, String.raw`When is \(x<y\land y>0\) true?`],
+    [String.raw`\[a<b\] and $$c<d$$`, String.raw`\[a<b\] and $$c<d$$`],
+    [String.raw`<b>Given</b> \(x&lt;y\) after`, String.raw`Given \(x<y\) after`],
+  ])('keeps the TeX of a glossary definition and writes it as text: %s', (definition, expectedText) => {
+    // happy-dom misreads CDATA; use Moodle's equivalent XML-escaped form here.
+    const xmlText = definition.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    device.importGlosary(`<GLOSSARY><INFO><ENTRIES><ENTRY>
+      <CONCEPT>WATER</CONCEPT><DEFINITION>${xmlText}</DEFINITION>
+    </ENTRY></ENTRIES></INFO></GLOSSARY>`);
+    const template = document.createElement('template');
+    template.innerHTML = added[0].definition;
+
+    expect(template.content.textContent).toBe(expectedText);
+    expect(template.content.querySelector('*')).toBeNull();
+  });
 });

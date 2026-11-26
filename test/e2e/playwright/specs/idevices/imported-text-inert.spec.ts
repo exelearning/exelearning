@@ -622,6 +622,33 @@ test('electrical-circuits loads questions from Create with AI, saves them and st
     await shownSanitized('#elcpQuestion-0', '<sub>1</sub>')(page);
 });
 
+test('quick-questions-multiple-choice preserves a glossary comparison formula through save and preview', async ({
+    authenticatedPage: page,
+    createProject,
+}) => {
+    const uuid = await createProject(page, 'Glossary comparison formula');
+    await gotoWorkarea(page, uuid);
+    await waitForAppReady(page);
+    await selectFirstPage(page);
+    await addIdevice(page, 'quick-questions-multiple-choice');
+    await importFile(page, '#eXeGameImportGame', {
+        name: 'glossary.xml',
+        mimeType: 'text/xml',
+        body:
+            '<GLOSSARY><INFO><ENTRIES><ENTRY><CONCEPT>WATER</CONCEPT>' +
+            '<DEFINITION><![CDATA[When is \\(x<y\\land y>0\\) true?]]></DEFINITION>' +
+            '</ENTRY></ENTRIES></INFO></GLOSSARY>',
+    });
+    await expect(page.locator('#seleccionaEQuestion')).toHaveValue('When is \\(x&lt;y\\land y>0\\) true?');
+    await savedAndStarted()(page);
+    expect(await waitForPreviewContent(page)).toBe(true);
+    const preview = page.frameLocator('#preview-iframe');
+    await preview.locator('#seleccionaStartGame-0').click();
+    const question = preview.locator('#seleccionaQuestion-0');
+    await expect(question).toContainText('true?');
+    await expect(question.locator('.exe-math-rendered')).toHaveAttribute('data-latex', '\\(x<y\\land y>0\\)');
+});
+
 // A glossary definition becomes the question. Its tag has no ">", so a pattern that drops complete
 // tags let it through, and the preview's LaTeX prerenderer closed it with the markup it writes for
 // the formula after it.

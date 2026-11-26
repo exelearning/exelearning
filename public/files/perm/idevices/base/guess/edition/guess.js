@@ -2548,11 +2548,12 @@ var $exeDevice = {
 
         const words = [];
         // A glossary keeps the text of its definitions, which the game shows
-        // as HTML: read without running anything, then written as text.
-        const { removeTags, escapeTags } = $exeDevicesEdition.iDevice.common;
+        // as HTML: read without running anything, then written as text, with
+        // the "<" of a formula kept.
+        const { removeTags, escapeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         $entries.find('ENTRY').each(function () {
             const concept = $(this).find('CONCEPT').text(),
-                definition = escapeTags(removeTags($(this).find('DEFINITION').text()));
+                definition = escapeTags(removeTags(protectImportedLatex($(this).find('DEFINITION').text())));
             if (concept && definition) {
                 let wd = {
                     word: concept,

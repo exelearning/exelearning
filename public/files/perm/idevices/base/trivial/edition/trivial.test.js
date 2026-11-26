@@ -498,6 +498,27 @@ describe('trivial Moodle import', () => {
     expect(question.options.slice(0, 2)).toEqual(['It starts a &lt;p>', 'Nothing']);
   });
 
+  it.each([
+      [String.raw`When is \(x<y\land y>0\) true?`, String.raw`When is \(x<y\land y>0\) true?`],
+      [String.raw`\[a<b\] and $$c<d$$`, String.raw`\[a<b\] and $$c<d$$`],
+      [String.raw`\begin{align}a&<b\\c&<d\end{align}`, String.raw`\begin{align}a&<b\\c&<d\end{align}`],
+      [String.raw`<b>Given</b> \(x&lt;y\) after`, String.raw`Given \(x<y\) after`],
+  ])('preserves glossary TeX and surrounding text: %s', (definition, expectedText) => {
+      global.$exeDevice = undefined;
+      const device = global.loadIdevice(join(__dirname, 'trivial.js'));
+      device.selectsGame = [];
+      // happy-dom misreads CDATA; use Moodle's equivalent XML-escaped form here.
+      const xmlText = definition.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const [question] = device.importGlosary(`<GLOSSARY><INFO><ENTRIES><ENTRY>
+        <CONCEPT>WATER</CONCEPT><DEFINITION>${xmlText}</DEFINITION>
+      </ENTRY></ENTRIES></INFO></GLOSSARY>`);
+      const template = document.createElement('template');
+      template.innerHTML = question.quextion;
+      expect(template.content.textContent).toBe(expectedText);
+      expect(template.content.querySelector('*')).toBeNull();
+      expect(question.solutionQuestion).toBe('WATER');
+  });
+
   it('writes the definition of a glossary entry, its question, as text, an unclosed tag included', () => {
     global.$exeDevice = undefined;
     const device = global.loadIdevice(join(__dirname, 'trivial.js'));
