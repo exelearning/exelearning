@@ -455,17 +455,24 @@ describe('Discover Edition Functions', () => {
     });
 
     describe('real exportQuestions regression', () => {
-        it('downloads question text with the discover filename and container', () => {
+        it('downloads question text with the discover filename and container', async () => {
             const realExeDevice = global.loadIdevice(join(__dirname, 'discover.js'));
             const downloadBlob = vi.fn(() => true);
+            const question = realExeDevice.getQuestionDefault();
+            question.data[0].eText = 'Card';
+            question.data[1].eText = 'Pair';
 
             global.$exeDevicesEdition.iDevice.gamification.share = { downloadBlob };
+            // The question shown is read from the form, which this test does not build.
+            vi.spyOn(realExeDevice, 'validateQuestion').mockReturnValue(true);
             vi.spyOn(realExeDevice, 'validateData').mockReturnValue({
-                wordsGame: [{ word: 'Card', definition: 'Pair' }],
+                wordsGame: [question],
+                gameMode: 0,
             });
 
             expect(realExeDevice.exportQuestions()).toBe(true);
             expect(downloadBlob).toHaveBeenCalledTimes(1);
+            expect(await downloadBlob.mock.calls[0][0].text()).toBe('Card#Pair');
             expect(downloadBlob.mock.calls[0][1]).toBe('words-descubre.txt');
             expect(downloadBlob.mock.calls[0][2]).toBe('descubreQEIdeviceForm');
         });
@@ -704,36 +711,333 @@ describe('discover minimum score text', () => {
     });
 });
 
-describe('discover cards from Create with AI', () => {
+describe('discover imports and exports', () => {
     const handler = '<img src="x" onerror="window.ran = true">';
-    // insertCards also sets the game mode through jQuery: the real one, as the lifecycle tests use.
+    const noQuestions = 'Sorry, there are no questions for this type of activity.';
+    // addCards also sets the game mode through jQuery: the real one, as the lifecycle tests use.
     const jq = window.jQuery;
     let device;
-    let added;
     let saved;
 
+    /** A question whose cards have these texts. */
+    const question = (...texts) => {
+        const q = device.getQuestionDefault();
+        texts.forEach((text, i) => {
+            q.data[i].eText = text;
+        });
+        return q;
+    };
+    /** The texts of the cards of each question in the game. */
+    const texts = () => device.wordsGame.map(q => q.data.map(card => card.eText));
+    const gameMode = () => jq('input[name=qtxgamemode]:checked').val();
+    const shown = id => jq(id).css('display') !== 'none';
+
+    // happy-dom misreads CDATA; use Moodle's equivalent XML-escaped form here.
+    const xml = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const quiz = questions => `<?xml version="1.0" encoding="UTF-8"?><quiz>${questions}</quiz>`;
+    const answer = (fraction, text) => `<answer fraction="${fraction}"><text>${xml(text)}</text></answer>`;
+    const moodleQuestion = (type, text, answers) =>
+        `<question type="${type}"><questiontext format="html"><text>${xml(text)}</text></questiontext>${answers}</question>`;
+    const glossary = entries =>
+        `<?xml version="1.0" encoding="UTF-8"?><GLOSSARY><INFO><NAME>G</NAME><ENTRIES>${entries}</ENTRIES></INFO></GLOSSARY>`;
+    const entry = (concept, definition) =>
+        `<ENTRY><CONCEPT>${xml(concept)}</CONCEPT><DEFINITION>${xml(definition)}</DEFINITION></ENTRY>`;
+
     beforeEach(() => {
-        saved = { $: global.$, jQuery: global.jQuery };
+        saved = { $: global.$, jQuery: global.jQuery, gamification: global.$exeDevicesEdition.iDevice.gamification };
         global.$ = jq;
         global.jQuery = jq;
+        // Exporting reads the question shown from the form, which stops its sound, and downloads a file.
+        global.$exeDevicesEdition.iDevice.gamification = {
+            ...saved.gamification,
+            helpers: { ...saved.gamification.helpers, stopSound: vi.fn() },
+            share: { ...saved.gamification.share, downloadBlob: vi.fn(() => true) },
+        };
         global.$exeDevice = undefined;
+        document.body.innerHTML = `
+            <input type="radio" name="qtxgamemode" value="0" checked>
+            <input type="radio" name="qtxgamemode" value="1">
+            <input type="radio" name="qtxgamemode" value="2">
+            <div id="descubreEDatosCarta-2"></div>
+            <div id="descubreEDatosCarta-3"></div>
+            <button id="descubreEPaste"></button>
+            <span id="descubreENumQuestions"></span>
+        `;
         device = global.loadIdevice(join(__dirname, 'discover.js'));
-        added = [];
-        vi.spyOn(device, 'addCards').mockImplementation(cards => added.push(...cards));
+        device.wordsGame = [device.getQuestionDefault()];
+        // Showing a question fills the whole edition form, which these tests do not build.
+        vi.spyOn(device, 'showQuestion').mockImplementation(() => {});
     });
 
     afterEach(() => {
         delete window.SanitizeHtml;
+        document.body.innerHTML = '';
         global.$ = saved.$;
         global.jQuery = saved.jQuery;
+        global.$exeDevicesEdition.iDevice.gamification = saved.gamification;
     });
 
-    it('sanitizes the text of each card, keeping plain text as it is', () => {
-        window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+    describe('text file and Create with AI', () => {
+        it('takes from each question as many cards as the one with the fewest has', () => {
+            device.importText('A#B#C\nD#E\nF#G#H#I');
 
-        device.insertCards([`H<sub>2</sub>O${handler}#R&D`]);
+            expect(texts()).toEqual([
+                ['A', 'B', '', ''],
+                ['D', 'E', '', ''],
+                ['F', 'G', '', ''],
+            ]);
+            expect(gameMode()).toBe('0');
+            expect(shown('#descubreEDatosCarta-2')).toBe(false);
+            expect(shown('#descubreEDatosCarta-3')).toBe(false);
+        });
 
-        expect(added[0].data[0].eText).toBe(`sanitized:H<sub>2</sub>O${handler}`);
-        expect(added[0].data[1].eText).toBe('R&D');
+        it.each([
+            ['trios', 'A#B#C\nD#E#F#G', '1', [true, false], [['A', 'B', 'C', ''], ['D', 'E', 'F', '']]],
+            ['quartets', 'A#B#C#D\nE#F#G#H', '2', [true, true], [['A', 'B', 'C', 'D'], ['E', 'F', 'G', 'H']]],
+        ])('plays %s when no question has fewer cards', (name, content, mode, panels, expected) => {
+            jq('#descubreEDatosCarta-2, #descubreEDatosCarta-3').hide();
+
+            device.importText(content);
+
+            expect(texts()).toEqual(expected);
+            expect(gameMode()).toBe(mode);
+            expect([shown('#descubreEDatosCarta-2'), shown('#descubreEDatosCarta-3')]).toEqual(panels);
+        });
+
+        it('leaves out the lines without two cards, with an empty card or with more than four', () => {
+            device.importText('Sun\nMoon#\n#Star\nA##B\n1#2#3#4#5\n\nSol#Luna\r\n  Tierra # Earth  ');
+
+            expect(texts()).toEqual([
+                ['Sol', 'Luna', '', ''],
+                ['Tierra', 'Earth', '', ''],
+            ]);
+        });
+
+        it('counts only the cards whose text is left after sanitizing', () => {
+            device.insertCards([`${handler}#Sol#Luna`, `${handler}#Mars`, 'Venus#Lucero#Vesper']);
+
+            expect(texts()).toEqual([
+                ['Sol', 'Luna', '', ''],
+                ['Venus', 'Lucero', '', ''],
+            ]);
+        });
+
+        it('sanitizes the text of each card, keeping plain text as it is', () => {
+            window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+
+            device.insertCards([`H<sub>2</sub>O${handler}#R&D`]);
+
+            expect(texts()).toEqual([[`sanitized:H<sub>2</sub>O${handler}`, 'R&D', '', '']]);
+        });
+
+        it('reads an &num; in a text as "#", as the export writes it, and an &amp;num; as &num;', () => {
+            device.importText('C&num;#Sharp &amp;num;');
+
+            expect(texts()).toEqual([['C#', 'Sharp &num;', '', '']]);
+        });
+
+        it('replaces the questions of the game, and a question copied or cut before', () => {
+            device.wordsGame = [question('Old', 'Viejo'), question('Older', 'Más viejo')];
+            device.typeEdit = 1;
+
+            device.importText('Sol#Luna');
+
+            expect(texts()).toEqual([['Sol', 'Luna', '', '']]);
+            expect(device.active).toBe(0);
+            expect(device.showQuestion).toHaveBeenCalledWith(0);
+            expect(jq('#descubreENumQuestions').text()).toBe('1');
+            expect(device.typeEdit).toBe(-1);
+            expect(shown('#descubreEPaste')).toBe(false);
+        });
+
+        it('keeps the questions of the game and warns when no line is a question', () => {
+            device.wordsGame = [question('Old', 'Viejo', 'Antiguo')];
+            jq('input[name=qtxgamemode][value=1]').prop('checked', true);
+
+            device.importText('Sun\nMoon#');
+
+            expect(texts()).toEqual([['Old', 'Viejo', 'Antiguo', '']]);
+            expect(gameMode()).toBe('1');
+            expect(eXe.app.getLastAlert()).toBe(noQuestions);
+        });
+
+        it('reads a file through importGame', () => {
+            device.importGame('Sol#Luna\nTierra#Earth', 'text/plain');
+
+            expect(texts()).toEqual([
+                ['Sol', 'Luna', '', ''],
+                ['Tierra', 'Earth', '', ''],
+            ]);
+        });
+    });
+
+    describe('Moodle', () => {
+        it('makes a pair of each short answer question, with its best answer, and plays pairs', () => {
+            device.wordsGame = [question('A', 'B', 'C', 'D')];
+            jq('input[name=qtxgamemode][value=2]').prop('checked', true);
+
+            device.importGame(
+                quiz(
+                    moodleQuestion('shortanswer', '<p>Capital of France?</p>', answer(50, 'Lyon') + answer(100, 'Paris')) +
+                        moodleQuestion('multichoice', 'Pick one', answer(100, 'One') + answer(0, 'Two')) +
+                        moodleQuestion('shortanswer', '<p>The red planet</p>', answer(100, 'Mars')) +
+                        moodleQuestion('shortanswer', 'No answer', ''),
+                ),
+                'text/xml',
+            );
+
+            expect(texts()).toEqual([
+                ['Paris', 'Capital of France?', '', ''],
+                ['Mars', 'The red planet', '', ''],
+            ]);
+            expect(gameMode()).toBe('0');
+        });
+
+        it('keeps only the text of a question, written so that the game shows it as written', () => {
+            device.importGame(
+                quiz(
+                    moodleQuestion(
+                        'shortanswer',
+                        'Capital <b>of</b>\n<i>France</i>?',
+                        answer(100, 'Paris &lt;img src="x" onerror="window.ran = true"&gt; &amp; R&D'),
+                    ),
+                ),
+                'text/xml',
+            );
+
+            expect(texts()).toEqual([['Paris &lt;img src="x" onerror="window.ran = true"> & R&D', 'Capital of France?', '', '']]);
+        });
+
+        it('keeps the "<" of the formulas of a question and of its answer', () => {
+            device.importGame(
+                quiz(
+                    moodleQuestion(
+                        'shortanswer',
+                        '<p>When is \\(x<y\\) true? As Moodle writes it: \\(x&lt;y\\)</p>',
+                        answer(100, '\\(a<b\\)'),
+                    ),
+                ),
+                'text/xml',
+            );
+
+            expect(texts()).toEqual([
+                ['\\(a&lt;b\\)', 'When is \\(x&lt;y\\) true? As Moodle writes it: \\(x&lt;y\\)', '', ''],
+            ]);
+        });
+
+        it('makes a pair of each glossary entry, keeping the "<" of a formula and joining its lines', () => {
+            device.importGame(
+                glossary(
+                    entry('Order', '<p>\\(x<y\\) when y is greater</p>') +
+                        entry('Water', '<p>H<sub>2</sub>O</p>\n<p>A liquid</p>') +
+                        entry('AT&T', '<p>A company</p>') +
+                        entry('Empty', ''),
+                ),
+                'text/xml',
+            );
+
+            expect(texts()).toEqual([
+                ['Order', '\\(x&lt;y\\) when y is greater', '', ''],
+                ['Water', 'H2O A liquid', '', ''],
+                ['AT&T', 'A company', '', ''],
+            ]);
+            expect(gameMode()).toBe('0');
+        });
+
+        it('warns when a file has no short answer question', () => {
+            device.wordsGame = [question('Old', 'Viejo')];
+
+            device.importGame(quiz(moodleQuestion('multichoice', 'Pick one', answer(100, 'One'))), 'text/xml');
+
+            expect(texts()).toEqual([['Old', 'Viejo', '', '']]);
+            expect(eXe.app.getLastAlert()).toBe(noQuestions);
+        });
+    });
+
+    describe('text file export', () => {
+        it('writes a line for each question, with the cards the game mode uses', () => {
+            const lines = device.getLinesQuestions(
+                [question('Sol', 'Sun', 'Soleil', 'Sonne'), question(' Luna ', 'Moon', 'Lune')],
+                1,
+            );
+
+            expect(lines).toEqual(['Sol#Sun#Soleil', 'Luna#Moon#Lune']);
+        });
+
+        it('leaves out a question with a card that has no text', () => {
+            const imageOnly = question('Sol', '', 'Soleil');
+            imageOnly.data[1].url = 'files/sun.png';
+
+            expect(device.getLinesQuestions([imageOnly, question('Luna', 'Moon', 'Lune')], 1)).toEqual([
+                'Luna#Moon#Lune',
+            ]);
+        });
+
+        it('writes a "#" in a text as &num;, and an &num; that it has with one more "amp;"', () => {
+            const [line] = device.getLinesQuestions([question('C#', 'H&#8322;O, \\(\\#\\), &num; and &amp;num;')], 0);
+
+            expect(line).toBe('C&num;#H&&num;8322;O, \\(\\&num;\\), &amp;num; and &amp;amp;num;');
+            expect(line.split('#')).toHaveLength(2);
+        });
+
+        it('reads an exported file back into the same questions', () => {
+            // The sanitizer keeps harmless formatting, as DOMPurify does.
+            window.SanitizeHtml = { sanitizeCollaborativeHtml: html => html };
+            const questions = [
+                question('Sol', 'Sun', 'Soleil'),
+                question('H<sub>2</sub>O', 'Water', 'Agua'),
+                question('3 < 5', 'R&D', 'Tom &amp; Jerry'),
+                question('C#', 'A <a href="#top">language</a>', '\\(\\#\\)'),
+                question('H&#8322;O', '&num; and #', '&amp;num; and &amp;amp;num;'),
+            ];
+
+            device.importText(device.getLinesQuestions(questions, 1).join('\n'));
+
+            expect(texts()).toEqual(questions.map(q => q.data.map(card => card.eText)));
+            expect(gameMode()).toBe('1');
+        });
+
+        describe('the export button', () => {
+            const downloadBlob = () => global.$exeDevicesEdition.iDevice.gamification.share.downloadBlob;
+
+            /** The form's fields for the cards of the question shown, with these texts typed in them. */
+            const typeInForm = (...cardTexts) => {
+                const fields = 'XImage YImage Author Alt URLImage URLAudio Text Color BackColor'.split(' ');
+                jq('body').append(
+                    [0, 1, 2, 3].flatMap(k => fields.map(field => `<input id="descubreE${field}-${k}">`)).join(''),
+                );
+                cardTexts.forEach((text, k) => jq(`#descubreEText-${k}`).val(text));
+            };
+
+            beforeEach(() => {
+                device.wordsGame = [question('Sol', 'Sun'), question('Luna', 'Moon')];
+                device.active = 1;
+            });
+
+            it('exports the question shown as it is in the form, as saving does', async () => {
+                typeInForm('Tierra', 'Earth');
+                // The rest of the form is checked as when saving, which these tests do not build.
+                vi.spyOn(device, 'validateData').mockImplementation(() => ({
+                    wordsGame: device.wordsGame,
+                    gameMode: 0,
+                }));
+
+                expect(device.exportQuestions()).toBe(true);
+
+                expect(await downloadBlob().mock.calls[0][0].text()).toBe('Sol#Sun\nTierra#Earth');
+            });
+
+            it('exports nothing while the question shown is incomplete', () => {
+                device.setMessagesInfo();
+                typeInForm('Tierra', '');
+                const validateData = vi.spyOn(device, 'validateData');
+
+                expect(device.exportQuestions()).toBe(false);
+
+                expect(validateData).not.toHaveBeenCalled();
+                expect(downloadBlob()).not.toHaveBeenCalled();
+                expect(eXe.app.getLastAlert()).toBe(device.msgs.msgCompleteData);
+            });
+        });
     });
 });

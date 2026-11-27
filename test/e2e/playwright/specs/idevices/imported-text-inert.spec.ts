@@ -47,7 +47,7 @@ interface ImportCase {
     file?: { name: string; mimeType: string; body: string };
     /** The file input of the import, when it is not the shared one. */
     input?: string;
-    /** Text pasted into Create with AI, for an iDevice whose only working import is that one. */
+    /** Text pasted into Create with AI, instead of a file. */
     ai?: string;
     /** Waits until the import is done, on something the imported markup cannot break. */
     imported: (page: Page) => Promise<void>;
@@ -436,6 +436,32 @@ cases.push(
         imported: acceptAddedAlert,
         after: savedAndStarted('#descubreStartGame2-0'),
         kept: shownSanitized('#descubreMultimedia-0', '<sub>2</sub>'),
+    },
+    {
+        device: 'discover',
+        source: 'a text file of cards with image tags, saves it and starts the game,',
+        file: {
+            name: 'cards.txt',
+            mimeType: 'text/plain',
+            body: `H<sub>2</sub>O${image}#Water#Agua\nCO<sub>2</sub>#Carbon dioxide\nNaCl#Salt#Sal#Sel`,
+        },
+        imported: async page => {
+            await expect(page.locator('#descubreENumQuestions')).toHaveText('3');
+        },
+        after: savedAndStarted('#descubreStartGame2-0'),
+        kept: shownSanitized('#descubreMultimedia-0', '<sub>2</sub>'),
+    },
+    {
+        device: 'discover',
+        source: 'a Moodle answer whose image is written as entities, saves it and starts the game,',
+        file: {
+            name: 'cards.xml',
+            mimeType: 'text/xml',
+            body: shortAnswer('Capital of France?', `Paris ${asEntities}`),
+        },
+        imported: cardShown('#descubreEText-0', /Paris/),
+        after: savedAndStarted('#descubreStartGame2-0'),
+        kept: shownAsWritten('#descubreMultimedia-0', `Paris ${image}`),
     },
     {
         device: 'identify',
