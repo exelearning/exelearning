@@ -171,6 +171,29 @@ describe('form iDevice edition', () => {
         addQuestions.mockRestore();
       }
     });
+
+    it('keeps the "<" of the formulas of a Moodle question and its answers, and of a text line', () => {
+      const addQuestions = vi.spyOn($exeDevice, 'addQuestions').mockImplementation(() => {});
+      try {
+        $exeDevice.importCuestionaryXML(String.raw`<quiz><question type="multichoice">
+  <questiontext format="html"><text>&lt;p&gt;When is \(x&lt;y\) true?&lt;/p&gt;</text></questiontext>
+  <answer fraction="100"><text>\(a&lt;b\)</text></answer>
+  <answer fraction="0"><text>Never</text></answer>
+</question></quiz>`);
+        $exeDevice.insertQuestions([String.raw`1#When is \(x<y\) true?`]);
+        const [[[moodle]], [[line]]] = addQuestions.mock.calls;
+
+        expect(moodle.baseText).toBe(String.raw`<p>When is \(x&lt;y\) true?<p>`);
+        // The answers are shown as plain text.
+        expect(moodle.answers).toEqual([
+          [true, String.raw`\(a<b\)`],
+          [false, 'Never'],
+        ]);
+        expect(line.baseText).toBe(String.raw`<p>When is \(x&lt;y\) true?<p>`);
+      } finally {
+        addQuestions.mockRestore();
+      }
+    });
   });
 
   describe('getTrueFalseQuestion', () => {

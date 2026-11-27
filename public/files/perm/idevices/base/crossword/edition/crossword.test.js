@@ -437,6 +437,18 @@ describe('crossword Moodle import', () => {
     </question></quiz>`);
     expect(addWords.mock.calls[0][0][0].word).toBe('A<B');
   });
+
+  it('keeps the "<" of a formula in the definition', () => {
+    global.$exeDevice = undefined;
+    const device = global.loadIdevice(join(__dirname, 'crossword.js'));
+    const addWords = vi.spyOn(device, 'addWords').mockImplementation(() => {});
+    device.importCuestionaryXML(String.raw`<quiz><question type="shortanswer">
+      <questiontext format="html"><text>&lt;p&gt;When is \(x&lt;y\) true?&lt;/p&gt;</text></questiontext>
+      <answer fraction="100"><text>ORDER</text></answer>
+    </question></quiz>`);
+
+    expect(addWords.mock.calls[0][0]).toEqual([{ word: 'ORDER', definition: String.raw`When is \(x&lt;y\) true?` }]);
+  });
 });
 
 describe('crossword text and glossary imports', () => {

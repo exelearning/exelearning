@@ -2580,6 +2580,7 @@ var $exeDevice = {
         }
 
         const words = [];
+        const { removeTags, escapeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         $quiz.find('question').each(function () {
             const $question = $(this),
                 type = $question.attr('type');
@@ -2606,12 +2607,11 @@ var $exeDevice = {
             });
             if (word && questionText) {
                 let wd = {
-                    word: $exeDevicesEdition.iDevice.common.removeTags(word),
+                    word: removeTags(word),
                     // The definition is shown as HTML: its text is written for
-                    // it, so a tag written as entities shows as written.
-                    definition: $exeDevicesEdition.iDevice.common.escapeTags(
-                        $exeDevicesEdition.iDevice.common.removeTags(questionText)
-                    ),
+                    // it, so a tag written as entities shows as written, with
+                    // the "<" of a formula kept.
+                    definition: escapeTags(removeTags(protectImportedLatex(questionText))),
                 };
                 words.push(wd);
             }

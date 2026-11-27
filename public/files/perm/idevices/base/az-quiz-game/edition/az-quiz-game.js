@@ -1168,8 +1168,9 @@ var $exeDevice = {
         const words = [];
         // Each word keeps its text, the one saving reads back from its
         // field, so that its letter is one the text holds: the text is
-        // written for the fields only after the letters are chosen.
-        const { removeTags } = $exeDevicesEdition.iDevice.common;
+        // written for the fields only after the letters are chosen. The "<"
+        // of a formula in the question is kept.
+        const { removeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         $quiz.find('question').each(function () {
             const $question = $(this),
                 type = $question.attr('type');
@@ -1195,7 +1196,7 @@ var $exeDevice = {
                 }
             });
             if (word && questionText) {
-                words.push(`${removeTags(word)}#${removeTags(questionText)}`);
+                words.push(`${removeTags(word)}#${removeTags(protectImportedLatex(questionText))}`);
             }
         });
 

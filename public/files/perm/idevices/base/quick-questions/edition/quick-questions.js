@@ -1972,8 +1972,9 @@ var $exeDevice = {
 
     importCuestionaryXML: function (xmlText) {
         // The question and its options are shown as HTML: their text is
-        // written for it, so a tag written as entities shows as written.
-        const { removeTags, escapeTags } = $exeDevicesEdition.iDevice.common;
+        // written for it, so a tag written as entities shows as written, with
+        // the "<" of a formula kept.
+        const { removeTags, escapeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         const parser = new DOMParser(),
             xmlDoc = parser.parseFromString(xmlText, 'text/xml');
         if ($(xmlDoc).find('parsererror').length > 0) {
@@ -2001,7 +2002,7 @@ var $exeDevice = {
             let solution = 0;
             answers.each(function (index) {
                 const answer = $(this),
-                    answerHtml = $exeDevicesEdition.iDevice.common.removeTags(answer.text().trim()),
+                    answerHtml = removeTags(protectImportedLatex(answer.text().trim())),
                     answerText = answerHtml.split('\n')[0].trim();
                 options.push(escapeTags(answerText));
                 if (parseInt(answer.attr('fraction')) === 100) {
@@ -2009,7 +2010,7 @@ var $exeDevice = {
                 }
             });
             questionsJson.push({
-                question: escapeTags(removeTags(questionText.trim())),
+                question: escapeTags(removeTags(protectImportedLatex(questionText.trim()))),
                 options: options,
                 solution: solution,
             });

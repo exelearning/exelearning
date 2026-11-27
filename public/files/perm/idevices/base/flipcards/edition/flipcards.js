@@ -1737,11 +1737,9 @@ var $exeDevice = {
         const cardsJson = $entries
             .find('ENTRY')
             .map((_, entry) => {
+                // addCards reads both as text.
                 const concept = $(entry).find('CONCEPT').text(),
-                    definition = $(entry)
-                        .find('DEFINITION')
-                        .text()
-                        .replace(/<[^>]*>/g, '');
+                    definition = $(entry).find('DEFINITION').text();
                 return concept && definition
                     ? { eText: concept, eTextBk: definition }
                     : null;
@@ -1773,12 +1771,13 @@ var $exeDevice = {
         // which is shown as HTML, so no markup reaches the card preview and a
         // tag written as entities shows as written. They are stored encoded
         // as the form stores them, so a %-encoded tag is not decoded into one
-        // there.
-        const { removeTags, escapeTags } = $exeDevicesEdition.iDevice.common;
+        // there. Their formulas are protected first, so that the "<" of one,
+        // as in \(x<y\), is not read as the start of a tag.
+        const { removeTags, escapeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         for (let i = 0; i < cards.length; i++) {
             let card = cards[i];
-            const eText = escapeTags(removeTags(card.eText)),
-                eTextBk = escapeTags(removeTags(card.eTextBk));
+            const eText = escapeTags(removeTags(protectImportedLatex(card.eText))),
+                eTextBk = escapeTags(removeTags(protectImportedLatex(card.eTextBk)));
             if (eTextBk && eText) {
                 card.eText = $exeDevice.encodeURIComponentSafe(eText);
                 card.eTextBk = $exeDevice.encodeURIComponentSafe(eTextBk);

@@ -61,6 +61,46 @@ describe('relate iDevice', () => {
         });
     });
 
+    describe('formulas in the imports', () => {
+        // happy-dom misreads CDATA; use Moodle's equivalent XML-escaped form here.
+        const xml = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const front = String.raw`\(a<b\)`;
+        const back = String.raw`<p>When is \(x<y\) true?</p>`;
+
+        beforeEach(() => {
+            $exeDevice.cardsGame = [];
+            vi.spyOn($exeDevice, 'postImportProcessing').mockImplementation(() => {});
+        });
+
+        it.each([
+            ['a text file', () => $exeDevice.insertCards([`${front}#${back}`])],
+            [
+                'a Moodle quiz',
+                () =>
+                    $exeDevice.importCuestionaryXML(`<quiz><question type="shortanswer">
+                        <questiontext format="html"><text>${xml(back)}</text></questiontext>
+                        <answer fraction="100"><text>${xml(front)}</text></answer>
+                    </question></quiz>`),
+            ],
+            [
+                'a glossary',
+                () =>
+                    $exeDevice.importGlosary(`<GLOSSARY><INFO><ENTRIES><ENTRY>
+                        <CONCEPT>${xml(front)}</CONCEPT><DEFINITION>${xml(back)}</DEFINITION>
+                    </ENTRY></ENTRIES></INFO></GLOSSARY>`),
+            ],
+        ])('keeps the "<" of the formulas on both sides of a card from %s', (_source, importCards) => {
+            importCards();
+
+            expect(
+                $exeDevice.cardsGame.map(card => [
+                    $exeDevice.decodeURIComponentSafe(card.eText),
+                    $exeDevice.decodeURIComponentSafe(card.eTextBk),
+                ]),
+            ).toEqual([[String.raw`\(a&lt;b\)`, String.raw`When is \(x&lt;y\) true?`]]);
+        });
+    });
+
     describe('edition lifecycle', () => {
         let savedGamification;
         let savedMedia;

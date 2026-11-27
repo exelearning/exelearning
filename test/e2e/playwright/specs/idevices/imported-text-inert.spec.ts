@@ -826,3 +826,86 @@ test('quick-questions-multiple-choice imports a glossary whose definition has an
     await expect(question).toContainText('A clear liquid');
     await expect(question.locator('img')).toHaveCount(0);
 });
+
+// Read for its text, an imported field took the "<" of a formula, as in \(x<y\), for the start of a
+// tag and lost the text from there on.
+test('quick-questions keeps the comparison formulas of a Moodle question and its options through save and preview', async ({
+    authenticatedPage: page,
+    createProject,
+}) => {
+    const uuid = await createProject(page, 'Moodle comparison formulas');
+    await gotoWorkarea(page, uuid);
+    await waitForAppReady(page);
+    await selectFirstPage(page);
+    await addIdevice(page, 'quick-questions');
+    await importFile(page, '#eXeGameImportGame', {
+        name: 'questions.xml',
+        mimeType: 'text/xml',
+        body: multiChoice('<p>When is \\(x<y\\) true?</p>', ['\\(a<b\\)', 'Never']),
+    });
+    await expect(page.locator('#quextEQuestion')).toHaveValue('When is \\(x&lt;y\\) true?');
+    await expect(page.locator('#quextEOption0')).toHaveValue('\\(a&lt;b\\)');
+    await savedAndStarted()(page);
+    expect(await waitForPreviewContent(page)).toBe(true);
+    const preview = page.frameLocator('#preview-iframe');
+    await preview.locator('#quextStartGame-0').click();
+    await expect(preview.locator('#quextQuestion-0 .exe-math-rendered')).toHaveAttribute('data-latex', '\\(x<y\\)');
+    await expect(preview.locator('#quextOptionsDiv-0 .exe-math-rendered')).toHaveAttribute('data-latex', '\\(a<b\\)');
+});
+
+test('flipcards keeps the comparison formulas of a text file and of a glossary on its cards', async ({
+    authenticatedPage: page,
+    createProject,
+}) => {
+    const uuid = await createProject(page, 'Card comparison formulas');
+    await gotoWorkarea(page, uuid);
+    await waitForAppReady(page);
+    await selectFirstPage(page);
+    await addIdevice(page, 'flipcards');
+    await importFile(page, '#eXeGameImportGame', {
+        name: 'cards.txt',
+        mimeType: 'text/plain',
+        body: '\\(a<b\\)#When is \\(x<y\\) true?',
+    });
+    await expect(page.locator('#flipcardsETextDiv')).toHaveText('\\(a<b\\)');
+    await expect(page.locator('#flipcardsETextDivBack')).toHaveText('When is \\(x<y\\) true?');
+
+    await importFile(page, '#eXeGameImportGame', {
+        name: 'glossary.xml',
+        mimeType: 'text/xml',
+        body:
+            '<GLOSSARY><INFO><ENTRIES><ENTRY><CONCEPT>Order</CONCEPT>' +
+            '<DEFINITION><![CDATA[<p>\\(x<y\\) when y is greater</p>]]></DEFINITION>' +
+            '</ENTRY></ENTRIES></INFO></GLOSSARY>',
+    });
+    // The glossary adds its card after the one from the text file.
+    await page.locator('#flipcardsELastC').click();
+    await expect(page.locator('#flipcardsETextDiv')).toHaveText('Order');
+    await expect(page.locator('#flipcardsETextDivBack')).toHaveText('\\(x<y\\) when y is greater');
+});
+
+test('form keeps the comparison formulas of a Moodle question, of its answers and of a text line', async ({
+    authenticatedPage: page,
+    createProject,
+}) => {
+    const uuid = await createProject(page, 'Form comparison formulas');
+    await gotoWorkarea(page, uuid);
+    await waitForAppReady(page);
+    await selectFirstPage(page);
+    await addIdevice(page, 'form');
+    await importFile(page, '#eXeGameImportGame', {
+        name: 'questions.xml',
+        mimeType: 'text/xml',
+        body: multiChoice('<p>When is \\(x<y\\) true?</p>', ['\\(a<b\\)', 'Never']),
+    });
+    await expect(page.locator('#formPreview')).toContainText('When is \\(x<y\\) true?');
+    // The answers are plain text, shown as written.
+    await expect(page.locator('#formPreview .selection-buttons-container label')).toHaveText(['\\(a<b\\)', 'Never']);
+
+    await importFile(page, '#eXeGameImportGame', {
+        name: 'questions.txt',
+        mimeType: 'text/plain',
+        body: '1#Is \\(p<q\\) when q is greater?',
+    });
+    await expect(page.locator('#formPreview')).toContainText('Is \\(p<q\\) when q is greater?');
+});

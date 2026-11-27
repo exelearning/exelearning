@@ -2755,8 +2755,9 @@ var $exeDevice = {
     },
     importCuestionaryXML: function (xmlText) {
         // The question and its options are shown as HTML: their text is
-        // written for it, so a tag written as entities shows as written.
-        const { removeTags, escapeTags } = $exeDevicesEdition.iDevice.common;
+        // written for it, so a tag written as entities shows as written, with
+        // the "<" of a formula kept.
+        const { removeTags, escapeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         const parser = new DOMParser(),
             xmlDoc = parser.parseFromString(xmlText, 'text/xml');
         if ($(xmlDoc).find('parsererror').length > 0) {
@@ -2790,8 +2791,8 @@ var $exeDevice = {
             if (typeSelect == 0) {
                 for (let j = 0; j < answers.length; j++) {
                     let answer = answers[j],
-                        answerHtml = $exeDevicesEdition.iDevice.common.removeTags(
-                            $(answer).find('text').eq(0).text().trim()
+                        answerHtml = removeTags(
+                            protectImportedLatex($(answer).find('text').eq(0).text().trim())
                         ),
                         answerTextParts = answerHtml.split('\n'),
                         answerText = answerTextParts[0].trim();
@@ -2818,7 +2819,7 @@ var $exeDevice = {
             }
             questionsJson.push({
                 typeSelect: typeSelect,
-                question: escapeTags(removeTags(questionText.trim())),
+                question: escapeTags(removeTags(protectImportedLatex(questionText.trim()))),
                 options: options,
                 solution: solution,
                 solutionQuestion: solutionQuestion,

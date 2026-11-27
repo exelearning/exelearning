@@ -325,6 +325,18 @@ describe('word-search Moodle import', () => {
     // Shown as HTML, the definition reads as written: "<p>", not a paragraph.
     expect(words).toEqual([{ word: 'paragraph', definition: 'What does &lt;p> start?' }]);
   });
+
+  it('keeps the "<" of a formula in the definition', () => {
+    global.$exeDevice = undefined;
+    const device = global.loadIdevice(join(__dirname, 'word-search.js'));
+    const addWords = vi.spyOn(device, 'addWords').mockImplementation(() => {});
+    device.importCuestionaryXML(String.raw`<quiz><question type="shortanswer">
+      <questiontext format="html"><text>&lt;p&gt;When is \(x&lt;y\) true?&lt;/p&gt;</text></questiontext>
+      <answer fraction="100"><text>ORDER</text></answer>
+    </question></quiz>`);
+
+    expect(addWords.mock.calls[0][0]).toEqual([{ word: 'ORDER', definition: String.raw`When is \(x&lt;y\) true?` }]);
+  });
 });
 
 describe('word-search text and glossary imports', () => {

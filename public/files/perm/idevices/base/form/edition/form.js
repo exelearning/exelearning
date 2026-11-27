@@ -520,10 +520,13 @@ var $exeDevice = {
     },
     // Imported and AI text is read with the shared removeTags, which runs
     // nothing: parsed in the page, its images would load and their handlers run.
+    // Its formulas are protected first, so that the "<" of one, as in \(x<y\),
+    // is not read as the start of a tag.
     clearText(text) {
         if (!text || typeof text !== 'string') return '';
         let sinCdata = text.replace(/<!\[CDATA\[/, '').replace(/]]$/, '');
-        const cleartext = $exeDevicesEdition.iDevice.common.removeTags(sinCdata);
+        const { removeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
+        const cleartext = removeTags(protectImportedLatex(sinCdata));
         return cleartext.replace(/\n/g, ' ').trim();
     },
 

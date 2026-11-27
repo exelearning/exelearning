@@ -447,6 +447,21 @@ describe('quick-questions Moodle import', () => {
     expect(question.quextion).toBe('What does &lt;p> do?');
     expect(question.options.slice(0, 2)).toEqual(['It starts a &lt;p>', 'Nothing']);
   });
+
+  it('keeps the "<" of the formulas of the question and of its options', () => {
+    global.$exeDevice = undefined;
+    const device = global.loadIdevice(join(__dirname, 'quick-questions.js'));
+    const addQuestions = vi.spyOn(device, 'addQuestions').mockImplementation(() => {});
+    device.importCuestionaryXML(String.raw`<quiz><question type="multichoice">
+      <questiontext format="html"><text>&lt;p&gt;When is \(x&lt;y\) true?&lt;/p&gt;</text></questiontext>
+      <answer fraction="100"><text>\(a&lt;b\)</text></answer>
+      <answer fraction="0"><text>Never</text></answer>
+    </question></quiz>`);
+    const [[[question]]] = addQuestions.mock.calls;
+
+    expect(question.quextion).toBe(String.raw`When is \(x&lt;y\) true?`);
+    expect(question.options.slice(0, 2)).toEqual([String.raw`\(a&lt;b\)`, 'Never']);
+  });
 });
 
 describe('quick-questions text import', () => {

@@ -1028,6 +1028,17 @@ describe('az-quiz-game save', () => {
       expect(word.definition).toBe('Less &lt;b> than');
     });
 
+    it('saves the TeX of a Moodle question with the "<" of its formulas', () => {
+      device.importCuestionaryXML(`<quiz><question type="shortanswer">
+        <questiontext format="html"><text>${xmlText(String.raw`<p>When is \(x<y\) true?</p>`)}</text></questiontext>
+        <answer fraction="100"><text>APPLE</text></answer>
+      </question></quiz>`);
+
+      const [word] = device.validateData().wordsGame;
+      expect(word.word).toBe('APPLE');
+      expect(word.definition).toBe(String.raw`When is \(x&lt;y\) true?`);
+    });
+
     it.each([
       [String.raw`When is \(x<y\) true?`, String.raw`When is \(x&lt;y\) true?`],
       [String.raw`<p>When is \(x&lt;y\land y>0\) true?</p>`, String.raw`When is \(x&lt;y\land y>0\) true?`],

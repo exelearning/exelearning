@@ -1430,6 +1430,21 @@ describe('electrical-circuits Moodle import', () => {
         expect(question.options.slice(0, 2)).toEqual(['It starts a &lt;p>', 'Nothing']);
     });
 
+    it('keeps the "<" of the formulas of the question and of its options', () => {
+        global.$exeDevice = undefined;
+        const device = global.loadIdevice(join(__dirname, 'electrical-circuits.js'));
+        const addQuestions = vi.spyOn(device, 'addQuestions').mockImplementation(() => {});
+        device.importCuestionaryXML(String.raw`<quiz><question type="multichoice">
+          <questiontext format="html"><text>&lt;p&gt;When is \(x&lt;y\) true?&lt;/p&gt;</text></questiontext>
+          <answer fraction="100"><text>\(a&lt;b\)</text></answer>
+          <answer fraction="0"><text>Never</text></answer>
+        </question></quiz>`);
+        const [[[question]]] = addQuestions.mock.calls;
+
+        expect(question.quextion).toBe(String.raw`When is \(x&lt;y\) true?`);
+        expect(question.options.slice(0, 2)).toEqual([String.raw`\(a&lt;b\)`, 'Never']);
+    });
+
     it.each([
         [String.raw`When is \(x<y\land y>0\) true?`, String.raw`When is \(x<y\land y>0\) true?`],
         [String.raw`\[a<b\] and $$c<d$$`, String.raw`\[a<b\] and $$c<d$$`],
