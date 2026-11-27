@@ -1,7 +1,13 @@
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../../fixtures/auth.fixture';
-import { addIdevice, gotoWorkarea, selectFirstPage, waitForAppReady } from '../../helpers/workarea-helpers';
+import {
+    addIdevice,
+    gotoWorkarea,
+    saveIdevice,
+    selectFirstPage,
+    waitForAppReady,
+} from '../../helpers/workarea-helpers';
 
 /** Adds discover to the first page of a project, ready to import a file. */
 const addDiscover = async (page: Page, uuid: string) => {
@@ -95,4 +101,22 @@ ${shortAnswer('When is \\(x<y\\) true?', '\\(a<b\\)')}
     await expect(page.locator('#descubreGame3')).toBeChecked();
     await expect(page.locator('#descubreEText-0')).toHaveValue('H&#8322;O');
     await expect(page.locator('#descubreEText-1')).toHaveValue('\\(\\#\\)');
+});
+
+test('discover starts a game whose cards have formulas', async ({ authenticatedPage: page, createProject }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await addDiscover(page, await createProject(page, 'discover formulas'));
+
+    await importFile(page, 'cards.txt', 'text/plain', 'Less than#\\(x<y\\)\nSquare#\\(x^2\\)');
+    await expect(page.locator('#descubreENumQuestions')).toHaveText('2');
+    // Saving reads the form's TinyMCE editors, which a loaded runner can still be rendering.
+    await page.waitForFunction(() => ((window as any).tinymce?.get() ?? []).every((editor: any) => editor.initialized));
+    const id = await page.locator('#node-content .idevice_node').first().getAttribute('id');
+    await saveIdevice(page, id as string);
+
+    // Sizing the text of a card with a formula used to stop the game before it could start.
+    await page.locator('#descubreStartGame2-0').click();
+    await expect(page.locator('#descubreMultimedia-0 .DescubreQP-CardContainer')).toHaveCount(4);
+    expect(errors).toEqual([]);
 });
