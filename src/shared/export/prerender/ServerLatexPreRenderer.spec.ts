@@ -94,6 +94,14 @@ describe('ServerLatexPreRenderer', () => {
             expect(result.count).toBe(1);
         });
 
+        it('leaves a formula with a formatting tag as an example of LaTeX code', async () => {
+            const html = '<p>Example: \\( x = <em class="x">variable</em> \\) vs \\( x = 5 \\)</p>';
+            const result = await renderer.preRender(html);
+
+            expect(result.count).toBe(1);
+            expect(result.html).toContain('\\( x = <em class="x">variable</em> \\)');
+        });
+
         it('should handle LaTeX spanning <br> tags', async () => {
             const html = '<p>\\[a + b =<br>c\\]</p>';
             const result = await renderer.preRender(html);
@@ -423,6 +431,32 @@ describe('ServerLatexPreRenderer', () => {
             expect(decoded.questionsData[0].answers[0][1]).toContain('exe-math-rendered');
             // Dropdown distractors land in an <option value> → kept raw.
             expect(decoded.questionsData[0].wrongAnswersValue).toBe('\\(z\\)|other');
+        });
+
+        it('keeps the comparisons of a form answer, which is plain text, and of its question', async () => {
+            const html = buildIdevice('form', {
+                questionsData: [
+                    {
+                        baseText: '<p>When is \\(a < b \\land b > 0\\) true?</p>',
+                        answers: [
+                            [true, '\\(a<b \\land b>0\\)'],
+                            [false, 'Never'],
+                        ],
+                    },
+                ],
+            });
+            // The characters MathJax drew, read from the SVG.
+            const glyphsOf = (rendered: string): string =>
+                [...rendered.matchAll(/data-c="([0-9A-F]+)"/g)]
+                    .map(m => String.fromCodePoint(Number.parseInt(m[1], 16)))
+                    .join('');
+
+            const result = await renderer.preRender(html);
+
+            // Read as HTML, "<b \land b>" and "< b \land b >" were removed as tags.
+            const decoded = decodeJsonAttr(result.html);
+            expect(glyphsOf(decoded.questionsData[0].baseText)).toBe('𝑎<𝑏∧𝑏>0');
+            expect(glyphsOf(decoded.questionsData[0].answers[0][1])).toBe('𝑎<𝑏∧𝑏>0');
         });
 
         it('recursively pre-renders nested LaTeX for scrambled-list', async () => {

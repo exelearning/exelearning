@@ -112,6 +112,14 @@
         return !!(html && HAS_LATEX_PATTERN.test(html));
     }
 
+    // The markup inside a formula: a comment or a well-formed tag, as
+    // protectImportedLatex reads it in common_edition.js. Any other "<" is a
+    // comparison, even with a ">" after it, as in "a<b \land b>0" or
+    // "a < b \land b > 0": plain-text fields, such as form answers, keep it raw.
+    // Mirrors FORMULA_MARKUP in src/shared/export/prerender/ServerLatexPreRenderer.ts.
+    const FORMULA_MARKUP =
+        /<!--[\s\S]*?-->|<\/?[A-Za-z][\w:-]*(?:\s+[A-Za-z_:][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/g;
+
     /**
      * Clean LaTeX string by removing HTML tags and decoding entities
      * This handles LaTeX that spans across <br> tags
@@ -122,9 +130,9 @@
         // Remove <br> tags (with optional attributes/self-closing) - replace with newlines
         let clean = latexWithHtml.replace(/<br\s*\/?>/gi, '\n');
 
-        // Remove any other HTML tags FIRST (before decoding entities)
+        // Remove the other markup FIRST (before decoding entities)
         // This prevents decoded < and > from being mistaken for tags
-        clean = clean.replace(/<[^>]+>/g, '');
+        clean = clean.replace(FORMULA_MARKUP, '');
 
         // Decode common HTML entities AFTER removing tags
         clean = clean
@@ -362,8 +370,10 @@
         const allMatches = [];
 
         // HTML formatting tags that indicate the content is example code, not LaTeX to render
-        // If LaTeX contains these tags, it's likely showing LaTeX syntax as an example
-        const FORMATTING_TAG_PATTERN = /<(strong|em|b|i|u|mark|s|del|ins|sub|sup)\b[^>]*>/i;
+        // If LaTeX contains these tags, it's likely showing LaTeX syntax as an example. Only a
+        // well-formed tag counts, as in FORMULA_MARKUP (mirrors ServerLatexPreRenderer.ts).
+        const FORMATTING_TAG_PATTERN =
+            /<(?:strong|em|b|i|u|mark|s|del|ins|sub|sup)(?:\s+[A-Za-z_:][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/i;
 
         for (const pattern of LATEX_PATTERNS) {
             pattern.regex.lastIndex = 0;

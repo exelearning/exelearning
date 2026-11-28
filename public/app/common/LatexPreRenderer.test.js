@@ -220,6 +220,19 @@ describe('LatexPreRenderer', () => {
             expect(result).toBe('\\[  x = 1 \\]');
         });
 
+        test('keeps a "<" that starts no well-formed tag as a comparison, even with a ">" after it', () => {
+            // A plain-text field, such as a form answer, keeps its comparisons raw.
+            expect(LatexPreRenderer._cleanLatexFromHtml('\\(a<b \\land b>0\\)')).toBe('\\(a<b \\land b>0\\)');
+            expect(LatexPreRenderer._cleanLatexFromHtml('\\(a < b \\land b > 0\\)')).toBe('\\(a < b \\land b > 0\\)');
+        });
+
+        test('removes well-formed tags and comments, with a ">" in a quoted attribute', () => {
+            const input =
+                '\\(a+<span style="color: #e03e2d;" title="1>0">b</span><!-- a<b> --><STRONG class=x>c</STRONG>\\)';
+
+            expect(LatexPreRenderer._cleanLatexFromHtml(input)).toBe('\\(a+bc\\)');
+        });
+
         test('decodes HTML entities', () => {
             const input = '\\(x &lt; y &amp;&amp; a &gt; b\\)';
             const result = LatexPreRenderer._cleanLatexFromHtml(input);
@@ -1801,6 +1814,27 @@ describe('LatexPreRenderer', () => {
             expect(newJsonData.questionsData[0].answers[0][1]).toContain('exe-math-rendered');
             // ...but dropdown distractors (placed in <option value>) stay raw.
             expect(newJsonData.questionsData[0].wrongAnswersValue).toBe('\\(z\\)|other');
+        });
+
+        test('keeps the comparisons of a form answer, which is plain text, and of its question', async () => {
+            const jsonData = {
+                questionsData: [
+                    {
+                        baseText: '<p>When is \\(a < b \\land b > 0\\) true?</p>',
+                        answers: [[true, '\\(a<b \\land b>0\\)'], [false, 'Never']],
+                    },
+                ],
+            };
+            const jsonStr = JSON.stringify(jsonData).replace(/"/g, '&quot;');
+            const html = `<div class="idevice_node form" data-idevice-type="form" data-idevice-json-data="${jsonStr}"></div>`;
+
+            await LatexPreRenderer.preRender(html);
+
+            // Read as HTML, "<b \land b>" and "< b \land b >" were removed as tags.
+            expect(globalThis.MathJax.tex2svg.mock.calls.map(([latex]) => latex).sort()).toEqual([
+                'a < b \\land b > 0',
+                'a<b \\land b>0',
+            ]);
         });
 
         test('does not pre-render scrambled-list buttonText (rendered in an input value)', async () => {

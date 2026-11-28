@@ -62,14 +62,22 @@ const RECURSIVE_JSON_LATEX_IDEVICES = new Set(['trueorfalse', 'adaptative-quiz',
 // Mirrors NON_RENDERABLE_JSON_KEYS in public/app/common/LatexPreRenderer.js.
 const NON_RENDERABLE_JSON_KEYS = new Set(['codeAccess', 'buttonText', 'wrongAnswersValue']);
 
+// The markup inside a formula: a comment or a well-formed tag, as
+// protectImportedLatex reads it in public/app/common/common_edition.js. Any other
+// "<" is a comparison, even with a ">" after it, as in "a<b \land b>0" or
+// "a < b \land b > 0": plain-text fields, such as form answers, keep it raw.
+// Mirrors FORMULA_MARKUP in public/app/common/LatexPreRenderer.js.
+const FORMULA_MARKUP =
+    /<!--[\s\S]*?-->|<\/?[A-Za-z][\w:-]*(?:\s+[A-Za-z_:][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/g;
+
 /**
  * Clean LaTeX string by removing HTML tags and decoding entities
  */
 function cleanLatexFromHtml(latexWithHtml: string): string {
     // Remove <br> tags - replace with newlines
     let clean = latexWithHtml.replace(/<br\s*\/?>/gi, '\n');
-    // Remove any other HTML tags
-    clean = clean.replace(/<[^>]+>/g, '');
+    // Remove the other markup, before decoding entities
+    clean = clean.replace(FORMULA_MARKUP, '');
     // Decode common HTML entities
     clean = clean
         .replace(/&nbsp;/gi, ' ')
@@ -432,7 +440,11 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
 
         // Collect all matches
         const allMatches: LatexMatch[] = [];
-        const formattingTagPattern = /<(strong|em|b|i|u|mark|s|del|ins|sub|sup)\b[^>]*>/i;
+        // A formatting tag marks the formula as an example of LaTeX code. Only a
+        // well-formed one counts, as in FORMULA_MARKUP: "<b \land b>" in a
+        // plain-text field is a comparison.
+        const formattingTagPattern =
+            /<(?:strong|em|b|i|u|mark|s|del|ins|sub|sup)(?:\s+[A-Za-z_:][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/i;
 
         for (const pattern of LATEX_PATTERNS) {
             pattern.regex.lastIndex = 0;

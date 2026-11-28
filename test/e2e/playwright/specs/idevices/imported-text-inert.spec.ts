@@ -884,7 +884,7 @@ test('flipcards keeps the comparison formulas of a text file and of a glossary o
     await expect(page.locator('#flipcardsETextDivBack')).toHaveText('\\(x<y\\) when y is greater');
 });
 
-test('form keeps the comparison formulas of a Moodle question, of its answers and of a text line', async ({
+test('form keeps the comparison formulas of a Moodle question, of its answers and of a text line through saving and preview', async ({
     authenticatedPage: page,
     createProject,
 }) => {
@@ -893,14 +893,18 @@ test('form keeps the comparison formulas of a Moodle question, of its answers an
     await waitForAppReady(page);
     await selectFirstPage(page);
     await addIdevice(page, 'form');
+    const question = 'When are \\(x<y \\land y>0\\) and \\(a < b \\land b > 0\\) true?';
     await importFile(page, '#eXeGameImportGame', {
         name: 'questions.xml',
         mimeType: 'text/xml',
-        body: multiChoice('<p>When is \\(x<y\\) true?</p>', ['\\(a<b\\)', 'Never']),
+        body: multiChoice(`<p>${question}</p>`, ['\\(a<b \\land b>0\\)', 'Never']),
     });
-    await expect(page.locator('#formPreview')).toContainText('When is \\(x<y\\) true?');
+    await expect(page.locator('#formPreview')).toContainText(question);
     // The answers are plain text, shown as written.
-    await expect(page.locator('#formPreview .selection-buttons-container label')).toHaveText(['\\(a<b\\)', 'Never']);
+    await expect(page.locator('#formPreview .selection-buttons-container label')).toHaveText([
+        '\\(a<b \\land b>0\\)',
+        'Never',
+    ]);
 
     await importFile(page, '#eXeGameImportGame', {
         name: 'questions.txt',
@@ -908,4 +912,17 @@ test('form keeps the comparison formulas of a Moodle question, of its answers an
         body: '1#Is \\(p<q\\) when q is greater?',
     });
     await expect(page.locator('#formPreview')).toContainText('Is \\(p<q\\) when q is greater?');
+
+    // The preview renders each formula before the page is built. Read as HTML, the plain-text
+    // answer lost "<b \land b>" there, and the question "< b \land b >".
+    await savedAndStarted()(page);
+    expect(await waitForPreviewContent(page)).toBe(true);
+    const rendered = page.frameLocator('#preview-iframe').locator('.exe-math-rendered');
+    await expect(rendered).toHaveCount(4);
+    const formulas = await rendered.evaluateAll(elements =>
+        elements.map(element => element.getAttribute('data-latex')),
+    );
+    expect(formulas.sort()).toEqual(
+        ['\\(x<y \\land y>0\\)', '\\(a < b \\land b > 0\\)', '\\(a<b \\land b>0\\)', '\\(p<q\\)'].sort(),
+    );
 });
