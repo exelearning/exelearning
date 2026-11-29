@@ -982,11 +982,13 @@ var $exeDevice = {
         // text, and escapes it where it writes it as HTML, so it is kept as
         // read. It shows the definition as HTML: what the reading leaves is
         // written as text, so a tag written as entities, typed or imported,
-        // shows as written.
-        const escapeTags = $exeDevicesEdition.iDevice.common.escapeTags;
+        // shows as written. A "<" that opens no tag, as in "a<b" or in a
+        // formula, is read as text.
+        const { escapeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
+        const read = text => clear(protectImportedLatex(text));
 
         $('.roscoWordEdition').each(function () {
-            const word = clear($(this).val().trim());
+            const word = read($(this).val().trim());
             words.push(word);
             if (word.length > 0) zr = false;
         });
@@ -998,7 +1000,7 @@ var $exeDevice = {
 
         const definitions = $('.roscoDefinitionEdition')
             .map(function () {
-                return escapeTags(clear($(this).val()));
+                return escapeTags(read($(this).val()));
             })
             .get();
 
@@ -1169,7 +1171,8 @@ var $exeDevice = {
         // Each word keeps its text, the one saving reads back from its
         // field, so that its letter is one the text holds: the text is
         // written for the fields only after the letters are chosen. The "<"
-        // of a formula in the question is kept.
+        // of a formula in the question, or of a short answer such as "a<b",
+        // is kept.
         const { removeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         $quiz.find('question').each(function () {
             const $question = $(this),
@@ -1196,7 +1199,7 @@ var $exeDevice = {
                 }
             });
             if (word && questionText) {
-                words.push(`${removeTags(word)}#${removeTags(protectImportedLatex(questionText))}`);
+                words.push(`${removeTags(protectImportedLatex(word))}#${removeTags(protectImportedLatex(questionText))}`);
             }
         });
 
@@ -1229,10 +1232,10 @@ var $exeDevice = {
         const words = [];
         // Each entry keeps its text, as a quiz question does, so that the
         // letter of its word is one the text holds; the "<" of a formula in
-        // the definition is kept.
+        // the definition, or of a concept such as "a<b", is kept.
         const { removeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         $entries.find('ENTRY').each(function () {
-            const concept = removeTags($(this).find('CONCEPT').text()),
+            const concept = removeTags(protectImportedLatex($(this).find('CONCEPT').text())),
                 definition = removeTags(protectImportedLatex($(this).find('DEFINITION').text()));
             if (concept && definition) {
                 words.push(`${concept}#${definition}`);

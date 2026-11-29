@@ -670,6 +670,18 @@ describe('guess Moodle import', () => {
 
     expect(addWords.mock.calls[0][0]).toEqual([{ word: 'ORDER', definition: String.raw`When is \(x&lt;y\) true?` }]);
   });
+
+  it('keeps a "<" that opens no tag in the answer', () => {
+    global.$exeDevice = undefined;
+    const device = global.loadIdevice(join(__dirname, 'guess.js'));
+    const addWords = vi.spyOn(device, 'addWords').mockImplementation(() => {});
+    device.importCuestionaryXML(`<quiz><question type="shortanswer">
+      <questiontext><text>Less than</text></questiontext>
+      <answer fraction="100"><text>a&lt;b</text></answer>
+    </question></quiz>`);
+
+    expect(addWords.mock.calls[0][0][0].word).toBe('a<b');
+  });
 });
 
 describe('guess text and glossary imports', () => {

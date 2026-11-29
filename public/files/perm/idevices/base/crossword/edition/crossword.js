@@ -1453,12 +1453,13 @@ var $exeDevice = {
         let words = [];
         // The definition is HTML. The word stays plain text for the grid and
         // scoring; the runtime escapes it when building the definitions list.
-        const { removeTags, sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
+        // A "<" that opens no tag, as in "a<b", is part of the word.
+        const { removeTags, protectImportedLatex, sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
         lines.forEach((line) => {
             if (lineFormat.test(line)) {
                 const p = $exeDevice.getCuestionDefault();
                 const parts = line.split('#');
-                p.word = removeTags(parts[0]);
+                p.word = removeTags(protectImportedLatex(parts[0]));
                 p.definition = sanitizeImportedHtml(parts[1]);
                 if (
                     p.word &&
@@ -1500,7 +1501,7 @@ var $exeDevice = {
         // with the "<" of a formula kept.
         const { removeTags, escapeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         $entries.find('ENTRY').each(function () {
-            const concept = removeTags($(this).find('CONCEPT').text()),
+            const concept = removeTags(protectImportedLatex($(this).find('CONCEPT').text())),
                 definition = escapeTags(removeTags(protectImportedLatex($(this).find('DEFINITION').text())));
             if (concept && definition) {
                 let wd = {
@@ -1557,7 +1558,7 @@ var $exeDevice = {
                 let wd = {
                     // Keep the word plain for the grid, editor and scoring.
                     // Its text is escaped at the runtime's HTML output.
-                    word: removeTags(word),
+                    word: removeTags(protectImportedLatex(word)),
                     // The definition is shown as HTML: its text is written for
                     // it, so a tag written as entities shows as written, with
                     // the "<" of a formula kept.

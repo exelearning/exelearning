@@ -157,13 +157,14 @@ var $exeDevice = {
         // A line comes from a text file or from Create with AI, and the game
         // shows the definition as HTML: the definition is sanitized. The word
         // stays plain text, as a typed one: the game writes it into a value
-        // attribute as text.
-        const { removeTags, sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
+        // attribute as text. A "<" that opens no tag, as in "a<b", is part of
+        // the word.
+        const { removeTags, protectImportedLatex, sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
         lines.forEach((line) => {
             if (lineFormat.test(line)) {
                 const p = $exeDevice.getCuestionDefault();
                 const parts = line.split('#');
-                p.word = removeTags(parts[0]);
+                p.word = removeTags(protectImportedLatex(parts[0]));
                 p.definition = sanitizeImportedHtml(parts[1]);
                 if (
                     p.word &&
@@ -207,7 +208,7 @@ var $exeDevice = {
         // a formula kept.
         const { removeTags, escapeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         $entries.find('ENTRY').each(function () {
-            const concept = removeTags($(this).find('CONCEPT').text()),
+            const concept = removeTags(protectImportedLatex($(this).find('CONCEPT').text())),
                 definition = escapeTags(removeTags(protectImportedLatex($(this).find('DEFINITION').text())));
             if (
                 concept &&
@@ -266,7 +267,7 @@ var $exeDevice = {
                 }
             });
             if (word && questionText) {
-                const cleanWord = removeTags(word);
+                const cleanWord = removeTags(protectImportedLatex(word));
                 if (cleanWord.length <= 14 && !cleanWord.includes(' ')) {
                     let wd = {
                         word: cleanWord,

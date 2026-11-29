@@ -662,7 +662,10 @@ test('crossword preserves canonical Moodle answers through editing, saving and p
             '<question type="shortanswer"><questiontext><text>Less than</text></questiontext>' +
                 '<answer fraction="100"><text><![CDATA[A&lt;B]]></text></answer></question>' +
                 '<question type="shortanswer"><questiontext><text>An animal</text></questiontext>' +
-                '<answer fraction="100"><text>BAT</text></answer></question>',
+                '<answer fraction="100"><text>BAT</text></answer></question>' +
+                // A short answer is plain text: its "<" opens no tag.
+                '<question type="shortanswer"><questiontext><text>Also less than</text></questiontext>' +
+                '<answer fraction="100"><text><![CDATA[C<D]]></text></answer></question>',
         ),
     });
     await expect(page.locator('#ccgmESolutionWord')).toHaveValue('A<B');
@@ -686,7 +689,7 @@ test('crossword preserves canonical Moodle answers through editing, saving and p
             letters: options.mappedWords[index].map(({ row, col }: any) => options.grid[row][col].letter),
         };
     });
-    expect(state).toEqual({ words: ['A<B', 'BAT'], letters: ['A', '<', 'B'] });
+    expect(state).toEqual({ words: ['A<B', 'BAT', 'C<D'], letters: ['A', '<', 'B'] });
 });
 
 test('word-search finds a quoted word, keeps the text of a word written with entities and solves the remaining words', async ({

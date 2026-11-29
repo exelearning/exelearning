@@ -2607,7 +2607,8 @@ var $exeDevice = {
             });
             if (word && questionText) {
                 let wd = {
-                    word: removeTags(word),
+                    // A "<" that opens no tag, as in "a<b", is part of it.
+                    word: removeTags(protectImportedLatex(word)),
                     // The definition is shown as HTML: its text is written for
                     // it, so a tag written as entities shows as written, with
                     // the "<" of a formula kept.

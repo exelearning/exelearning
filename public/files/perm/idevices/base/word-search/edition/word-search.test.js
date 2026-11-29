@@ -386,6 +386,18 @@ describe('word-search text and glossary imports', () => {
     expect(added.map(item => item.word)).toEqual(['A<B', 'A&lt;B', 'A<B']);
   });
 
+  it('keeps a "<" that opens no tag in a word from any import', () => {
+    device.insertWords(['a<b#Less than']);
+    device.importGlosary(`<GLOSSARY><INFO><ENTRIES><ENTRY>
+      <CONCEPT>c&lt;d</CONCEPT><DEFINITION>Less than</DEFINITION>
+    </ENTRY></ENTRIES></INFO></GLOSSARY>`);
+    device.importCuestionaryXML(`<quiz><question type="shortanswer">
+      <questiontext><text>Less than</text></questiontext>
+      <answer fraction="100"><text>e&lt;f</text></answer>
+    </question></quiz>`);
+    expect(added.map(item => item.word)).toEqual(['a<b', 'c<d', 'e<f']);
+  });
+
   it.each([
     [String.raw`When is \(x<y\) true?`, String.raw`When is \(x<y\) true?`],
     [String.raw`When is \(x<y\land y>0\) true?`, String.raw`When is \(x<y\land y>0\) true?`],

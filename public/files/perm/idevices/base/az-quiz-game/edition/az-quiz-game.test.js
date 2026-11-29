@@ -976,6 +976,15 @@ describe('az-quiz-game save', () => {
     expect(word.word).toBe('A<B');
   });
 
+  it('keeps a "<" that opens no tag, typed or from a text file, in the word and the definition', () => {
+    form('a<b', String.raw`When is \(x<y\) true? Unless x<y`);
+
+    const [word] = device.validateData().wordsGame;
+
+    expect(word.word).toBe('a<b');
+    expect(word.definition).toBe(String.raw`When is \(x&lt;y\) true? Unless x&lt;y`);
+  });
+
   it('keeps ordinary text, and the text of markup, as before', () => {
     form('Apple', 'R&D: <b>a</b> fruit');
 
@@ -1026,6 +1035,15 @@ describe('az-quiz-game save', () => {
       const [word] = device.validateData().wordsGame;
       expect(word.word).toBe('A<B');
       expect(word.definition).toBe('Less &lt;b> than');
+    });
+
+    it('saves a Moodle answer with a "<" that opens no tag', () => {
+      device.importCuestionaryXML(`<quiz><question type="shortanswer">
+        <questiontext format="html"><text>Less than</text></questiontext>
+        <answer fraction="100"><text>${xmlText('a<b')}</text></answer>
+      </question></quiz>`);
+
+      expect(device.validateData().wordsGame[0].word).toBe('a<b');
     });
 
     it('saves the TeX of a Moodle question with the "<" of its formulas', () => {
