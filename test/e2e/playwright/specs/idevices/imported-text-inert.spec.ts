@@ -692,7 +692,7 @@ test('crossword preserves canonical Moodle answers through editing, saving and p
     expect(state).toEqual({ words: ['A<B', 'BAT', 'C<D'], letters: ['A', '<', 'B'] });
 });
 
-test('word-search finds a quoted word, keeps the text of a word written with entities and solves the remaining words', async ({
+test('word-search finds a quoted word, keeps the text of a word written with entities and solves the remaining words, one with capitals included', async ({
     authenticatedPage: page,
     createProject,
 }) => {
@@ -704,11 +704,11 @@ test('word-search finds a quoted word, keeps the text of a word written with ent
     await importFile(page, '#eXeGameImportGame', {
         name: 'words.txt',
         mimeType: 'text/plain',
-        body: 'a"b#Quoted word\ncat#An animal\na&amp;lt;b#Less than',
+        body: 'a"b#Quoted word\ncat#An animal\na&amp;lt;b#Less than\nDog#Another animal',
     });
     await expect
         .poll(() => page.evaluate(() => (window as any).$exeDevice.wordsGame.map((item: any) => item.word)))
-        .toEqual(['a"b', 'cat', 'a&lt;b']);
+        .toEqual(['a"b', 'cat', 'a&lt;b', 'Dog']);
     await savedAndStarted()(page);
     expect(await waitForPreviewContent(page)).toBe(true);
     const preview = page.frameLocator('#preview-iframe');
@@ -717,7 +717,7 @@ test('word-search finds a quoted word, keeps the text of a word written with ent
     const listed = await preview
         .locator('#sopaWords-0 input.SSP-Word')
         .evaluateAll(inputs => inputs.map(input => (input as HTMLInputElement).value));
-    expect(listed).toEqual(['a"b', 'cat', 'a&lt;b']);
+    expect(listed).toEqual(['a"b', 'cat', 'a&lt;b', 'Dog']);
     const cells = await preview.locator('#sopaPuzzle-0').evaluate(element => {
         const board: string[][] = [];
         element.querySelectorAll<HTMLButtonElement>('.SPP-PuzzleSquare').forEach(cell => {
@@ -741,7 +741,8 @@ test('word-search finds a quoted word, keeps the text of a word written with ent
     await expect(preview.locator('#sopaPHits-0')).toHaveText('1');
     await expect(preview.locator('#sopaWords-0 .SPP-WordFound')).toHaveValue('a"b');
     await preview.locator('#sopaResolve-0').click();
-    await expect(preview.locator('#sopaWords-0 .SPP-WordFound')).toHaveCount(3);
+    // Solve marks the word with capitals too.
+    await expect(preview.locator('#sopaWords-0 .SPP-WordFound')).toHaveCount(4);
     await expect
         .poll(() => preview.locator('#sopaPuzzle-0').evaluate(() => (window as any).$eXeSopa.instances[0].gameOver))
         .toBe(true);

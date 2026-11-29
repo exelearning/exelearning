@@ -399,21 +399,21 @@ describe('word-search iDevice export', () => {
     describe('playing with a quoted word', () => {
         const words = ['a"b', 'cat'];
 
-        function createGame(instance) {
+        function createGame(instance, list = words) {
             $('body').append(`<div id="sopaMainContainer-${instance}">
                 <ul id="sopaWords-${instance}"></ul>
                 <div id="sopaPuzzle-${instance}"></div>
                 <span id="sopaPHits-${instance}">0</span>
                 <span id="sopaPScore-${instance}">0</span>
             </div>`);
-            words.forEach((word, index) => {
+            list.forEach((word, index) => {
                 window.WordFindGame.append($(`#sopaWords-${instance}`), word, word, index, false, false);
             });
             $eXeSopa.instances[instance] = {
                 gameOver: false,
                 score: 0,
                 hits: 0,
-                wordsGame: words.map(word => ({ word, audio: '' })),
+                wordsGame: list.map(word => ({ word, audio: '' })),
                 itinerary: { showClue: false },
                 isScorm: 0,
             };
@@ -443,6 +443,14 @@ describe('word-search iDevice export', () => {
             expect($('#sopaPuzzle-0 .solved')).toHaveLength(6);
             expect($('#sopaWords-1 .SPP-WordFound')).toHaveLength(0);
             expect($('#sopaPuzzle-1 .solved')).toHaveLength(0);
+        });
+
+        it('solves a word written with capitals, which the puzzle finds in lower case', () => {
+            const game = createGame(0, ['a"b', 'Cat']);
+
+            game.solve();
+
+            expect($('#sopaWords-0 .SPP-WordFound').toArray().map(input => input.value)).toEqual(['a"b', 'Cat']);
         });
 
         it('scores a selected quoted word, then an ordinary word, without touching another instance', () => {

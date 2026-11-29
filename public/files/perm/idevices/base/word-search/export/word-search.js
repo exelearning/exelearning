@@ -1770,8 +1770,10 @@ $(function () {
                                 s = t[e].x,
                                 f = t[e].y,
                                 d = r.orientations[i],
+                                // The puzzle finds the words in lower case, as
+                                // selecting them does: "Madrid" is "madrid".
                                 c = $container.find('input.SSP-Word').filter(function () {
-                                    return this.value === a;
+                                    return this.value.toLowerCase() === a;
                                 });
                             if (!c.hasClass('SPP-WordFound')) {
                                 for (var h = 0, v = a.length; h < v; h++) {
