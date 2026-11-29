@@ -212,10 +212,15 @@ var $exeDevicesEdition = {
             },
             /**
              * Protect TeX comparisons before an import is parsed as HTML.
-             * Only complete formulas in text are changed; delimiters inside
-             * tags, attributes, comments and code/raw-text elements, found as
-             * the browser finds them, are not math.
-             * Editor formatting stays HTML for the sanitizer/prerenderer.
+             * Inside a formula, each "<" that does not open a well-formed tag
+             * is written as &lt;. Delimiters inside tags, attributes, comments
+             * and code/raw-text elements, found as the browser finds them, are
+             * not math. Editor formatting stays HTML for the sanitizer and the
+             * prerenderers, but a formatting tag that opens inside a formula
+             * counts only if it is closed there: "\(a<b>c\)" compares.
+             * Text the browser would drop is kept as text: a formula that is
+             * never closed keeps its "<", and after a tag the text ends inside
+             * the rest is read as text, its formulas included.
              * Entities and matrix "&" separators are left untouched.
              * This is not a sanitizer: callers must still sanitize HTML or
              * extract its text and escape it for its eventual destination.
@@ -242,9 +247,19 @@ var $exeDevicesEdition = {
                 const opening = /\\\(|\\\[|\$\$|\\begin\{([^{}]+)\}/y;
                 const output = [];
                 let formula = null;
+                // Set after a tag the text ends inside: the rest is text.
+                let textOnly = false;
                 let i = 0;
-                const append = function (part) {
-                    (formula ? formula.parts : output).push(part);
+                // A formula keeps two versions of itself: the one it gets if it
+                // is closed, and the one it gets if it is not, which keeps its
+                // markup as the text around it would.
+                const append = function (part, unclosed) {
+                    if (!formula) {
+                        output.push(part);
+                        return;
+                    }
+                    formula.parts.push(part);
+                    formula.unclosed.push(unclosed === undefined ? part : unclosed);
                 };
                 // Where the markup a pattern finds at a position ends. Markup
                 // that the text ends inside runs to its end, as in the browser.
@@ -252,16 +267,25 @@ var $exeDevicesEdition = {
                     pattern.lastIndex = at;
                     return pattern.exec(text) ? pattern.lastIndex : text.length;
                 };
+                // A formula closes: a formatting tag opened in it and not
+                // closed there was a comparison, as in "\(a<b>c\)".
+                const closeFormula = function () {
+                    formula.opened.forEach(function (tag) {
+                        formula.parts[tag.part] = tag.text;
+                    });
+                    output.push(formula.parts.join(''));
+                    formula = null;
+                };
 
                 while (i < text.length) {
-                    if (text[i] === '<' && text.startsWith('<!--', i)) {
+                    if (!textOnly && text[i] === '<' && text.startsWith('<!--', i)) {
                         const stop = end(comment, i);
                         append(text.slice(i, stop));
                         i = stop;
                         continue;
                     }
                     let markup = null;
-                    if (text[i] === '<') {
+                    if (!textOnly && text[i] === '<') {
                         const pattern = formula ? formulaTag : tag;
                         pattern.lastIndex = i;
                         markup = pattern.exec(text);
@@ -269,9 +293,10 @@ var $exeDevicesEdition = {
                     if (markup) {
                         const token = markup[0];
                         if (token[1] !== '/' && skipped.test(markup[1])) {
-                            // A formula cannot span a code/raw-text element.
+                            // A formula cannot span a code/raw-text element:
+                            // the one open is not closed.
                             if (formula) {
-                                output.push(text.slice(formula.start, i));
+                                output.push(formula.unclosed.join(''));
                                 formula = null;
                             }
                             // It ends at the first "</name" the browser takes
@@ -286,13 +311,32 @@ var $exeDevicesEdition = {
                         }
                         // Inspect an entire tag at once so a delimiter (or
                         // another "<") in its attributes cannot end a formula.
-                        append(formula && !formatting.test(token)
-                            ? token.replace(/<(?=[A-Za-z\/!?])/g, '&lt;')
-                            : token);
+                        const escaped = token.replace(/<(?=[A-Za-z\/!?])/g, '&lt;');
+                        if (!formula) {
+                            append(token);
+                        } else if (!formatting.test(token)) {
+                            append(escaped, token);
+                        } else {
+                            // Formatting is markup, but a tag it opens has to
+                            // be closed in the formula: closeFormula decides.
+                            const name = markup[1].toLowerCase();
+                            if (token[1] === '/') {
+                                const opened = formula.opened;
+                                for (let k = opened.length - 1; k >= 0; k--) {
+                                    if (opened[k].name === name) {
+                                        opened.splice(k, 1);
+                                        break;
+                                    }
+                                }
+                            } else if (!/\/>$/.test(token) && !/^(?:br|wbr)$/.test(name)) {
+                                formula.opened.push({ name: name, part: formula.parts.length, text: escaped });
+                            }
+                            append(token);
+                        }
                         i += token.length;
                         continue;
                     }
-                    if (text[i] === '<' && !formula) {
+                    if (!textOnly && text[i] === '<' && !formula) {
                         // What the browser reads as a comment: "<!x>", "<?x>",
                         // "</ x>".
                         if (/^(?:[!?]|\/(?![A-Za-z]))/.test(text.slice(i + 1, i + 3))) {
@@ -301,11 +345,10 @@ var $exeDevicesEdition = {
                             i = stop;
                             continue;
                         }
-                        // A tag the text ends inside: the browser drops the
-                        // rest, so no formula there is shown.
+                        // A tag the text ends inside: the browser would drop
+                        // the rest. From here on, the text is read as text.
                         if (/^\/?[A-Za-z]/.test(text.slice(i + 1, i + 3))) {
-                            output.push(text.slice(i));
-                            break;
+                            textOnly = true;
                         }
                     }
 
@@ -319,10 +362,7 @@ var $exeDevicesEdition = {
                         if (text.startsWith(formula.close, i)) {
                             append(formula.close);
                             i += formula.close.length;
-                            if (--formula.depth === 0) {
-                                output.push(formula.parts.join(''));
-                                formula = null;
-                            }
+                            if (--formula.depth === 0) closeFormula();
                             continue;
                         }
                         append(text[i] === '<' && /[A-Za-z\/!?]/.test(text[i + 1] || '') ? '&lt;' : text[i]);
@@ -332,15 +372,25 @@ var $exeDevicesEdition = {
                         if (start) {
                             const close = start[1] ? '\\end{' + start[1] + '}'
                                 : start[0] === '$$' ? '$$' : start[0] === '\\(' ? '\\)' : '\\]';
-                            formula = { start: i, open: start[0], close: close, environment: start[1], depth: 1, parts: [start[0]] };
+                            formula = {
+                                open: start[0],
+                                close: close,
+                                environment: start[1],
+                                depth: 1,
+                                parts: [start[0]],
+                                unclosed: [start[0]],
+                                // Formatting tags opened and not yet closed.
+                                opened: [],
+                            };
                             i += start[0].length;
                             continue;
                         }
-                        output.push(text[i]);
+                        output.push(textOnly && text[i] === '<' && /[A-Za-z\/!?]/.test(text[i + 1] || '') ? '&lt;' : text[i]);
                     }
                     i++;
                 }
-                if (formula) output.push(text.slice(formula.start));
+                // A formula never closed is text: it keeps its "<" and markup.
+                if (formula) output.push(formula.unclosed.join(''));
                 return output.join('');
             },
             /**

@@ -290,6 +290,11 @@ describe('common_edition.js', () => {
           '\\begin{align}a&lt;b\\begin{align}c&lt;d\\end{align}e&lt;f\\end{align}',
         ],
         ['\\(x<img src=x onerror=alert(1)>y\\)', '\\(x&lt;img src=x onerror=alert(1)>y\\)'],
+        // A formatting tag that opens in a formula and is not closed there compares.
+        ['\\(a<b>c\\)', '\\(a&lt;b>c\\)'],
+        ['\\(x<span>y\\)', '\\(x&lt;span>y\\)'],
+        ['\\(<b>x\\) </b>', '\\(&lt;b>x\\) </b>'],
+        ['\\(<b>x</b><i>y\\)', '\\(<b>x</b>&lt;i>y\\)'],
       ])('protects only complete TeX text: %s', (input, expected) => {
         expect(protectImportedLatex(input)).toBe(expected);
         expect(protectImportedLatex(expected)).toBe(expected);
@@ -302,6 +307,8 @@ describe('common_edition.js', () => {
         '\\(<SpAn title="a > b" style=\'color:red\'>x</SpAn><br />y\\)',
         '\\(a<!-- \\) ignored -->b\\)',
         '\\(a<br>b\\)',
+        '\\(a<b>c</b>\\)',
+        '\\(<b><i>x</i></b>\\)',
       ])('leaves editor formatting as HTML: %s', input => {
         expect(protectImportedLatex(input)).toBe(input);
       });
@@ -316,11 +323,21 @@ describe('common_edition.js', () => {
         '<SCRIPT>\\(x<y\\)</SCRIPT>',
         '\\(x <code>sample</code> <a>link</a> \\)',
         '\\(unfinished <b>format</b>',
-        '\\[unfinished x<y',
-        '\\begin{align}x<y\\end{other}',
         '<code>\\(unfinished',
       ])('does not pair delimiters in attributes or across code boundaries: %s', input => {
         expect(protectImportedLatex(input)).toBe(input);
+      });
+
+      // The browser would read its "<" as a tag and drop the rest of the text.
+      it.each([
+        ['\\[unfinished x<y', '\\[unfinished x&lt;y'],
+        ['\\(a<b', '\\(a&lt;b'],
+        ['\\begin{align}x<y\\end{other}', '\\begin{align}x&lt;y\\end{other}'],
+        ['\\(x<y y goes on <a href="#">link</a>', '\\(x&lt;y y goes on <a href="#">link</a>'],
+        ['\\(x<y <code>sample</code> \\(a<b\\)', '\\(x&lt;y <code>sample</code> \\(a&lt;b\\)'],
+      ])('keeps the text of a formula that is never closed: %s', (input, expected) => {
+        expect(protectImportedLatex(input)).toBe(expected);
+        expect(protectImportedLatex(expected)).toBe(expected);
       });
 
       it('resumes protection after code and leaves delimiters inside attributes untouched', () => {
@@ -356,15 +373,15 @@ describe('common_edition.js', () => {
         // tag, though the browser would read the rest of the text as one.
         [String.raw`<p>When is \(x<y\) true?</p>`, String.raw`<p>When is \(x&lt;y\) true?</p>`],
         [String.raw`\(x<y\) <b>bold</b> \(a<b\)`, String.raw`\(x&lt;y\) <b>bold</b> \(a&lt;b\)`],
+        // Outside one, "<y then <b>" is a tag the browser closes.
+        [String.raw`x<y then <b>bold</b> \(a<b\)`, String.raw`x<y then <b>bold</b> \(a&lt;b\)`],
       ])('reads markup outside a formula as the browser does: %s', (input, expected) => {
         expect(protectImportedLatex(input)).toBe(expected);
         expect(protectImportedLatex(expected)).toBe(expected);
       });
 
       it.each([
-        // The browser shows nothing after a tag, or a comment, the text ends inside.
-        String.raw`<a title="\(x<y\)`,
-        String.raw`a<b \(x<y\)`,
+        // The browser shows nothing after a comment the text ends inside.
         String.raw`<!-- \( never closed \(x<y\)`,
         String.raw`<?x \(x<y\)`,
         // Raw text not closed by its own end tag, and plaintext, which never ends.
@@ -374,10 +391,28 @@ describe('common_edition.js', () => {
         expect(protectImportedLatex(input)).toBe(input);
       });
 
+      // The browser would drop what follows a tag the text ends inside: it is
+      // read as text instead, its formulas included.
+      it.each([
+        [String.raw`<a title="\(x<y\)`, String.raw`&lt;a title="\(x&lt;y\)`],
+        [String.raw`a<b \(x<y\)`, String.raw`a&lt;b \(x&lt;y\)`],
+        ['x<y', 'x&lt;y'],
+        [String.raw`a<b then </b and <!-- c`, String.raw`a&lt;b then &lt;/b and &lt;!-- c`],
+      ])('reads the rest as text after a tag the text ends inside: %s', (input, expected) => {
+        expect(protectImportedLatex(input)).toBe(expected);
+        expect(protectImportedLatex(expected)).toBe(expected);
+      });
+
       it('reads a long tag the text ends inside in linear time', () => {
         const started = performance.now();
-        for (const input of [`<a ${'x'.repeat(50000)}="`, `<a x=${'a/'.repeat(25000)}`, `<a ${'a '.repeat(25000)}`]) {
-          expect(protectImportedLatex(input)).toBe(input);
+        for (const input of [
+          `<a ${'x'.repeat(50000)}="`,
+          `<a x=${'a/'.repeat(25000)}`,
+          `<a ${'a '.repeat(25000)}`,
+          '<a '.repeat(20000),
+          `${'\\(<b>'.repeat(10000)}\\)`,
+        ]) {
+          expect(protectImportedLatex(input)).not.toMatch(/^</);
         }
         expect(performance.now() - started).toBeLessThan(1000);
       });
@@ -439,7 +474,9 @@ describe('common_edition.js', () => {
         ).toBe(
           String.raw`sanitized:<b>Bold</b> \(x&lt;y\) \(a<br>b<br />c\) \(<span style="color: red">x</span><!-- c -->\)`
         );
-        expect(sanitizeImportedHtml('x<y with no formula')).toBe('sanitized:x<y with no formula');
+        // A "<" the text ends a tag inside is text, so nothing is left to sanitize.
+        expect(sanitizeImportedHtml('x<y with no formula')).toBe('x&lt;y with no formula');
+        expect(window.SanitizeHtml.sanitizeCollaborativeHtml).toHaveBeenCalledTimes(1);
       });
 
       // With the editor's sanitizer itself, it is checked in trueorfalse.test.js: an await

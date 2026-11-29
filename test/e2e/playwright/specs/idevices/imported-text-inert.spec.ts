@@ -616,6 +616,35 @@ test('quick-questions preserves imported formula formatting and keeps attribute 
     expect(formulas).toEqual(['\\[a+b=c\\]', '\\(d+e=f\\)', '\\(p<q\\)']);
 });
 
+test('quick-questions keeps the text after a formula or a tag a line does not close, and reads <b> in a formula as a comparison', async ({
+    authenticatedPage: page,
+    createProject,
+}) => {
+    const uuid = await createProject(page, 'Text that breaks off');
+    await gotoWorkarea(page, uuid);
+    await waitForAppReady(page);
+    await selectFirstPage(page);
+    await addIdevice(page, 'quick-questions');
+    await importFile(page, '#eXeGameImportGame', {
+        name: 'questions.txt',
+        mimeType: 'text/plain',
+        body: '0#Is \\(a<b>c\\) true when \\(x<y and x<y?#Yes#No',
+    });
+    // The browser would read "<b>" as bold and drop what follows "\(x<y".
+    expect(await page.locator('#quextEQuestion').inputValue()).toContain(
+        'Is \\(a&lt;b>c\\) true when \\(x&lt;y and x&lt;y?',
+    );
+    await savedAndStarted()(page);
+    expect(await waitForPreviewContent(page)).toBe(true);
+    const preview = page.frameLocator('#preview-iframe');
+    await preview.locator('#quextStartGame-0').click();
+    const question = preview.locator('#quextQuestion-0');
+    await expect(question).toContainText('true when \\(x<y and x<y?');
+    await expect(question.locator('b')).toHaveCount(0);
+    await expect(question.locator('.exe-math-rendered')).toHaveCount(1);
+    await expect(question.locator('.exe-math-rendered')).toHaveAttribute('data-latex', '\\(a<b>c\\)');
+});
+
 test('crossword preserves canonical Moodle answers through editing, saving and preview', async ({
     authenticatedPage: page,
     createProject,
