@@ -464,11 +464,15 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
             while ((match = pattern.regex.exec(html)) !== null) {
                 const matchStart = match.index;
                 const matchEnd = matchStart + match[0].length;
+                // A skipped match is searched again from its next character, so
+                // that a delimiter in a title="\(" does not take with it the
+                // formula after the tag.
                 if (
                     plainText
                         ? renderedRanges.some(range => matchStart < range.end && matchEnd > range.start)
                         : shouldSkipPosition(html, match.index)
                 ) {
+                    pattern.regex.lastIndex = matchStart + 1;
                     continue;
                 }
                 if (!plainText && formattingTagPattern.test(match[0])) {

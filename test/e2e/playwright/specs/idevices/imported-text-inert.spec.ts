@@ -608,12 +608,12 @@ test('quick-questions preserves imported formula formatting and keeps attribute 
     const question = preview.locator('#quextQuestion-0');
     await expect(question.locator('a')).toHaveText(['help', 'more']);
     await expect(question.locator('code')).toHaveText(['\\(', '\\)']);
-    // The prerenderer pairs the "\(" of the second title with the next "\)", so it skips "\(x<y\)".
-    await expect(question.locator('.exe-math-rendered')).toHaveCount(3);
+    // The "\(" of the second title, skipped, no longer takes "\(x<y\)" with it.
+    await expect(question.locator('.exe-math-rendered')).toHaveCount(4);
     const formulas = await question
         .locator('.exe-math-rendered')
         .evaluateAll(elements => elements.map(element => element.getAttribute('data-latex')?.replace(/\s/g, '')));
-    expect(formulas).toEqual(['\\[a+b=c\\]', '\\(d+e=f\\)', '\\(p<q\\)']);
+    expect(formulas).toEqual(['\\[a+b=c\\]', '\\(d+e=f\\)', '\\(x<y\\)', '\\(p<q\\)']);
 });
 
 test('quick-questions keeps the text after a formula or a tag a line does not close, and reads <b> in a formula as a comparison', async ({

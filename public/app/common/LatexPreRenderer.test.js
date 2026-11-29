@@ -449,6 +449,30 @@ describe('LatexPreRenderer', () => {
             expect(result.html).toContain('exe-math-rendered');
         });
 
+        test('renders the formula after a tag whose attribute holds an opening delimiter', async () => {
+            // The "\(" of the title used to pair with the "\)" of the formula
+            // and take it out with the skipped match.
+            const html = String.raw`<p><a href="#" title="\(">link</a> then \(x+1\)</p>`;
+            const result = await LatexPreRenderer.preRender(html);
+
+            expect(result.count).toBe(1);
+            expect(result.html).toContain(String.raw`title="\("`);
+            expect(globalThis.MathJax.tex2svg).toHaveBeenCalledExactlyOnceWith('x+1', { display: false });
+        });
+
+        test('renders the formula after an attribute delimiter in a JSON HTML field', async () => {
+            const node = document.createElement('div');
+            node.className = 'idevice_node';
+            node.setAttribute('data-idevice-type', 'trueorfalse');
+            node.setAttribute(
+                'data-idevice-json-data',
+                JSON.stringify({ questionsGame: [{ question: String.raw`<a title="\(">link</a> then \(x+1\)` }] })
+            );
+            await LatexPreRenderer.preRender(node.outerHTML);
+
+            expect(globalThis.MathJax.tex2svg).toHaveBeenCalledExactlyOnceWith('x+1', { display: false });
+        });
+
         test('does NOT process LaTeX inside data-* attributes', async () => {
             // LaTeX in data attributes should NOT be processed
             const html = '<p data-formula="\\(x^2\\)">\\(y^2\\)</p>';

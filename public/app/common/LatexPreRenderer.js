@@ -379,8 +379,11 @@
             pattern.regex.lastIndex = 0;
             let match;
             while ((match = pattern.regex.exec(innerHTML)) !== null) {
-                // Skip matches inside attributes or skip elements (script, code, pre, etc.)
+                // Skip matches inside attributes or skip elements (script, code, pre, etc.).
+                // Search again from the next character: a delimiter in a title="\(" must
+                // not take with it the formula that follows the tag.
                 if (shouldSkipPosition(innerHTML, match.index)) {
+                    pattern.regex.lastIndex = match.index + 1;
                     continue;
                 }
 
@@ -1064,16 +1067,18 @@
         const allMatches = [];
         for (const pattern of LATEX_PATTERNS) {
             pattern.regex.lastIndex = 0;
-            const matches = [...text.matchAll(pattern.regex)];
-
-            for (const match of matches) {
+            let match;
+            while ((match = pattern.regex.exec(text)) !== null) {
                 // HTML fields skip attributes/code; plain fields preserve only
                 // existing rendered fragments, including their data-latex.
+                // A skipped match is searched again from its next character,
+                // so that it does not take a later formula with it.
                 if (
                     plainText
                         ? renderedRanges.some(range => match.index < range.end && match.index + match[0].length > range.start)
                         : shouldSkipPosition(text, match.index)
                 ) {
+                    pattern.regex.lastIndex = match.index + 1;
                     continue;
                 }
 

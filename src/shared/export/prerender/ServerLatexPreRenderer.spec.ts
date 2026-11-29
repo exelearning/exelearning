@@ -137,6 +137,17 @@ describe('ServerLatexPreRenderer', () => {
             expect(result.html).toContain('data-formula="\\(x^2\\)"');
         });
 
+        it('renders the formula after a tag whose attribute holds an opening delimiter', async () => {
+            // The "\(" of the title used to pair with the "\)" of the formula
+            // and take it out with the skipped match.
+            const html = String.raw`<p><a href="#" title="\(">link</a> then \(x+1\)</p>`;
+            const result = await renderer.preRender(html);
+
+            expect(result.count).toBe(1);
+            expect(result.html).toContain(String.raw`title="\("`);
+            expect(result.html).toContain(String.raw`data-latex="\(x+1\)"`);
+        });
+
         it('should return unchanged HTML for text without LaTeX', async () => {
             const html = '<p>Hello world</p>';
             const result = await renderer.preRender(html);
