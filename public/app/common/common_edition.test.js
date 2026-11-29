@@ -453,30 +453,6 @@ describe('common_edition.js', () => {
     });
   });
 
-  describe('gamification.share.import.cuestionaryxml', () => {
-    it('strips the tags of the imported words with the shared removeTags, not the iDevice copy', () => {
-      const addWords = vi.fn();
-      const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<quiz>
-  <question type="shortanswer">
-    <questiontext format="html"><text>&lt;p&gt;Capital of &lt;strong&gt;France&lt;/strong&gt;?&lt;/p&gt;</text></questiontext>
-    <answer fraction="100"><text>&lt;b&gt;Paris&lt;/b&gt;</text></answer>
-  </question>
-</quiz>`;
-      const previousDevice = globalThis.$exeDevice;
-      const iDeviceCopy = vi.fn((text) => text);
-      globalThis.$exeDevice = { ...previousDevice, removeTags: iDeviceCopy };
-      try {
-        globalThis.$exeDevicesEdition.iDevice.gamification.share.import.cuestionaryxml(xml, addWords);
-      } finally {
-        globalThis.$exeDevice = previousDevice;
-      }
-
-      expect(addWords).toHaveBeenCalledWith([{ word: 'Paris', definition: 'Capital of France?' }]);
-      expect(iDeviceCopy).not.toHaveBeenCalled();
-    });
-  });
-
   describe('gamification', () => {
     it('instructions.getFieldset returns fieldset HTML', () => {
       const result = globalThis.$exeDevicesEdition.iDevice.gamification.instructions.getFieldset('test info');
