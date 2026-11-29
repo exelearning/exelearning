@@ -166,6 +166,15 @@ describe('flipcards iDevice', () => {
       ]);
     });
 
+    it('reads the lines of Create with AI as written, without decoding them', () => {
+      $exeDevice.insertGeneratedCards(['New%20York#100%25', '50% off#Vitamin%B12']);
+
+      expect(texts()).toEqual([
+        ['New%20York', '100%25'],
+        ['50% off', 'Vitamin%B12'],
+      ]);
+    });
+
     it('still reads a decoded tag as text', () => {
       $exeDevice.insertCards([
         `${encodeURIComponent('<img src="x" onerror="window.ran = true">')}#Back`,
@@ -505,6 +514,14 @@ describe('flipcards iDevice', () => {
       expect(
         global.$exeDevicesEdition.iDevice.gamification.progressBar.addEvents,
       ).toHaveBeenCalledTimes(1);
+    });
+
+    it('hands Create with AI the reader that does not decode its lines', () => {
+      $exeDevice.addEvents();
+      expect(global.$exeDevicesEdition.iDevice.gamification.share.addEvents).toHaveBeenCalledWith(
+        0,
+        $exeDevice.insertGeneratedCards,
+      );
     });
   });
 

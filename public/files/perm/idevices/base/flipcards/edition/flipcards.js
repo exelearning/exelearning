@@ -1447,7 +1447,7 @@ var $exeDevice = {
         $exeDevicesEdition.iDevice.gamification.itinerary.addEvents();
         $exeDevicesEdition.iDevice.gamification.share.addEvents(
             0,
-            $exeDevice.insertCards
+            $exeDevice.insertGeneratedCards
         );
 
         $('.exe-block-dismissible .exe-block-close').click(function () {
@@ -1631,19 +1631,29 @@ var $exeDevice = {
         $exeDevice.insertCards(lines);
     },
 
-    insertCards: function (lines) {
+    /**
+     * The lines of a text file, or of Create with AI when `exported` is
+     * false: those are written as typed, not %-encoded as the text file
+     * export writes them, so they are not decoded.
+     */
+    insertCards: function (lines, exported = true) {
         const lineFormat = /^([^#]+)#([^#]+)(#([^#]+))?(#([^#]+))?$/;
+        const read = exported ? $exeDevice.readExportedText : text => text;
         let cards = [];
         lines.forEach(function (line) {
             let p = $exeDevice.getCardDefault();
             if (lineFormat.test(line)) {
                 const linarray = line.trim().split('#');
-                p.eText = $exeDevice.readExportedText(linarray[0]);
-                p.eTextBk = $exeDevice.readExportedText(linarray[1]);
+                p.eText = read(linarray[0]);
+                p.eTextBk = read(linarray[1]);
                 cards.push(p);
             }
         });
         $exeDevice.addCards(cards);
+    },
+
+    insertGeneratedCards: function (lines) {
+        $exeDevice.insertCards(lines, false);
     },
 
     /**

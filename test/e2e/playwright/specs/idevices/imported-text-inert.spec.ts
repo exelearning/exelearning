@@ -916,6 +916,30 @@ test('flipcards keeps the comparison formulas of a text file and of a glossary o
     await expect(page.locator('#flipcardsETextDivBack')).toHaveText('\\(x<y\\) when y is greater');
 });
 
+test('flipcards keeps Create with AI cards as written, without decoding them as an exported text file', async ({
+    authenticatedPage: page,
+    createProject,
+}) => {
+    const uuid = await createProject(page, 'Generated cards');
+    await gotoWorkarea(page, uuid);
+    await waitForAppReady(page);
+    await selectFirstPage(page);
+    await addIdevice(page, 'flipcards');
+    await pasteIntoCreateWithAI(page, 'New%20York#100%25 sure');
+    await acceptAddedAlert(page);
+    await expect
+        .poll(() =>
+            page.evaluate(() => {
+                const device = (window as any).$exeDevice;
+                return device.cardsGame.map((card: any) => [
+                    device.decodeURIComponentSafe(card.eText),
+                    device.decodeURIComponentSafe(card.eTextBk),
+                ]);
+            }),
+        )
+        .toEqual([['New%20York', '100%25 sure']]);
+});
+
 test('form keeps the comparison formulas of a Moodle question, of its answers and of a text line through saving and preview', async ({
     authenticatedPage: page,
     createProject,
