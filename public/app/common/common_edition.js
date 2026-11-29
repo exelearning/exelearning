@@ -290,6 +290,14 @@ var $exeDevicesEdition = {
                         pattern.lastIndex = i;
                         markup = pattern.exec(text);
                     }
+                    // A name no element has, as in "x<y$</p>" or "x<y\)</p>",
+                    // is a comparison: the browser would read a tag up to the
+                    // next ">" and drop the text in between.
+                    if (markup && !formula && !/^[A-Za-z][\w:-]*$/.test(markup[1])) {
+                        output.push('&lt;');
+                        i++;
+                        continue;
+                    }
                     if (markup) {
                         const token = markup[0];
                         if (token[1] !== '/' && skipped.test(markup[1])) {

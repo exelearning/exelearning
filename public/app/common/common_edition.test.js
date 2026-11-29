@@ -403,6 +403,18 @@ describe('common_edition.js', () => {
         expect(protectImportedLatex(expected)).toBe(expected);
       });
 
+      // The browser would read a tag up to the next ">" and drop the text in between.
+      it.each([
+        [String.raw`<p>$x<y$</p>`, String.raw`<p>$x&lt;y$</p>`],
+        [String.raw`<p>x<y\) and <b>bold</b></p>`, String.raw`<p>x&lt;y\) and <b>bold</b></p>`],
+        [String.raw`<p>a<b, c</p>`, String.raw`<p>a&lt;b, c</p>`],
+        // Names elements do have stay markup, Word's "o:p" included.
+        [String.raw`<o:p></o:p><my-tag>x</my-tag>`, String.raw`<o:p></o:p><my-tag>x</my-tag>`],
+      ])('reads as text a "<" before a name no element has: %s', (input, expected) => {
+        expect(protectImportedLatex(input)).toBe(expected);
+        expect(protectImportedLatex(expected)).toBe(expected);
+      });
+
       it('reads a long tag the text ends inside in linear time', () => {
         const started = performance.now();
         for (const input of [
