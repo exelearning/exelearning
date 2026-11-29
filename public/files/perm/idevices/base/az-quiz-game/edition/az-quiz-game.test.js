@@ -1107,5 +1107,57 @@ describe('az-quiz-game save', () => {
       ]);
       expect(document.querySelectorAll('.roscoWordEdition')[1].value).toBe('A&amp;lt;E');
     });
+
+    it('chooses the letter of a text file word from its text, not from how the line writes it', () => {
+      // "A&amp;E" is the word "A&E": its "contains" letter is the E, not the A of "amp".
+      device.letters = 'AELMT';
+      document.body.innerHTML = [...device.letters]
+        .map(letter => `<div class="roscoWordMutimediaEdition">
+          <h3 class="roscoLetterEdition">${letter}</h3>
+          <input class="roscoWordEdition">
+          <input class="roscoDefinitionEdition">
+          <img class="roscoStartEdition" src="roscoStart.png">
+        </div>`)
+        .join('');
+
+      device.importText('APPLE#Fruit\r\nLION#Animal\nTIGER#Animal\nA&amp;E#Letters#1');
+
+      const data = device.validateData();
+      expect(data && data.wordsGame.map(({ letter, word, type }) => `${letter} ${word} ${type}`)).toEqual([
+        'A APPLE 0',
+        'E A&E 1',
+        'L LION 0',
+        'M  0',
+        'T TIGER 0',
+      ]);
+      expect(document.querySelectorAll('.roscoWordEdition')[1].value).toBe('A&amp;E');
+      expect(document.querySelectorAll('.roscoDefinitionEdition')[0].value).toBe('Fruit');
+    });
+
+    it.each([
+      [
+        'a Moodle question',
+        'importCuestionaryXML',
+        `<quiz><question type="shortanswer"><questiontext format="html"><text>Uses C# and F#</text></questiontext>
+          <answer fraction="100"><text>APPLE</text></answer></question></quiz>`,
+      ],
+      [
+        'a glossary definition',
+        'importGlosary',
+        `<GLOSSARY><INFO><ENTRIES><ENTRY><CONCEPT>APPLE</CONCEPT>
+          <DEFINITION>Uses C# and F#</DEFINITION></ENTRY></ENTRIES></INFO></GLOSSARY>`,
+      ],
+    ])('keeps the "#" of %s', (_kind, importer, xml) => {
+      document.body.innerHTML = `<div class="roscoWordMutimediaEdition">
+          <h3 class="roscoLetterEdition">A</h3>
+          <input class="roscoWordEdition">
+          <input class="roscoDefinitionEdition">
+          <img class="roscoStartEdition" src="roscoStart.png">
+        </div>`;
+
+      device[importer](xml);
+
+      expect(device.validateData().wordsGame[0].definition).toBe('Uses C# and F#');
+    });
   });
 });

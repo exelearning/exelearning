@@ -692,6 +692,40 @@ test('crossword preserves canonical Moodle answers through editing, saving and p
     expect(state).toEqual({ words: ['A<B', 'BAT', 'C<D'], letters: ['A', '<', 'B'] });
 });
 
+test('az-quiz-game keeps the "#" of a Moodle question and gives a text file word a letter its text holds', async ({
+    authenticatedPage: page,
+    createProject,
+}) => {
+    const uuid = await createProject(page, 'Rosco letters');
+    await gotoWorkarea(page, uuid);
+    await waitForAppReady(page);
+    await selectFirstPage(page);
+    await addIdevice(page, 'az-quiz-game');
+    const field = (letter: string, kind: 'Word' | 'Definition') =>
+        page
+            .locator('.roscoWordMutimediaEdition')
+            .filter({ has: page.locator('h3.roscoLetterEdition', { hasText: new RegExp(`^${letter}$`) }) })
+            .locator(`.rosco${kind}Edition`);
+
+    // The words of a Moodle quiz used to be joined with "#", which cut the question there.
+    await importFile(page, '#eXeGameImportGame', {
+        name: 'quiz.xml',
+        mimeType: 'text/xml',
+        body: shortAnswer('Uses C# and F#', 'APPLE'),
+    });
+    await expect(field('A', 'Definition')).toHaveValue('Uses C# and F#');
+
+    // "A&amp;E" is the word "A&E": the letter it contains is the E, not the A of "amp", which saving would reject.
+    await importFile(page, '#eXeGameImportGame', {
+        name: 'words.txt',
+        mimeType: 'text/plain',
+        body: 'A&amp;E#Letters#1',
+    });
+    await expect(field('E', 'Word')).toHaveValue('A&amp;E');
+    await savedAndStarted('#roscoStartGame-0')(page);
+    await expect(page.locator('#roscoPDefinition-0')).toBeVisible();
+});
+
 test('word-search finds a quoted word, keeps the text of a word written with entities and solves the remaining words, one with capitals included', async ({
     authenticatedPage: page,
     createProject,

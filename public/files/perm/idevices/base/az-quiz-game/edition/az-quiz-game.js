@@ -256,10 +256,20 @@ var $exeDevice = {
         this.loadPreviousValues();
     },
 
+    // The lines of a text file or of Create with AI:
+    // word#definition[#type[#letter]]. Their fields are filled as written,
+    // and saving reads them as typed text: the letter is chosen from that
+    // text, so "A&amp;E" is the word "A&E", which has no M.
     insertWords: function (content) {
-        const lines = content;
         const lineFormat = /^([^#]+)#([^#]+)(#(0|1)(#[A-Za-zÑñ])?)?$/;
-        const words = lines.filter((line) => lineFormat.test(line.trim()));
+        const { removeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
+        const words = content
+            .map((line) => line.trim())
+            .filter((line) => lineFormat.test(line))
+            .map((line) => {
+                const [word, definition, type, letter] = line.split('#');
+                return { word, definition, type, letter, text: removeTags(protectImportedLatex(word)).trim() };
+            });
 
         if (words.length > 0) {
             const swords = $exeDevice.getImportLetters(
@@ -1199,7 +1209,8 @@ var $exeDevice = {
                 }
             });
             if (word && questionText) {
-                words.push(`${removeTags(protectImportedLatex(word))}#${removeTags(protectImportedLatex(questionText))}`);
+                const text = removeTags(protectImportedLatex(word));
+                words.push({ word: text, text, definition: removeTags(protectImportedLatex(questionText)) });
             }
         });
 
@@ -1238,7 +1249,7 @@ var $exeDevice = {
             const concept = removeTags(protectImportedLatex($(this).find('CONCEPT').text())),
                 definition = removeTags(protectImportedLatex($(this).find('DEFINITION').text()));
             if (concept && definition) {
-                words.push(`${concept}#${definition}`);
+                words.push({ word: concept, text: concept, definition });
             }
         });
 
@@ -1723,116 +1734,87 @@ var $exeDevice = {
         return word.includes('Ñ') ? normalized + 'Ñ' : normalized;
     },
 
-    getImportLetters: function (alphabet_letters, stringArray) {
-        let usedWords = new Set(),
-            result_letters = [],
-            abcs = $exeDevice.rearrangeAlphabet(alphabet_letters);
+    /**
+     * Gives each imported word a letter of the alphabet: the one its line
+     * asks for, its first letter or one it contains. An entry is
+     * { word, definition, type, letter, text }: the word and definition as
+     * their fields get them, the type ('0' starts, '1' contains) and letter
+     * a line may give, and `text`, the word as saving reads it back, which
+     * the letter is chosen from. Entries are objects, not "#"-joined lines,
+     * so a "#" in an imported text does not split it.
+     *
+     * @param {string} alphabet_letters
+     * @param {Object[]} entries
+     * @returns {{letter: string, type: string, word: string, definition: string}[]} sorted by letter
+     */
+    getImportLetters: function (alphabet_letters, entries) {
+        const usedWords = new Set(),
+            result = [];
+        let abcs = $exeDevice.rearrangeAlphabet(alphabet_letters);
+        const words = entries.filter((entry) => entry.text);
+        const take = (letter, type, entry) => {
+            result.push({ letter, type, word: entry.word, definition: entry.definition });
+            usedWords.add(entry.text);
+            abcs = abcs.replace(letter, '');
+        };
+        const sorted = () =>
+            result.sort((a, b) => (a.letter < b.letter ? -1 : a.letter > b.letter ? 1 : 0));
 
-        stringArray.forEach((stringItem) => {
-            let [sword, sdefinition, sstatus = '-1', sletter = ''] =
-                stringItem.split('#');
+        words.forEach((entry) => {
+            const { text, definition, type = '-1' } = entry;
+            if (usedWords.has(text) || !definition || type === '-1') return;
 
-            if (usedWords.has(sword) || !sdefinition || sstatus === '-1')
-                return;
-
-            if (sstatus === '0') {
-                sletter = $exeDevice.normaliceLetter(sword[0]).toUpperCase();
-                if (abcs.includes(sletter)) {
-                    result_letters.push(`${sletter}#0#${sword}#${sdefinition}`);
-                    usedWords.add(sword);
-                    abcs = abcs.replace(sletter, '');
+            if (type === '0') {
+                const letter = $exeDevice.normaliceLetter(text[0]).toUpperCase();
+                if (abcs.includes(letter)) take(letter, '0', entry);
+            } else if (type === '1' && entry.letter) {
+                const letter = $exeDevice.normaliceLetter(entry.letter).toUpperCase();
+                if (abcs.includes(letter) && text.slice(1).toUpperCase().includes(letter)) {
+                    take(letter, '1', entry);
                 }
-            } else if (sstatus === '1' && stringItem.split('#').length === 4) {
-                sletter = $exeDevice.normaliceLetter(sletter).toUpperCase();
-                if (
-                    abcs.includes(sletter) &&
-                    sword.slice(1).toUpperCase().includes(sletter)
-                ) {
-                    result_letters.push(`${sletter}#1#${sword}#${sdefinition}`);
-                    usedWords.add(sword);
-                    abcs = abcs.replace(sletter, '');
-                }
-            } else if (sstatus === '1') {
-                for (let i = 1; i < sword.length; i++) {
-                    sletter = $exeDevice
-                        .normaliceLetter(sword[i])
-                        .toUpperCase();
-                    if (abcs.includes(sletter)) {
-                        result_letters.push(
-                            `${sletter}#1#${sword}#${sdefinition}`
-                        );
-                        usedWords.add(sword);
-                        abcs = abcs.replace(sletter, '');
+            } else if (type === '1') {
+                for (let i = 1; i < text.length; i++) {
+                    const letter = $exeDevice.normaliceLetter(text[i]).toUpperCase();
+                    if (abcs.includes(letter)) {
+                        take(letter, '1', entry);
                         break;
                     }
                 }
             }
         });
 
-        if (abcs.trim().length === 0) return result_letters.sort();
+        if (abcs.trim().length === 0) return sorted();
 
-        abcs.split('').forEach((sletter) => {
-            let swordFind = stringArray.find((cadena) => {
-                let [sword] = cadena.split('#');
-                let nomaliceleter = $exeDevice
-                    .normaliceLetter(sword[0])
-                    .toUpperCase();
-                return nomaliceleter === sletter && !usedWords.has(sword);
-            });
-            if (swordFind) {
-                let [sword, sdefinition] = swordFind.split('#');
-                result_letters.push(`${sletter}#0#${sword}#${sdefinition}`);
-                abcs = abcs.replace(sletter, '');
-                usedWords.add(sword);
-            }
+        abcs.split('').forEach((letter) => {
+            const entry = words.find(
+                ({ text }) =>
+                    $exeDevice.normaliceLetter(text[0]).toUpperCase() === letter && !usedWords.has(text)
+            );
+            if (entry) take(letter, '0', entry);
         });
 
-        if (abcs.trim().length === 0) return result_letters.sort();
+        if (abcs.trim().length === 0) return sorted();
 
-        abcs.split('').forEach((sletter) => {
-            let swordFind = stringArray.find((cadena) => {
-                let [sword] = cadena.split('#');
-                return (
-                    sword.length > 1 &&
-                    $exeDevice
-                        .normaliceWord(sword.slice(1))
-                        .includes(sletter) &&
-                    !usedWords.has(sword)
-                );
-            });
-            if (swordFind) {
-                let [sword, sdefinition] = swordFind.split('#');
-                result_letters.push(`${sletter}#1#${sword}#${sdefinition}`);
-                usedWords.add(sword);
-            }
+        abcs.split('').forEach((letter) => {
+            const entry = words.find(
+                ({ text }) =>
+                    text.length > 1 &&
+                    $exeDevice.normaliceWord(text.slice(1)).includes(letter) &&
+                    !usedWords.has(text)
+            );
+            if (entry) take(letter, '1', entry);
         });
 
-        return result_letters.sort();
+        return sorted();
     },
 
     importText: function (content) {
-        const lines = content.split('\n'),
-            lineFormat = /^([^#]+)#([^#]+)(#(0|1)(#[A-Za-zÑñ])?)?$/,
-            words = lines.filter((line) => lineFormat.test(line.trim()));
-
-        if (words.length > 0) {
-            const swords = $exeDevice.getImportLetters(
-                $exeDevice.letters,
-                words
-            );
-            if (swords.length > 0) {
-                $exeDevice.updateImportFields(swords);
-                //$('.exe-form-tabs li:first-child a').click();
-            } else {
-                eXe.app.alert(_('Sorry, wrong file format'));
-            }
-        } else {
-            eXe.app.alert(_('Sorry, wrong file format'));
-        }
+        $exeDevice.insertWords(content.split('\n'));
     },
 
     // The fields are HTML source, which saving reads as text: a word and
-    // definition given as text are written for them.
+    // definition given as text are written for them. Each entry is one that
+    // getImportLetters returns.
     updateImportFields: function (wordsArray, asText = false) {
         const write = asText ? $exeDevicesEdition.iDevice.common.escapeTags : (text) => text;
         const resetFields = () => {
@@ -1858,12 +1840,10 @@ var $exeDevice = {
                     .eq(0)
                     .text()
                     .toUpperCase(),
-                wordData = wordsArray.find(
-                    (word) => word.split('#')[0].toUpperCase() === letter
-                );
+                wordData = wordsArray.find((entry) => entry.letter === letter);
 
             if (wordData) {
-                const [, wordType, word, definition] = wordData.split('#');
+                const { type: wordType, word, definition } = wordData;
                 $this.find('.roscoDefinitionEdition').eq(0).val(write(definition));
                 $this.find('.roscoWordEdition').eq(0).val(write(word));
                 $this
