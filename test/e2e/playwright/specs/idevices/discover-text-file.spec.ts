@@ -103,6 +103,20 @@ ${shortAnswer('When is \\(x<y\\) true?', '\\(a<b\\)')}
     await expect(page.locator('#descubreEText-1')).toHaveValue('\\(\\#\\)');
 });
 
+// Adding questions by hand stops at 20; an import keeps the first 20 and says so.
+test('discover imports at most 20 questions', async ({ authenticatedPage: page, createProject }) => {
+    await addDiscover(page, await createProject(page, 'discover question limit'));
+
+    const lines = Array.from({ length: 21 }, (_, i) => `Question ${i + 1}#Answer ${i + 1}`);
+    await importFile(page, 'many.txt', 'text/plain', lines.join('\n'));
+    await page
+        .getByRole('dialog')
+        .filter({ hasText: 'Maximum number of pairs: 20' })
+        .getByRole('button', { name: 'Accept' })
+        .click();
+    await expect(page.locator('#descubreENumQuestions')).toHaveText('20');
+});
+
 test('discover starts a game whose cards have formulas', async ({ authenticatedPage: page, createProject }) => {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));

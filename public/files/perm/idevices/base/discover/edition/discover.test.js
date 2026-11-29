@@ -778,6 +778,30 @@ describe('discover imports and exports', () => {
     });
 
     describe('text file and Create with AI', () => {
+        it('keeps the first 20 questions, as adding them by hand allows, and says so', () => {
+            device.setMessagesInfo();
+            const showMessage = vi.spyOn(device, 'showMessage').mockImplementation(() => {});
+            const lines = Array.from({ length: 25 }, (_, i) => `Q${i + 1}#A${i + 1}${i === 24 ? '#B#C' : ''}`);
+
+            device.importText(lines.join('\n'));
+
+            expect(texts()).toHaveLength(20);
+            expect(texts()[19]).toEqual(['Q20', 'A20', '', '']);
+            // The question left out, with four cards, does not decide the mode.
+            expect(gameMode()).toBe('0');
+            expect(jq('#descubreENumQuestions').text()).toBe('20');
+            expect(showMessage).toHaveBeenCalledWith('Maximum number of pairs: 20');
+        });
+
+        it('says nothing when the questions fit', () => {
+            const showMessage = vi.spyOn(device, 'showMessage').mockImplementation(() => {});
+
+            device.importText('A#B\nC#D');
+
+            expect(texts()).toHaveLength(2);
+            expect(showMessage).not.toHaveBeenCalled();
+        });
+
         it('takes from each question as many cards as the one with the fewest has', () => {
             device.importText('A#B#C\nD#E\nF#G#H#I');
 

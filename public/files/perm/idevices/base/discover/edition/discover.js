@@ -1736,24 +1736,26 @@ var $exeDevice = {
 
     /**
      * Every import ends here, each question given as the texts of its cards.
-     * An empty text is no card, and a question needs two. The game takes from
-     * each question as many cards as the one with the fewest has (pairs,
-     * trios or quartets), and the imported questions replace the game's.
+     * An empty text is no card, and a question needs two. The imported
+     * questions replace the game's, up to the 20 that adding them by hand
+     * allows. The game takes from each question as many cards as the one with
+     * the fewest has (pairs, trios or quartets).
      *
      * @param {string[][]} questions
      */
     addCards: function (questions) {
-        const valid = questions
+        const all = questions
             .map((texts) =>
                 texts.map((text) => text.trim()).filter((text) => text.length > 0)
             )
             .filter((texts) => texts.length >= 2);
-        if (valid.length == 0) {
+        if (all.length == 0) {
             eXe.app.alert(
                 _('Sorry, there are no questions for this type of activity.')
             );
             return;
         }
+        const valid = all.slice(0, 20);
         const size = Math.min(
                 $exeDevice.NUMMAXCARD,
                 ...valid.map((texts) => texts.length)
@@ -1779,6 +1781,9 @@ var $exeDevice = {
         $exeDevice.showQuestion($exeDevice.active);
         $('#descubreENumQuestions').text($exeDevice.wordsGame.length);
         $exeDevice.updateQuestionsNumber();
+        if (all.length > valid.length) {
+            $exeDevice.showMessage($exeDevice.msgs.msgPairsMax);
+        }
     },
 
     loadImageCard: function () {
