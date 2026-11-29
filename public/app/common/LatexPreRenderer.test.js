@@ -1837,6 +1837,104 @@ describe('LatexPreRenderer', () => {
             ]);
         });
 
+        describe('plain-text Form options', () => {
+            const build = (data, type = 'form') => {
+                const node = document.createElement('div');
+                node.className = 'idevice_node';
+                node.setAttribute('data-idevice-type', type);
+                node.setAttribute('data-idevice-json-data', JSON.stringify(data));
+                return node.outerHTML;
+            };
+            const decode = result => JSON.parse(
+                new globalThis.DOMParser().parseFromString(result.html, 'text/html')
+                    .querySelector('[data-idevice-json-data]').getAttribute('data-idevice-json-data')
+            );
+            const withAnswer = answer => ({
+                questionsData: [{ answers: [[true, answer], [false, 'Literal <tag> &lt;']] }],
+            });
+
+            test.each([
+                String.raw`x<y>z`,
+                String.raw`a<b>c`,
+                String.raw`a<b \land b>0`,
+                String.raw`a < b \land b > 0`,
+                String.raw`\text{&lt; &#60; &#x3C; &quot;}`,
+                String.raw`\begin{aligned}a&<b\\c&>d\end{aligned}`,
+            ])('passes the exact option TeX to MathJax: %s', async latex => {
+                const formula = `\\(${latex}\\)`;
+                const result = decode(await LatexPreRenderer.preRender(build(withAnswer(formula))));
+
+                expect(globalThis.MathJax.tex2svg).toHaveBeenCalledExactlyOnceWith(latex, { display: false });
+                const wrapper = new globalThis.DOMParser().parseFromString(
+                    result.questionsData[0].answers[0][1], 'text/html'
+                ).querySelector('.exe-math-rendered');
+                expect(wrapper.getAttribute('data-latex')).toBe(formula);
+                expect(result.questionsData[0].answers[0][0]).toBe(true);
+                expect(result.questionsData[0].answers[1]).toEqual([false, 'Literal <tag> &lt;']);
+            });
+
+            test('keeps surrounding text and finds later formulas after a literal less-than sign', async () => {
+                const prefix = 'Literal <unfinished &lt; ';
+                const suffix = ' &amp; <b>end</b>';
+                const input = prefix + String.raw`\(x<y>z\) between \(a>b\)` + suffix;
+                const result = decode(await LatexPreRenderer.preRender(build(withAnswer(input))));
+                const answer = result.questionsData[0].answers[0][1];
+
+                expect(globalThis.MathJax.tex2svg.mock.calls.map(([latex]) => latex)).toEqual(['x<y>z', 'a>b']);
+                expect(answer.startsWith(prefix)).toBe(true);
+                expect(answer).toContain('</span> between <span');
+                expect(answer.endsWith(suffix)).toBe(true);
+            });
+
+            test('handles answer tuples represented as objects by the export URL transformation', async () => {
+                const data = { questionsData: [{ answers: [{ 0: true, 1: String.raw`\(x<y>z\)` }] }] };
+                const result = decode(await LatexPreRenderer.preRender(build(data)));
+
+                expect(globalThis.MathJax.tex2svg).toHaveBeenCalledExactlyOnceWith('x<y>z', { display: false });
+                expect(result.questionsData[0].answers[0][0]).toBe(true);
+                expect(Array.isArray(result.questionsData[0].answers[0])).toBe(false);
+                expect(result.questionsData[0].answers[0][1]).toContain('exe-math-rendered');
+            });
+
+            test('keeps HTML processing for stems, feedback, other paths and other iDevices', async () => {
+                const formula = String.raw`\(a+<span>b</span>\)`;
+                const data = withAnswer(formula);
+                data.questionsData[0].baseText = `<p>${formula}</p>`;
+                data.questionsData[0].feedbackRight = formula;
+                data.answers = [[true, formula]];
+                await LatexPreRenderer.preRender(build(data));
+
+                expect(globalThis.MathJax.tex2svg.mock.calls.map(([latex]) => latex)).toEqual([
+                    'a+<span>b</span>', 'a+b', 'a+b', 'a+b',
+                ]);
+                globalThis.MathJax.tex2svg.mockClear();
+                await LatexPreRenderer.preRender(build(withAnswer(formula), 'trueorfalse'));
+                expect(globalThis.MathJax.tex2svg).toHaveBeenCalledExactlyOnceWith('a+b', { display: false });
+            });
+
+            test.each([String.raw`\(x<y>z\)`, String.raw`\[x<y>z\]`])(
+                'preserves existing math on repeat passes and renders newly appended text: %s', async formula => {
+                    const first = await LatexPreRenderer.preRender(build(withAnswer(formula)));
+                    const data = decode(first);
+                    const originalAnswer = data.questionsData[0].answers[0][1];
+                    globalThis.MathJax.tex2svg.mockClear();
+                    expect(decode(await LatexPreRenderer.preRender(first.html))).toEqual(data);
+                    expect(globalThis.MathJax.tex2svg).not.toHaveBeenCalled();
+
+                    data.questionsData[0].answers[0][1] += String.raw` and \(a<b>c\)`;
+                    const next = decode(await LatexPreRenderer.preRender(build(data)));
+                    expect(next.questionsData[0].answers[0][1].startsWith(originalAnswer + ' and ')).toBe(true);
+                    expect(globalThis.MathJax.tex2svg).toHaveBeenCalledExactlyOnceWith('a<b>c', { display: false });
+                }
+            );
+
+            test('leaves the original plain-text formula intact if conversion fails', async () => {
+                globalThis.MathJax.tex2svg.mockImplementation(() => { throw new Error('Conversion failed'); });
+                const data = withAnswer(String.raw`Before \(x<y>z\) after`);
+                expect(decode(await LatexPreRenderer.preRender(build(data)))).toEqual(data);
+            });
+        });
+
         test('does not pre-render scrambled-list buttonText (rendered in an input value)', async () => {
             const jsonData = {
                 options: ['\\(x^2\\)', 'plain'],

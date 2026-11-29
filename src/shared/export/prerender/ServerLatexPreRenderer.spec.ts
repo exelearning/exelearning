@@ -472,6 +472,150 @@ describe('ServerLatexPreRenderer', () => {
             expect(result.html).not.toContain('\\(x^2\\)');
         });
 
+        const glyphsOf = (rendered: string): string =>
+            [...rendered.matchAll(/data-c="([0-9A-F]+)"/g)]
+                .map(m => String.fromCodePoint(Number.parseInt(m[1], 16)))
+                .join('');
+
+        it('renders comparisons resembling tags after literal text without changing the surrounding text', async () => {
+            const prefix = 'Literal &lt; and unfinished < before ';
+            const suffix = ' after <b> and &#60;';
+            const answer = `${prefix}\\(x<y>z\\) and \\(a<b>c\\)${suffix}`;
+            const data = {
+                questionsData: [
+                    {
+                        answers: [
+                            [true, answer],
+                            [false, '<y> &lt; no formula'],
+                        ],
+                    },
+                ],
+            };
+
+            const result = await renderer.preRender(buildIdevice('form', data));
+            const decoded = decodeJsonAttr(result.html);
+            const rendered = decoded.questionsData[0].answers[0][1];
+
+            expect(glyphsOf(rendered)).toBe('𝑥<𝑦>𝑧𝑎<𝑏>𝑐');
+            expect(rendered).not.toContain('data-mml-node="merror"');
+            expect(rendered.startsWith(prefix)).toBe(true);
+            expect(rendered.endsWith(suffix)).toBe(true);
+            expect(rendered).toContain('data-latex="\\(x&lt;y&gt;z\\)"');
+            expect(rendered).toContain('data-latex="\\(a&lt;b&gt;c\\)"');
+            expect(decoded.questionsData[0].answers[0][0]).toBe(true);
+            expect(decoded.questionsData[0].answers[1]).toEqual([false, '<y> &lt; no formula']);
+            expect(data.questionsData[0].answers[0][1]).toBe(answer);
+        });
+
+        it('keeps literal entities inside plain TeX and matrix ampersands intact', async () => {
+            const literal = String.raw`\(\text{\&lt; \&amp;}\)`;
+            const matrix = String.raw`\[\begin{pmatrix}a&b\\c&d\end{pmatrix}\]`;
+            const result = await renderer.preRender(
+                buildIdevice('form', {
+                    questionsData: [
+                        {
+                            answers: [
+                                [true, literal],
+                                [false, matrix],
+                            ],
+                        },
+                    ],
+                }),
+            );
+            const decoded = decodeJsonAttr(result.html);
+            const [entityAnswer, matrixAnswer] = decoded.questionsData[0].answers;
+
+            expect(entityAnswer[1]).toContain(`data-latex="${escapeAttr(literal)}"`);
+            expect(glyphsOf(entityAnswer[1])).toBe('&lt; &amp;');
+            expect(entityAnswer[1]).not.toContain('data-mml-node="merror"');
+            expect(matrixAnswer[1]).toContain(`data-latex="${escapeAttr(matrix)}"`);
+            expect(glyphsOf(matrixAnswer[1])).toBe('(𝑎𝑏𝑐𝑑)');
+            expect(matrixAnswer[1]).not.toContain('data-mml-node="merror"');
+        });
+
+        it('handles answer tuples represented as objects by the export URL transformation', async () => {
+            const result = await renderer.preRender(
+                buildIdevice('form', {
+                    questionsData: [{ answers: [{ 0: true, 1: String.raw`\(x<y>z\)` }] }],
+                }),
+            );
+            const answer = decodeJsonAttr(result.html).questionsData[0].answers[0];
+
+            expect(glyphsOf(answer[1])).toBe('𝑥<𝑦>𝑧');
+            expect(answer[0]).toBe(true);
+            expect(Array.isArray(answer)).toBe(false);
+        });
+
+        it('keeps HTML field handling and literal-compared fields outside the Form answer path', async () => {
+            const htmlFormula = String.raw`\(x+<span class="variable">y</span>\)`;
+            const data = {
+                questionsData: [
+                    {
+                        baseText: `<p>${htmlFormula}</p>`,
+                        feedbackRight: `<p>${htmlFormula}</p>`,
+                        answers: [[true, String.raw`\(x<y>z\)`]],
+                        wrongAnswersValue: String.raw`\(x<y>z\)|other`,
+                    },
+                ],
+                itinerary: { codeAccess: String.raw`\(x<y>z\)` },
+                buttonText: String.raw`\(x<y>z\)`,
+            };
+            const decoded = decodeJsonAttr((await renderer.preRender(buildIdevice('form', data))).html);
+
+            expect(glyphsOf(decoded.questionsData[0].baseText)).toBe('𝑥+𝑦');
+            expect(glyphsOf(decoded.questionsData[0].feedbackRight)).toBe('𝑥+𝑦');
+            expect(decoded.questionsData[0].wrongAnswersValue).toBe(data.questionsData[0].wrongAnswersValue);
+            expect(decoded.itinerary).toEqual(data.itinerary);
+            expect(decoded.buttonText).toBe(data.buttonText);
+
+            // The same array shape in another iDevice retains its existing HTML contract.
+            const otherResult = await renderer.preRender(
+                buildIdevice('trueorfalse', {
+                    questionsData: [{ answers: [[true, htmlFormula]] }],
+                }),
+            );
+            const other = decodeJsonAttr(otherResult.html);
+            expect(glyphsOf(other.questionsData[0].answers[0][1])).toBe('𝑥+𝑦');
+        });
+
+        it('preserves rendered options on repeat passes while rendering a newly appended formula', async () => {
+            const first = await renderer.preRender(
+                buildIdevice('form', {
+                    questionsData: [{ answers: [[true, String.raw`\(x<y>z\)`]] }],
+                }),
+            );
+            const original = decodeJsonAttr(first.html).questionsData[0].answers[0][1];
+            const repeated = await renderer.preRender(first.html);
+            expect(decodeJsonAttr(repeated.html).questionsData[0].answers[0][1]).toBe(original);
+
+            const prefix = `${original} and unfinished < before `;
+            const mixed = await renderer.preRender(
+                buildIdevice('form', {
+                    questionsData: [{ answers: [[true, prefix + String.raw`\(a<b>c\)`]] }],
+                }),
+            );
+            const answer = decodeJsonAttr(mixed.html).questionsData[0].answers[0][1];
+            expect(answer.startsWith(prefix)).toBe(true);
+            expect((answer.match(/class="exe-math-rendered"/g) || []).length).toBe(2);
+            expect(glyphsOf(answer)).toBe('𝑥<𝑦>𝑧𝑎<𝑏>𝑐');
+        });
+
+        it('keeps equation numbering and forward references within a plain option', async () => {
+            const answer = String.raw`See \eqref{plain-comparison}. \begin{equation}x<y>z\label{plain-comparison}\end{equation}`;
+            const result = await renderer.preRender(
+                buildIdevice('form', {
+                    questionsData: [{ answers: [[true, answer]] }],
+                }),
+            );
+            const rendered = decodeJsonAttr(result.html).questionsData[0].answers[0][1];
+
+            expect((rendered.match(/class="exe-math-rendered"/g) || []).length).toBe(2);
+            expect(glyphsOf(rendered)).toContain('(1)');
+            expect(glyphsOf(rendered)).toContain('𝑥<𝑦>𝑧');
+            expect(rendered).not.toContain('data-mml-node="merror"');
+            expect(rendered).not.toContain('???');
+        });
+
         it('does not pre-render scrambled-list buttonText (rendered in an input value)', async () => {
             const html = buildIdevice('scrambled-list', {
                 options: ['\\(x^2\\)', 'plain'],

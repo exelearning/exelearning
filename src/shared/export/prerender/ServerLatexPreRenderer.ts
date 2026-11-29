@@ -207,8 +207,8 @@ function shouldSkipPosition(html: string, position: number): boolean {
 /**
  * Check if LaTeX is a numbered equation environment
  */
-function isNumberedEquationEnv(latex: string): boolean {
-    const clean = cleanLatexFromHtml(latex);
+function isNumberedEquationEnv(latex: string, plainText = false): boolean {
+    const clean = plainText ? latex : cleanLatexFromHtml(latex);
     const match = clean.match(/\\begin\{([^}*]+)(\*)?\}/);
     if (!match) return false;
     const envName = match[1];
@@ -219,8 +219,8 @@ function isNumberedEquationEnv(latex: string): boolean {
 /**
  * Check if LaTeX contains a reference (\ref or \eqref)
  */
-function containsReference(latex: string): boolean {
-    const clean = cleanLatexFromHtml(latex);
+function containsReference(latex: string, plainText = false): boolean {
+    const clean = plainText ? latex : cleanLatexFromHtml(latex);
     return /\\(?:eq)?ref\{[^}]+\}/.test(clean);
 }
 
@@ -407,7 +407,7 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
 
             try {
                 const data = JSON.parse(jsonStr);
-                const newJsonStr = JSON.stringify(await this.preRenderLatexInGameData(data));
+                const newJsonStr = JSON.stringify(await this.preRenderLatexInGameData(data, ideviceType));
                 if (newJsonStr === jsonStr) continue;
 
                 const newTag = match[0].replace(
@@ -427,7 +427,7 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
     /**
      * Pre-render all LaTeX expressions in the visible HTML body.
      */
-    private async preRenderHtmlBody(html: string): Promise<LatexPreRenderResult> {
+    private async preRenderHtmlBody(html: string, plainText = false): Promise<LatexPreRenderResult> {
         // Quick check: any LaTeX at all?
         if (!html || !HAS_LATEX_PATTERN.test(html)) {
             return {
@@ -440,6 +440,18 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
 
         // Collect all matches
         const allMatches: LatexMatch[] = [];
+        // A plain-text option may already contain our generated wrappers on a
+        // second export pass. Preserve those fragments, without interpreting
+        // the rest of the option as HTML. This is only an idempotence check;
+        // the runtime still validates rendered math before displaying it.
+        const renderedMathPattern =
+            /<span class="exe-math-rendered" data-latex="[^"]*"(?: data-display="(?:block|inline)")?><svg\b[\s\S]*?<\/svg>(?:<math\b[\s\S]*?<\/math>)?<\/span>/g;
+        const renderedRanges = plainText
+            ? [...html.matchAll(renderedMathPattern)].map(match => ({
+                  start: match.index,
+                  end: match.index + match[0].length,
+              }))
+            : [];
         // A formatting tag marks the formula as an example of LaTeX code. Only a
         // well-formed one counts, as in FORMULA_MARKUP: "<b \land b>" in a
         // plain-text field is a comparison.
@@ -450,10 +462,16 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
             pattern.regex.lastIndex = 0;
             let match: RegExpExecArray | null;
             while ((match = pattern.regex.exec(html)) !== null) {
-                if (shouldSkipPosition(html, match.index)) {
+                const matchStart = match.index;
+                const matchEnd = matchStart + match[0].length;
+                if (
+                    plainText
+                        ? renderedRanges.some(range => matchStart < range.end && matchEnd > range.start)
+                        : shouldSkipPosition(html, match.index)
+                ) {
                     continue;
                 }
-                if (formattingTagPattern.test(match[0])) {
+                if (!plainText && formattingTagPattern.test(match[0])) {
                     continue;
                 }
                 allMatches.push({
@@ -498,8 +516,8 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
 
         // Classify each match
         for (const m of filteredMatches) {
-            m.isNumberedEquation = isNumberedEquationEnv(m.matchWithHtml);
-            m.hasReference = containsReference(m.matchWithHtml);
+            m.isNumberedEquation = isNumberedEquationEnv(m.matchWithHtml, plainText);
+            m.hasReference = containsReference(m.matchWithHtml, plainText);
         }
 
         // Separate matches by type for phased rendering
@@ -515,7 +533,7 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
 
         // PHASE 1: Render numbered equations first (registers labels)
         for (const m of equations) {
-            const cleanLatex = cleanLatexFromHtml(m.matchWithHtml);
+            const cleanLatex = plainText ? m.matchWithHtml : cleanLatexFromHtml(m.matchWithHtml);
             try {
                 const { svg, mathml } = await this.renderLatexExpression(cleanLatex, m.display);
                 m.rendered = this.createRenderedWrapperHtml(m.matchWithHtml, cleanLatex, m.display, svg, mathml);
@@ -529,7 +547,7 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
 
         // PHASE 2: Render expressions with references
         for (const m of withReferences) {
-            const cleanLatex = cleanLatexFromHtml(m.matchWithHtml);
+            const cleanLatex = plainText ? m.matchWithHtml : cleanLatexFromHtml(m.matchWithHtml);
             try {
                 const { svg, mathml } = await this.renderLatexExpression(cleanLatex, m.display);
                 m.rendered = this.createRenderedWrapperHtml(m.matchWithHtml, cleanLatex, m.display, svg, mathml);
@@ -543,7 +561,7 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
 
         // PHASE 3: Render other LaTeX
         for (const m of others) {
-            const cleanLatex = cleanLatexFromHtml(m.matchWithHtml);
+            const cleanLatex = plainText ? m.matchWithHtml : cleanLatexFromHtml(m.matchWithHtml);
             try {
                 const { svg, mathml } = await this.renderLatexExpression(cleanLatex, m.display);
                 m.rendered = this.createRenderedWrapperHtml(m.matchWithHtml, cleanLatex, m.display, svg, mathml);
@@ -576,26 +594,43 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
     /**
      * Pre-render a single string value (for JSON properties)
      */
-    private async preRenderString(text: string): Promise<string> {
+    private async preRenderString(text: string, plainText = false): Promise<string> {
         if (!text || typeof text !== 'string' || !this.hasLatex(text)) {
             return text;
         }
 
-        const result = await this.preRenderHtmlBody(text);
+        const result = await this.preRenderHtmlBody(text, plainText);
         return result.html;
     }
 
     /**
      * Recursively process game data, pre-rendering LaTeX in string fields
      */
-    private async preRenderLatexInGameData(data: unknown): Promise<unknown> {
+    private async preRenderLatexInGameData(
+        data: unknown,
+        ideviceType = '',
+        path: Array<string | number> = [],
+    ): Promise<unknown> {
         if (typeof data === 'string') {
-            return await this.preRenderString(data);
+            // Form selection options are [isCorrect, plainText]. Scope by the
+            // complete field path so other iDevices and HTML fields keep their
+            // current contract. Legacy questions may omit activityType.
+            // IdeviceRenderer's URL pass turns nested tuples into objects with
+            // numeric keys, so the exported label can also have the key "1".
+            const plainText =
+                ideviceType === 'form' &&
+                path.length === 5 &&
+                path[0] === 'questionsData' &&
+                typeof path[1] === 'number' &&
+                path[2] === 'answers' &&
+                typeof path[3] === 'number' &&
+                (path[4] === 1 || path[4] === '1');
+            return await this.preRenderString(data, plainText);
         }
         if (Array.isArray(data)) {
             const result: unknown[] = [];
-            for (const item of data) {
-                result.push(await this.preRenderLatexInGameData(item));
+            for (const [index, item] of data.entries()) {
+                result.push(await this.preRenderLatexInGameData(item, ideviceType, [...path, index]));
             }
             return result;
         }
@@ -603,7 +638,9 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
             const result: Record<string, unknown> = {};
             for (const [key, value] of Object.entries(data)) {
                 // Leave literal-compared fields (codes/identifiers) untouched.
-                result[key] = NON_RENDERABLE_JSON_KEYS.has(key) ? value : await this.preRenderLatexInGameData(value);
+                result[key] = NON_RENDERABLE_JSON_KEYS.has(key)
+                    ? value
+                    : await this.preRenderLatexInGameData(value, ideviceType, [...path, key]);
             }
             return result;
         }

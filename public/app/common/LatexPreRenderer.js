@@ -820,7 +820,7 @@
                 if (RECURSIVE_JSON_LATEX_IDEVICES.has(ideviceType)) {
                     // Nested-field iDevices (e.g. trueorfalse questions/answers/feedback):
                     // reuse the recursive pass already used for encrypted DataGame data.
-                    const processed = await preRenderLatexInGameData(jsonData);
+                    const processed = await preRenderLatexInGameData(jsonData, ideviceType);
                     newJsonStr = JSON.stringify(processed);
                     renderedCount = 1;
                 } else {
@@ -1039,12 +1039,26 @@
      * Pre-render LaTeX in a single string value
      * Returns HTML with <span class="exe-math-rendered"> wrappers
      * @param {string} text - Text that may contain LaTeX
+     * @param {boolean} plainText - Form option text, already decoded by its input field
      * @returns {Promise<string>} Text with pre-rendered LaTeX
      */
-    async function preRenderString(text) {
+    async function preRenderString(text, plainText = false) {
         if (!text || typeof text !== 'string' || !hasLatex(text)) {
             return text;
         }
+
+        // A Form option is text, so neither its comparisons nor literal markup
+        // can put a later formula inside an HTML tag. Only leave existing output
+        // alone on repeat passes. This recognizes our output, not trusted HTML:
+        // the runtime still validates it before displaying a rendered fragment.
+        const renderedMathPattern =
+            /<span class="exe-math-rendered" data-latex="[^"]*"(?: data-display="(?:block|inline)")?><svg\b[\s\S]*?<\/svg>(?:<math\b[\s\S]*?<\/math>)?<\/span>/g;
+        const renderedRanges = plainText
+            ? Array.from(text.matchAll(renderedMathPattern), match => ({
+                start: match.index,
+                end: match.index + match[0].length,
+            }))
+            : [];
 
         // Collect ALL matches from all patterns with their positions
         const allMatches = [];
@@ -1053,8 +1067,13 @@
             const matches = [...text.matchAll(pattern.regex)];
 
             for (const match of matches) {
-                // Skip matches inside attributes (like data-latex="...")
-                if (shouldSkipPosition(text, match.index)) {
+                // HTML fields skip attributes/code; plain fields preserve only
+                // existing rendered fragments, including their data-latex.
+                if (
+                    plainText
+                        ? renderedRanges.some(range => match.index < range.end && match.index + match[0].length > range.start)
+                        : shouldSkipPosition(text, match.index)
+                ) {
                     continue;
                 }
 
@@ -1084,7 +1103,7 @@
 
         // Render all matches
         for (const m of filteredMatches) {
-            const cleanLatex = cleanLatexFromHtml(m.latexWithDelimiters);
+            const cleanLatex = plainText ? m.latexWithDelimiters : cleanLatexFromHtml(m.latexWithDelimiters);
             try {
                 const { svg, mathml } = await renderLatexExpression(cleanLatex, m.display);
                 m.rendered = createRenderedWrapperHtml(m.latexWithDelimiters, cleanLatex, m.display, svg, mathml);
@@ -1109,17 +1128,26 @@
     /**
      * Recursively process game data, pre-rendering LaTeX in string fields
      * @param {any} data - Game data (object, array, or primitive)
+     * @param {string} ideviceType - JSON iDevice type; encrypted games keep the default HTML mode
+     * @param {Array<string|number>} path - Field location within the JSON data
      * @returns {Promise<any>} Processed data with pre-rendered LaTeX
      */
-    async function preRenderLatexInGameData(data) {
+    async function preRenderLatexInGameData(data, ideviceType = '', path = []) {
         if (typeof data === 'string') {
-            return await preRenderString(data);
+            // Only Form selection labels have this plain-text contract. Keep
+            // stems, feedback, other iDevices and encrypted game data as HTML.
+            // IdeviceRenderer's URL pass represents nested answer tuples as
+            // objects with numeric keys; accept that exported shape as well.
+            const plainText = ideviceType === 'form' && path.length === 5 &&
+                path[0] === 'questionsData' && typeof path[1] === 'number' &&
+                path[2] === 'answers' && typeof path[3] === 'number' && (path[4] === 1 || path[4] === '1');
+            return await preRenderString(data, plainText);
         }
 
         if (Array.isArray(data)) {
             const result = [];
-            for (const item of data) {
-                result.push(await preRenderLatexInGameData(item));
+            for (let index = 0; index < data.length; index++) {
+                result.push(await preRenderLatexInGameData(data[index], ideviceType, path.concat(index)));
             }
             return result;
         }
@@ -1128,7 +1156,8 @@
             const result = {};
             for (const [key, value] of Object.entries(data)) {
                 // Leave literal-compared fields (codes/identifiers) untouched.
-                result[key] = NON_RENDERABLE_JSON_KEYS.has(key) ? value : await preRenderLatexInGameData(value);
+                result[key] = NON_RENDERABLE_JSON_KEYS.has(key) ? value
+                    : await preRenderLatexInGameData(value, ideviceType, path.concat(key));
             }
             return result;
         }

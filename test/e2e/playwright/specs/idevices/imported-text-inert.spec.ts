@@ -894,17 +894,19 @@ test('form keeps the comparison formulas of a Moodle question, of its answers an
     await selectFirstPage(page);
     await addIdevice(page, 'form');
     const question = 'When are \\(x<y \\land y>0\\) and \\(a < b \\land b > 0\\) true?';
+    const answer = 'Literal &lt; and x<y: \\(x<y>z\\) then \\(a<b \\land b>0\\)';
+    const otherAnswer = 'Never &lt; <b>';
     await importFile(page, '#eXeGameImportGame', {
         name: 'questions.xml',
         mimeType: 'text/xml',
-        body: multiChoice(`<p>${question}</p>`, ['\\(a<b \\land b>0\\)', 'Never']),
+        body: multiChoice(`<p>${question}</p>`, [
+            'Literal &amp;lt; and x&lt;y: \\(x<y>z\\) then \\(a<b \\land b>0\\)',
+            'Never &amp;lt; &lt;b&gt;',
+        ]),
     });
     await expect(page.locator('#formPreview')).toContainText(question);
     // The answers are plain text, shown as written.
-    await expect(page.locator('#formPreview .selection-buttons-container label')).toHaveText([
-        '\\(a<b \\land b>0\\)',
-        'Never',
-    ]);
+    await expect(page.locator('#formPreview .selection-buttons-container label')).toHaveText([answer, otherAnswer]);
 
     await importFile(page, '#eXeGameImportGame', {
         name: 'questions.txt',
@@ -914,15 +916,41 @@ test('form keeps the comparison formulas of a Moodle question, of its answers an
     await expect(page.locator('#formPreview')).toContainText('Is \\(p<q\\) when q is greater?');
 
     // The preview renders each formula before the page is built. Read as HTML, the plain-text
-    // answer lost "<b \land b>" there, and the question "< b \land b >".
+    // answer lost "<b \land b>" there, and the question "< b \land b >". A plain
+    // answer also keeps "<y>" as a comparison and a literal "<" before its formulas.
+    const ideviceId = await page.locator('#node-content .idevice_node').first().getAttribute('id');
     await savedAndStarted()(page);
     expect(await waitForPreviewContent(page)).toBe(true);
     const rendered = page.frameLocator('#preview-iframe').locator('.exe-math-rendered');
-    await expect(rendered).toHaveCount(4);
+    await expect(rendered).toHaveCount(5);
     const formulas = await rendered.evaluateAll(elements =>
         elements.map(element => element.getAttribute('data-latex')),
     );
     expect(formulas.sort()).toEqual(
-        ['\\(x<y \\land y>0\\)', '\\(a < b \\land b > 0\\)', '\\(a<b \\land b>0\\)', '\\(p<q\\)'].sort(),
+        ['\\(x<y \\land y>0\\)', '\\(a < b \\land b > 0\\)', '\\(x<y>z\\)', '\\(a<b \\land b>0\\)', '\\(p<q\\)'].sort(),
     );
+    const labels = page.frameLocator('#preview-iframe').locator('.selection-buttons-container label');
+    expect(
+        await labels.first().evaluate(element =>
+            Array.from(element.childNodes)
+                .filter(node => node.nodeType === Node.TEXT_NODE)
+                .map(node => node.textContent)
+                .join(''),
+        ),
+    ).toBe('Literal &lt; and x<y:  then ');
+    await expect(labels.nth(1)).toHaveText(otherAnswer);
+    await expect(labels.locator('b')).toHaveCount(0);
+    // Export rendering must not write SVG or escaped HTML back into the source document.
+    await expect
+        .poll(async () => {
+            return page.evaluate(id => {
+                const binding = (window as any).eXeLearning.app.project._yjsBridge.structureBinding;
+                const data = JSON.parse(binding.getComponent(id).jsonProperties);
+                return data.questionsData.find((item: any) => item.activityType === 'selection').answers;
+            }, ideviceId);
+        })
+        .toEqual([
+            [true, answer],
+            [false, otherAnswer],
+        ]);
 });
