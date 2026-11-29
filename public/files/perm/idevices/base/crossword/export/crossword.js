@@ -898,6 +898,8 @@ var $eXeCrucigrama = {
 
         const seed = order[0],
             seedLen = seed.wordObj.word.length;
+        // The editor allows 14 letters, so a word longer than the board only
+        // comes from an older project, and then nothing can be laid out.
         if (seedLen > size) {
             return [];
         }

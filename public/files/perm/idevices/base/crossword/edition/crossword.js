@@ -675,6 +675,9 @@ var $exeDevice = {
 
         $exeDevicesEdition.iDevice.gamification.helpers.stopSound();
 
+        // A word has at most 14 letters, by design: the board is 16×16, and a
+        // longer word is hard to place and leaves the others little room to
+        // cross it. It is a usability limit, not a defect.
         if (p.word.length === 0) {
             message = $exeDevice.msgs.msgEProvideWord;
         } else if (p.word.length > 14 || p.word.includes(' ')) {

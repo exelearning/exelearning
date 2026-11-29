@@ -1417,6 +1417,12 @@ var $exeDevice = {
     },
 
     createForm: function () {
+        // There is no Import/Export tab (share.getTab), by design. A question
+        // carries a circuit written in circuitikz, too complex to write and
+        // read back reliably in a line of a text file, and a Moodle question
+        // has none. Create with AI is the only way in: insertAIQuestions
+        // compiles each circuit and drops one that cannot be drawn, which the
+        // file path (insertQuestions) would not. Its absence is not a defect.
         const path = $exeDevice.idevicePath,
             html = `
             <div id="electricalCircuitsIdeviceForm">
