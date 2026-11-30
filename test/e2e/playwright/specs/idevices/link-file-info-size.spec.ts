@@ -18,6 +18,7 @@ import { addTextIdevice, gotoWorkarea, waitForAppReady } from '../../helpers/wor
  */
 
 const PDF_FIXTURE = 'test/fixtures/sample-1.pdf';
+const JPG_FIXTURE = 'test/fixtures/sample-2.jpg';
 
 async function openEditorWithSelection(page: Page): Promise<void> {
     await page.waitForFunction(
@@ -121,8 +122,52 @@ test.describe('Link "Include File Information"', () => {
         await dialog.locator('button:has-text("Save")').click();
         await expect(dialog).toBeHidden({ timeout: 10000 });
 
-        // The inserted file-info span abbreviates KB as "KiloBytes".
+        // The saved markup abbreviates KB as "KiloBytes" and stores the correct
+        // size in KB: 37674 bytes / 1024 = 36.79 KB (not 35994 / 1024 = 35.15).
         await expect.poll(async () => await content(page), { timeout: 10000 }).toContain('title="KiloBytes"');
-        expect(await content(page)).not.toContain('KyloBytes');
+        const html = await content(page);
+        expect(html).toContain('(pdf - 36.79 ');
+        expect(html).not.toContain('KyloBytes');
+        expect(html).not.toContain('35.15');
+    });
+
+    test('updates the size when the URL changes while file information is enabled', async ({
+        authenticatedPage,
+        createProject,
+    }) => {
+        const page = authenticatedPage;
+        const uuid = await createProject(page, 'Link file size url change');
+        await gotoWorkarea(page, uuid);
+        await waitForAppReady(page);
+        await addTextIdevice(page);
+
+        // Two different binary files served on two URLs (37674 vs 35047 bytes).
+        const pdfBytes = readFileSync(PDF_FIXTURE);
+        const jpgBytes = readFileSync(JPG_FIXTURE);
+        await page.route('**/e2e-first.pdf', route =>
+            route.fulfill({ status: 200, contentType: 'application/pdf', body: pdfBytes }),
+        );
+        await page.route('**/e2e-second.jpg', route =>
+            route.fulfill({ status: 200, contentType: 'image/jpeg', body: jpgBytes }),
+        );
+
+        await openEditorWithSelection(page);
+        const dialog = dialogOf(page);
+        await dialog.waitFor({ state: 'visible', timeout: 10000 });
+
+        const source = dialog.locator('input.tox-textfield').first();
+        await source.fill('/e2e-first.pdf');
+        await source.blur();
+        await dialog.getByText('Include File Information').click();
+
+        const fileSize = fieldByLabel(dialog, 'File size');
+        await expect(fileSize).toHaveValue(String(pdfBytes.length), { timeout: 10000 });
+
+        // Change the URL with file information already enabled: this exercises the
+        // second fetch path (the url onChange handler), which must also size the
+        // new file in bytes.
+        await source.fill('/e2e-second.jpg');
+        await source.blur();
+        await expect(fileSize).toHaveValue(String(jpgBytes.length), { timeout: 10000 });
     });
 });
