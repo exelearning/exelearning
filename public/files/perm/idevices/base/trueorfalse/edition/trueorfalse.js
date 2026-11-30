@@ -691,26 +691,26 @@ var $exeDevice = {
                 .text()
                 .trim();
 
-            let feedback = '';
-            const fbNode = question.find('feedback > text').first();
-            if (fbNode.length) {
-                feedback = fbNode.text().trim();
-            }
-
             const suggestion = '';
 
+            // The answer marked right (a positive fraction) says whether the
+            // statement is true: Moodle always writes "true" first, so the
+            // first answer says nothing.
             let solution;
-            const ansText = question
-                .find('answer > text')
-                .first()
-                .text()
-                .trim()
-                .toLowerCase();
-            if (ansText === 'true') {
-                solution = 1;
-            } else if (ansText === 'false') {
-                solution = 0;
-            }
+            let rightFeedback = '';
+            question.children('answer').each(function () {
+                const answer = $(this);
+                if (!(parseFloat(answer.attr('fraction')) > 0)) return;
+                const text = answer.children('text').first().text().trim().toLowerCase();
+                if (text === 'true' || text === 'false') {
+                    solution = text === 'true' ? 1 : 0;
+                    rightFeedback = answer.children('feedback').children('text').first().text().trim();
+                }
+            });
+
+            // The feedback of the question, or else that of its right answer.
+            const feedback =
+                question.children('generalfeedback').children('text').first().text().trim() || rightFeedback;
 
             if (typeof solution !== 'undefined' && questionText) {
                 questionsJson.push({

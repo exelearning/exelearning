@@ -481,6 +481,30 @@ describe('trueorfalse iDevice', () => {
       expect(added[0].solution).toBe(1);
     });
 
+    // Moodle always writes the "true" answer first: the one marked right says
+    // whether the statement is true.
+    const falseStatement = generalFeedback =>
+      '<?xml version="1.0" encoding="UTF-8"?><quiz><question type="truefalse">' +
+      '<questiontext format="html"><text>The Moon is a star.</text></questiontext>' +
+      (generalFeedback ? `<generalfeedback format="html"><text>${generalFeedback}</text></generalfeedback>` : '') +
+      '<answer fraction="0"><text>true</text><feedback><text>No.</text></feedback></answer>' +
+      '<answer fraction="100"><text>false</text><feedback><text>Right.</text></feedback></answer>' +
+      '</question></quiz>';
+
+    it('takes the solution from the answer marked right, and the general feedback', () => {
+      $exeDevice.importCuestionaryXML(falseStatement('It is a satellite.'));
+
+      expect(added).toEqual([
+        expect.objectContaining({ question: 'The Moon is a star.', solution: 0, feedback: 'It is a satellite.' }),
+      ]);
+    });
+
+    it('takes the feedback of the right answer when there is no general feedback', () => {
+      $exeDevice.importCuestionaryXML(falseStatement(''));
+
+      expect(added[0]).toMatchObject({ solution: 0, feedback: 'Right.' });
+    });
+
     it('sanitizes every field of a text line, which also carries Create with AI output', () => {
       markSanitized();
 
