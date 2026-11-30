@@ -3,6 +3,7 @@
  */
 
 import { describe, it, expect, beforeAll } from 'bun:test';
+import { decryptDataGame, encryptDataGame } from '../utils/dataGameCipher';
 import { ServerLatexPreRenderer } from './ServerLatexPreRenderer';
 
 describe('ServerLatexPreRenderer', () => {
@@ -365,6 +366,31 @@ describe('ServerLatexPreRenderer', () => {
 
             expect(result.count).toBe(0);
             expect(result.html).toBe(html);
+        });
+
+        it('leaves TikZ code whole, a scope inside it included, even when it is never closed', async () => {
+            const circuit = String.raw`\begin{circuitikz}\begin{scope}\draw (0,0) to[R] (2,0);\end{scope}\end{circuitikz}`;
+            const unclosed = String.raw`\begin{tikzpicture}\begin{scope}\draw (0,0) -- (1,1);\end{scope}`;
+
+            const result = await renderer.preRender(String.raw`<p>\(x\) and ${circuit}</p><p>${unclosed}</p>`);
+
+            expect(result.count).toBe(1);
+            expect(result.html).toContain(circuit);
+            expect(result.html).toContain(unclosed);
+        });
+
+        it('leaves the circuits of electrical-circuits to TikZJax, as the browser does', async () => {
+            const tikz = String.raw`\begin{circuitikz}\begin{scope}[shift={(1,0)}]\draw (0,0) to[R] (2,0);\end{scope}\end{circuitikz}`;
+            const data = { questionsGame: [{ quextion: String.raw`Is \(R_1<R_2\)?`, tikzCode: tikz }] };
+            const cls = 'electrical-circuits-DataGame js-hidden';
+            const html = `<div class="${cls}">${encryptDataGame(JSON.stringify(data))}</div>`;
+
+            const result = await renderer.preRenderDataGameLatex(html);
+            const inner = result.html.match(new RegExp(`<div class="${cls}">([\\s\\S]*?)</div>`))![1];
+            const [question] = JSON.parse(decryptDataGame(inner)).questionsGame;
+
+            expect(question.quextion).toContain('exe-math-rendered');
+            expect(question.tikzCode).toBe(tikz);
         });
     });
 

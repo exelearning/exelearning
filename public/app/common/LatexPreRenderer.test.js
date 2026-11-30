@@ -392,6 +392,40 @@ describe('LatexPreRenderer', () => {
             expect(result.html).toContain('\\(invalid\\)');
         });
 
+        describe('TikZ code, which TikZJax draws', () => {
+            const circuit =
+                '\\begin{circuitikz}\\begin{scope}[shift={(1,0)}]\\draw (0,0) to[R] (2,0);\\end{scope}\\end{circuitikz}';
+            const unclosed = '\\begin{tikzpicture}\\begin{scope}\\draw (0,0) -- (1,1);\\end{scope}';
+
+            test('is left whole, a scope inside it included, even when it is never closed', async () => {
+                const result = await LatexPreRenderer.preRender(`<p>\\(x\\) and ${circuit}</p><p>${unclosed}</p>`);
+
+                expect(result.count).toBe(1);
+                expect(result.html).toContain(circuit);
+                expect(result.html).toContain(unclosed);
+            });
+
+            test('is left whole by the pass for text nodes', async () => {
+                const result = await LatexPreRenderer.preRender(`<span>${circuit}</span>`);
+
+                expect(result.count).toBe(0);
+                expect(result.html).toContain(circuit);
+            });
+
+            test('is left whole in the circuit of a game', async () => {
+                const data = { questionsGame: [{ quextion: 'Is \\(R_1\\) right?', tikzCode: circuit }] };
+                const encrypted = LatexPreRenderer._encrypt(JSON.stringify(data));
+                const html = `<div class="electrical-circuits-DataGame js-hidden">${encrypted}</div>`;
+
+                const result = await LatexPreRenderer.preRenderDataGameLatex(html);
+
+                const inner = result.html.match(/js-hidden">([\s\S]*?)<\/div>/)[1];
+                const [question] = JSON.parse(LatexPreRenderer._decrypt(inner)).questionsGame;
+                expect(question.quextion).toContain('exe-math-rendered');
+                expect(question.tikzCode).toBe(circuit);
+            });
+        });
+
         test('preserves special characters in data-latex attribute', async () => {
             const html = '<p>\\(x < y\\)</p>';
             const result = await LatexPreRenderer.preRender(html);

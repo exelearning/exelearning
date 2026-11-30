@@ -19,6 +19,12 @@
     // LaTeX detection patterns (for hasLatex quick check)
     const HAS_LATEX_PATTERN = /\\\(|\\\[|\$\$|\\begin\{|\\(?:eq)?ref\{/;
 
+    // TikZ code, which TikZJax draws, not MathJax. Nothing inside it is a
+    // formula, not even an environment such as a circuit's \begin{scope}. A
+    // block that is never closed runs to the end of the text.
+    // Mirrors TIKZ_BLOCK in src/shared/export/prerender/ServerLatexPreRenderer.ts.
+    const TIKZ_BLOCK = /\\begin\{(tikzpicture|circuitikz)\}[\s\S]*?(?:\\end\{\1\}|$)/g;
+
     // Patterns for matching LaTeX in innerHTML (may contain <br>, &nbsp;, etc.)
     const LATEX_PATTERNS = [
         // Display: \[...\] (may span multiple lines with <br>)
@@ -110,6 +116,29 @@
      */
     function hasLatex(html) {
         return !!(html && HAS_LATEX_PATTERN.test(html));
+    }
+
+    /**
+     * Find the TikZ code of a text, where no formula is searched
+     * @param {string} text - Text or HTML
+     * @returns {Array<{start: number, end: number}>}
+     */
+    function findTikzRanges(text) {
+        return Array.from(text.matchAll(TIKZ_BLOCK), match => ({
+            start: match.index,
+            end: match.index + match[0].length,
+        }));
+    }
+
+    /**
+     * Check whether a match overlaps any of the ranges
+     * @param {Array<{start: number, end: number}>} ranges
+     * @param {RegExpExecArray} match
+     * @returns {boolean}
+     */
+    function overlapsRanges(ranges, match) {
+        const end = match.index + match[0].length;
+        return ranges.some(range => match.index < range.end && end > range.start);
     }
 
     // The markup inside a formula: a comment or a well-formed tag, as
@@ -375,14 +404,15 @@
         const FORMATTING_TAG_PATTERN =
             /<(?:strong|em|b|i|u|mark|s|del|ins|sub|sup)(?:\s+[A-Za-z_:][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/i;
 
+        const tikzRanges = findTikzRanges(innerHTML);
         for (const pattern of LATEX_PATTERNS) {
             pattern.regex.lastIndex = 0;
             let match;
             while ((match = pattern.regex.exec(innerHTML)) !== null) {
-                // Skip matches inside attributes or skip elements (script, code, pre, etc.).
-                // Search again from the next character: a delimiter in a title="\(" must
-                // not take with it the formula that follows the tag.
-                if (shouldSkipPosition(innerHTML, match.index)) {
+                // Skip matches inside attributes, skip elements (script, code, pre, etc.)
+                // or TikZ code. Search again from the next character: a delimiter in a
+                // title="\(" must not take with it the formula that follows the tag.
+                if (shouldSkipPosition(innerHTML, match.index) || overlapsRanges(tikzRanges, match)) {
                     pattern.regex.lastIndex = match.index + 1;
                     continue;
                 }
@@ -588,10 +618,15 @@
             if (!HAS_LATEX_PATTERN.test(text)) continue;
 
             const matches = [];
+            const tikzRanges = findTikzRanges(text);
             for (const pattern of LATEX_PATTERNS) {
                 pattern.regex.lastIndex = 0;
                 let match;
                 while ((match = pattern.regex.exec(text)) !== null) {
+                    if (overlapsRanges(tikzRanges, match)) {
+                        pattern.regex.lastIndex = match.index + 1;
+                        continue;
+                    }
                     matches.push({
                         value: match[0],
                         start: match.index,
@@ -1065,18 +1100,18 @@
 
         // Collect ALL matches from all patterns with their positions
         const allMatches = [];
+        const tikzRanges = findTikzRanges(text);
         for (const pattern of LATEX_PATTERNS) {
             pattern.regex.lastIndex = 0;
             let match;
             while ((match = pattern.regex.exec(text)) !== null) {
                 // HTML fields skip attributes/code; plain fields preserve only
-                // existing rendered fragments, including their data-latex.
-                // A skipped match is searched again from its next character,
-                // so that it does not take a later formula with it.
+                // existing rendered fragments, including their data-latex. Both
+                // skip TikZ code. A skipped match is searched again from its next
+                // character, so that it does not take a later formula with it.
                 if (
-                    plainText
-                        ? renderedRanges.some(range => match.index < range.end && match.index + match[0].length > range.start)
-                        : shouldSkipPosition(text, match.index)
+                    overlapsRanges(tikzRanges, match) ||
+                    (plainText ? overlapsRanges(renderedRanges, match) : shouldSkipPosition(text, match.index))
                 ) {
                     pattern.regex.lastIndex = match.index + 1;
                     continue;

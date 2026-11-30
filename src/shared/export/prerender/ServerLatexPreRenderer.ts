@@ -33,12 +33,32 @@ const LATEX_PATTERNS: Array<{ regex: RegExp; display: 'inline' | 'block' }> = [
     // Display: $$...$$ (may span multiple lines with <br>)
     { regex: /\$\$([\s\S]*?)\$\$/g, display: 'block' },
     // Block: \begin{...}...\end{...} (may span multiple lines with <br>)
-    { regex: /\\begin\{[^}]+\}[\s\S]*?\\end\{[^}]+\}/g, display: 'block' },
+    // Exclude TikZ/circuitikz environments (handled by TikZJax, not MathJax),
+    // as LatexPreRenderer.js does: electrical-circuits keeps its circuits in them.
+    { regex: /\\begin\{(?!(?:tikzpicture|circuitikz)\})[^}]+\}[\s\S]*?\\end\{[^}]+\}/g, display: 'block' },
     // Inline: \(...\) (typically single line but support multi)
     { regex: /\\\([\s\S]*?\\\)/g, display: 'inline' },
     // Bare \ref{...} and \eqref{...} - used in text mode to reference equations
     { regex: /\\(?:eq)?ref\{[^}]+\}/g, display: 'inline' },
 ];
+
+// TikZ code, which TikZJax draws, not MathJax. Nothing inside it is a formula,
+// not even an environment such as a circuit's \begin{scope}. A block that is
+// never closed runs to the end of the text. Mirrors TIKZ_BLOCK in LatexPreRenderer.js.
+const TIKZ_BLOCK = /\\begin\{(tikzpicture|circuitikz)\}[\s\S]*?(?:\\end\{\1\}|$)/g;
+
+interface TextRange {
+    start: number;
+    end: number;
+}
+
+function findTikzRanges(text: string): TextRange[] {
+    return [...text.matchAll(TIKZ_BLOCK)].map(match => ({ start: match.index, end: match.index + match[0].length }));
+}
+
+function overlapsRanges(ranges: TextRange[], start: number, end: number): boolean {
+    return ranges.some(range => start < range.end && end > range.start);
+}
 
 // Patterns for numbered equation environments (define labels, must be processed first)
 const NUMBERED_EQUATION_ENVS = new Set(['equation', 'align', 'gather', 'multline', 'flalign', 'alignat', 'eqnarray']);
@@ -458,19 +478,21 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
         const formattingTagPattern =
             /<(?:strong|em|b|i|u|mark|s|del|ins|sub|sup)(?:\s+[A-Za-z_:][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/i;
 
+        const tikzRanges = findTikzRanges(html);
         for (const pattern of LATEX_PATTERNS) {
             pattern.regex.lastIndex = 0;
             let match: RegExpExecArray | null;
             while ((match = pattern.regex.exec(html)) !== null) {
                 const matchStart = match.index;
                 const matchEnd = matchStart + match[0].length;
-                // A skipped match is searched again from its next character, so
-                // that a delimiter in a title="\(" does not take with it the
-                // formula after the tag.
+                // TikZ code is skipped in any field. A skipped match is searched
+                // again from its next character, so that a delimiter in a
+                // title="\(" does not take with it the formula after the tag.
                 if (
-                    plainText
-                        ? renderedRanges.some(range => matchStart < range.end && matchEnd > range.start)
-                        : shouldSkipPosition(html, match.index)
+                    overlapsRanges(tikzRanges, matchStart, matchEnd) ||
+                    (plainText
+                        ? overlapsRanges(renderedRanges, matchStart, matchEnd)
+                        : shouldSkipPosition(html, match.index))
                 ) {
                     pattern.regex.lastIndex = matchStart + 1;
                     continue;
