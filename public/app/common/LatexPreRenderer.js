@@ -41,6 +41,10 @@
         { regex: /\\(?:eq)?ref\{[^}]+\}/g, display: 'inline' },
     ];
 
+    // A game's DataGame div and its content: encrypted JSON, or JSON written as
+    // text (trivial). Mirrors DATA_GAME_DIV in ServerLatexPreRenderer.ts.
+    const DATA_GAME_DIV = /(<div\b[^>]*\bclass="[^"]*DataGame[^"]*"[^>]*>)([\s\S]*?)(<\/div>)/gi;
+
     // Elements that should be processed for multiline LaTeX
     // Note: Only BLOCK-level containers are included here. Inline elements like <span>, <a>, <strong>
     // are NOT included because they shouldn't prevent innerHTML processing of their parent.
@@ -734,6 +738,17 @@
             });
         }
 
+        // A game's data, encrypted or JSON, is not text of the page: only
+        // preRenderDataGameLatex reads it, as data. Read as text, the formulas
+        // in trivial's JSON were rendered into it, which broke the JSON.
+        result = result.replace(DATA_GAME_DIV, (match, openTag, content, closeTag) => {
+            if (!content) return match;
+            const placeholder = `__LATEX_PRESERVE_${counter}__`;
+            preserved.set(placeholder, content);
+            counter++;
+            return openTag + placeholder + closeTag;
+        });
+
         return { html: result, preserved };
     }
 
@@ -746,7 +761,9 @@
     function restorePreservedContent(html, preserved) {
         let result = html;
         for (const [placeholder, content] of preserved) {
-            result = result.replace(placeholder, content);
+            // A function, so that a "$" in the content is no replacement pattern:
+            // "$'" in trivial's JSON text would otherwise break it.
+            result = result.replace(placeholder, () => content);
         }
         return result;
     }
@@ -905,7 +922,8 @@
 
         if (totalReplaced === 0) {
             return {
-                html: html.includes('idevice_node') ? html : html,
+                // The page as it came, with the content set aside put back
+                html: preserved && preserved.size > 0 ? restorePreservedContent(html, preserved) : html,
                 hasLatex: true,
                 latexRendered: false,
                 count: 0,
@@ -1073,6 +1091,71 @@
         }
     }
 
+    /** Entities a page may write in a DataGame written as text */
+    const GAME_TEXT_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
+
+    /**
+     * The text of a DataGame written as text, as the game reads it with .text()
+     * @param {string} text - Content of the DataGame div
+     * @returns {string} The text, with its entities decoded
+     */
+    function decodeGameText(text) {
+        return text.replace(/&(?:#(\d+)|#x([\da-f]+)|([a-z]+));/gi, (entity, dec, hex, name) => {
+            const code = dec ? Number(dec) : hex ? parseInt(hex, 16) : null;
+            if (code !== null) return code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+            return GAME_TEXT_ENTITIES[name] ?? entity;
+        });
+    }
+
+    /**
+     * Write JSON as the text of a DataGame, as trivial does
+     * @param {string} json - The JSON
+     * @returns {string} The JSON, with its markup characters escaped
+     */
+    function escapeGameText(json) {
+        return json.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    /**
+     * The JSON of a DataGame: encrypted, or written as text (trivial)
+     * @param {string} content - Content of the DataGame div, trimmed
+     * @returns {{json: string, plain: boolean}|null} null when it cannot be read
+     */
+    function readGameData(content) {
+        // Encrypted JSON is escape()d, so it never starts with "{".
+        if (!content.startsWith('{')) return { json: decrypt(content), plain: false };
+        // Markup in it is read by the page, not as text: leave it alone.
+        if (content.includes('<')) return null;
+        return { json: decodeGameText(content), plain: true };
+    }
+
+    /**
+     * Keep trivial's solutions after its questions are pre-rendered.
+     * Each question stores its solution in "s" after the number of digits of
+     * the question's length, so a longer question needs that prefix again.
+     * @param {object} original - The game data as stored
+     * @param {object} processed - The same data with its LaTeX pre-rendered
+     */
+    function keepTrivialSolutions(original, processed) {
+        if (!original || original.typeGame !== 'Trivial' || !Array.isArray(original.temas)) return;
+        original.temas.forEach((tema, z) => {
+            if (!Array.isArray(tema)) return;
+            tema.forEach((question, i) => {
+                const target = processed.temas?.[z]?.[i];
+                if (!question || !target || typeof question.q !== 'string' || typeof question.s !== 'string') return;
+                if (typeof target.q !== 'string' || target.q === question.q) return;
+                try {
+                    // "s" is btoa(encodeURIComponent(length + solution)): the
+                    // length is digits, which encodeURIComponent leaves as they are.
+                    const encodedSolution = atob(question.s).slice(String(question.q.length).length);
+                    target.s = btoa(String(target.q.length) + encodedSolution);
+                } catch {
+                    // An "s" that is not base64 is kept as it was.
+                }
+            });
+        });
+    }
+
     /**
      * Pre-render LaTeX in a single string value
      * Returns HTML with <span class="exe-math-rendered"> wrappers
@@ -1206,8 +1289,8 @@
     }
 
     /**
-     * Pre-render LaTeX inside encrypted DataGame divs
-     * Called BEFORE the main preRender() to handle encrypted game data
+     * Pre-render LaTeX inside DataGame divs, encrypted or written as text
+     * Called BEFORE the main preRender(), which leaves DataGame divs alone
      * @param {string} html - HTML containing DataGame divs
      * @returns {Promise<{html: string, count: number}>} HTML with pre-rendered LaTeX in DataGame
      */
@@ -1239,25 +1322,27 @@
 
             if (!encryptedContent) continue;
 
-            // Decrypt the content
-            const decrypted = decrypt(encryptedContent);
-
-            // Quick check for LaTeX
-            if (!hasLatex(decrypted)) continue;
-
             try {
+                // Decrypt the content, or read it as JSON written as text
+                const game = readGameData(encryptedContent);
+
+                // Quick check for LaTeX
+                if (!game || !hasLatex(game.json)) continue;
+
                 // Parse JSON
-                const data = JSON.parse(decrypted);
+                const data = JSON.parse(game.json);
 
                 // Pre-render LaTeX in all string fields
                 const processedData = await preRenderLatexInGameData(data);
+                keepTrivialSolutions(data, processedData);
 
-                // Re-encrypt
-                const newEncrypted = encrypt(JSON.stringify(processedData));
+                // Write it back as it was written: encrypted, or as text
+                const json = JSON.stringify(processedData);
+                const newEncrypted = game.plain ? escapeGameText(json) : encrypt(json);
 
-                // Replace in HTML
-                const newDiv = fullMatch.replace(encryptedContent, newEncrypted);
-                result = result.replace(fullMatch, newDiv);
+                // Replace in HTML ("$" in a formula is no replacement pattern)
+                const newDiv = fullMatch.replace(encryptedContent, () => newEncrypted);
+                result = result.replace(fullMatch, () => newDiv);
 
                 totalCount++;
                 console.log('[LatexPreRenderer] Pre-rendered LaTeX in DataGame');

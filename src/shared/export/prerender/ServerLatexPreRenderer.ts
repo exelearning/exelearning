@@ -90,6 +90,85 @@ const NON_RENDERABLE_JSON_KEYS = new Set(['codeAccess', 'buttonText', 'wrongAnsw
 const FORMULA_MARKUP =
     /<!--[\s\S]*?-->|<\/?[A-Za-z][\w:-]*(?:\s+[A-Za-z_:][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/g;
 
+// A game's DataGame div and its content: encrypted JSON, or JSON written as
+// text (trivial). Mirrors DATA_GAME_DIV in public/app/common/LatexPreRenderer.js.
+const DATA_GAME_DIV = /(<div\b[^>]*\bclass="[^"]*DataGame[^"]*"[^>]*>)([\s\S]*?)(<\/div>)/gi;
+
+// Entities a page may write in a DataGame written as text.
+const GAME_TEXT_ENTITIES: Record<string, string> = {
+    amp: '&',
+    lt: '<',
+    gt: '>',
+    quot: '"',
+    apos: "'",
+    nbsp: '\u00a0',
+};
+
+/**
+ * The text of a DataGame written as text, as the game reads it with .text().
+ */
+function decodeGameText(text: string): string {
+    return text.replace(/&(?:#(\d+)|#x([\da-f]+)|([a-z]+));/gi, (entity, dec, hex, name) => {
+        const code = dec ? Number(dec) : hex ? Number.parseInt(hex, 16) : null;
+        if (code !== null) return code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+        return GAME_TEXT_ENTITIES[name] ?? entity;
+    });
+}
+
+/**
+ * Write JSON as the text of a DataGame, as trivial does.
+ */
+function escapeGameText(json: string): string {
+    return json.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/**
+ * The JSON of a DataGame: encrypted, or written as text (trivial). null when
+ * it cannot be read.
+ */
+function readGameData(content: string): { json: string; plain: boolean } | null {
+    // Encrypted JSON is escape()d, so it never starts with "{".
+    if (!content.startsWith('{')) return { json: decryptDataGame(content), plain: false };
+    // Markup in it is read by the page, not as text: leave it alone.
+    if (content.includes('<')) return null;
+    return { json: decodeGameText(content), plain: true };
+}
+
+interface TrivialQuestion {
+    q?: unknown;
+    s?: unknown;
+}
+
+/**
+ * Keep trivial's solutions after its questions are pre-rendered. Each question
+ * stores its solution in "s" after the number of digits of the question's
+ * length, so a longer question needs that prefix again.
+ * Mirrors keepTrivialSolutions in public/app/common/LatexPreRenderer.js.
+ */
+function keepTrivialSolutions(original: unknown, processed: unknown): void {
+    const game = original as { typeGame?: unknown; temas?: unknown };
+    if (game?.typeGame !== 'Trivial' || !Array.isArray(game.temas)) return;
+    const processedTemas = (processed as { temas?: unknown })?.temas;
+    game.temas.forEach((tema: unknown, z: number) => {
+        if (!Array.isArray(tema)) return;
+        tema.forEach((question: TrivialQuestion, i: number) => {
+            const target = (
+                Array.isArray(processedTemas) && Array.isArray(processedTemas[z]) ? processedTemas[z][i] : undefined
+            ) as TrivialQuestion | undefined;
+            if (!question || !target || typeof question.q !== 'string' || typeof question.s !== 'string') return;
+            if (typeof target.q !== 'string' || target.q === question.q) return;
+            try {
+                // "s" is btoa(encodeURIComponent(length + solution)): the
+                // length is digits, which encodeURIComponent leaves as they are.
+                const encodedSolution = atob(question.s).slice(String(question.q.length).length);
+                target.s = btoa(String(target.q.length) + encodedSolution);
+            } catch {
+                // An "s" that is not base64 is kept as it was.
+            }
+        });
+    });
+}
+
 /**
  * Clean LaTeX string by removing HTML tags and decoding entities
  */
@@ -380,13 +459,30 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
      *
      * Runs two passes: first the data-idevice-json-data attributes of nested-field
      * JSON iDevices (the body pass skips attribute values), then the visible body.
+     * A game's DataGame is data, not text of the page: only preRenderDataGameLatex
+     * reads it. Read as text, the formulas in trivial's JSON broke the JSON.
      */
     async preRender(html: string): Promise<LatexPreRenderResult> {
         const jsonPass = await this.preRenderJsonDataAttributes(html);
-        const bodyResult = await this.preRenderHtmlBody(jsonPass.html);
+
+        const games: string[] = [];
+        const body =
+            typeof jsonPass.html === 'string'
+                ? jsonPass.html.replace(DATA_GAME_DIV, (_match, openTag: string, content: string, closeTag: string) => {
+                      games.push(content);
+                      return `${openTag}__LATEX_DATAGAME_${games.length - 1}__${closeTag}`;
+                  })
+                : jsonPass.html;
+        const bodyResult = await this.preRenderHtmlBody(body);
+        const restored = games.length
+            ? bodyResult.html.replace(
+                  /__LATEX_DATAGAME_(\d+)__/g,
+                  (match, index: string) => games[Number(index)] ?? match,
+              )
+            : bodyResult.html;
 
         return {
-            html: bodyResult.html,
+            html: restored,
             hasLatex: bodyResult.hasLatex || jsonPass.count > 0,
             latexRendered: bodyResult.latexRendered || jsonPass.count > 0,
             count: bodyResult.count + jsonPass.count,
@@ -674,7 +770,7 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
     }
 
     /**
-     * Pre-render LaTeX inside encrypted DataGame divs
+     * Pre-render LaTeX inside DataGame divs, encrypted or written as text
      */
     async preRenderDataGameLatex(html: string): Promise<{ html: string; count: number }> {
         if (!html || typeof html !== 'string') {
@@ -698,25 +794,27 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
 
             if (!encryptedContent) continue;
 
-            // Decrypt the content
-            const decrypted = decryptDataGame(encryptedContent);
-
-            // Quick check for LaTeX
-            if (!this.hasLatex(decrypted)) continue;
-
             try {
+                // Decrypt the content, or read it as JSON written as text
+                const game = readGameData(encryptedContent);
+
+                // Quick check for LaTeX
+                if (!game || !this.hasLatex(game.json)) continue;
+
                 // Parse JSON
-                const data = JSON.parse(decrypted);
+                const data = JSON.parse(game.json);
 
                 // Pre-render LaTeX in all string fields
                 const processedData = await this.preRenderLatexInGameData(data);
+                keepTrivialSolutions(data, processedData);
 
-                // Re-encrypt
-                const newEncrypted = encryptDataGame(JSON.stringify(processedData));
+                // Write it back as it was written: encrypted, or as text
+                const json = JSON.stringify(processedData);
+                const newEncrypted = game.plain ? escapeGameText(json) : encryptDataGame(json);
 
-                // Replace in HTML
-                const newDiv = fullMatch.replace(encryptedContent, newEncrypted);
-                result = result.replace(fullMatch, newDiv);
+                // Replace in HTML ("$" in a formula is no replacement pattern)
+                const newDiv = fullMatch.replace(encryptedContent, () => newEncrypted);
+                result = result.replace(fullMatch, () => newDiv);
 
                 totalCount++;
             } catch (error) {

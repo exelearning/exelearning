@@ -392,6 +392,81 @@ describe('ServerLatexPreRenderer', () => {
             expect(question.quextion).toContain('exe-math-rendered');
             expect(question.tikzCode).toBe(tikz);
         });
+
+        describe('JSON written as text (trivial)', () => {
+            const asText = (json: string) => json.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            const fromText = (text: string) => text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+            // As trivial's edition stores it, and as its game reads it back.
+            const withSolution = (q: string, solution: string) => ({
+                q,
+                s: btoa(encodeURIComponent(String(q.length) + solution)),
+            });
+            const solutionOf = (q: { q: string; s: string }) => unescape(atob(q.s)).slice(String(q.q.length).length);
+            const dataGameOf = (html: string) =>
+                html.match(/<div class="trivial-DataGame js-hidden">([\s\S]*?)<\/div>/)![1];
+
+            it('pre-renders its questions and keeps their solutions', async () => {
+                const game = {
+                    typeGame: 'Trivial',
+                    temas: [
+                        [
+                            { ...withSolution(String.raw`Is \(a<b\) & true?`, 'B'), o: [String.raw`\(x\)`, 'No'] },
+                            withSolution('Plain', 'A'),
+                        ],
+                    ],
+                };
+                const html = `<div class="trivial-DataGame js-hidden">${asText(JSON.stringify(game))}</div>`;
+
+                const result = await renderer.preRenderDataGameLatex(html);
+
+                expect(result.count).toBe(1);
+                const stored = dataGameOf(result.html);
+                // Still text: no markup the page would read as elements.
+                expect(stored).not.toContain('<');
+                const [question, plain] = JSON.parse(fromText(stored)).temas[0];
+                expect(question.q).toContain('exe-math-rendered');
+                expect(question.q).toContain(' & true?');
+                expect(question.o[0]).toContain('exe-math-rendered');
+                // The rendered question is longer, so its solution was stored again.
+                expect(String(question.q.length).length).toBeGreaterThan(2);
+                expect(solutionOf(question)).toBe('B');
+                expect(plain).toEqual(game.temas[0][1]);
+            });
+
+            it('leaves alone a DataGame whose markup the page reads as elements', async () => {
+                const html = String.raw`<div class="mapa-DataGame js-hidden">{"title":"<b>\(x\)</b>"}</div>`;
+
+                const result = await renderer.preRenderDataGameLatex(html);
+
+                expect(result.count).toBe(0);
+                expect(result.html).toBe(html);
+            });
+
+            it('is left to this pass by preRender, which renders the rest of the page', async () => {
+                const dataGame = String.raw`<div class="trivial-DataGame js-hidden">{"q":"Is \(a&lt;b\)?"}</div>`;
+
+                const result = await renderer.preRender(String.raw`${dataGame}<p>\(y\)</p>`);
+
+                expect(result.html).toContain(dataGame);
+                expect(result.count).toBe(1);
+            });
+
+            it('keeps its dollars through both passes, as the browser does', async () => {
+                // "$$", "$&", "$'" and "$`" are replacement patterns of String.replace.
+                const tail = "costs $$5, a $& b, it's $' here, before $` after";
+                const game = { typeGame: 'Trivial', temas: [[withSolution(String.raw`\(x\) ${tail}`, 'A')]] };
+                const html = String.raw`<p>\(y\)</p><div class="trivial-DataGame js-hidden">${asText(JSON.stringify(game))}</div>`;
+
+                const first = await renderer.preRenderDataGameLatex(html);
+                const result = await renderer.preRender(first.html);
+
+                expect(result.count).toBe(1);
+                expect(dataGameOf(result.html)).toBe(dataGameOf(first.html));
+                const [question] = JSON.parse(fromText(dataGameOf(result.html))).temas[0];
+                expect(question.q).toContain(tail);
+                expect(solutionOf(question)).toBe('A');
+            });
+        });
     });
 
     describe('data-idevice-json-data pre-render (parity with browser)', () => {

@@ -1165,6 +1165,89 @@ describe('LatexPreRenderer', () => {
             // Should still process but keep original LaTeX on render error
             expect(result.count).toBe(1);
         });
+
+        describe('JSON written as text (trivial)', () => {
+            const asText = json => json.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            const fromText = text =>
+                text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+            // As trivial's edition stores it, and as its game reads it back.
+            const withSolution = (q, solution) => ({ q, s: btoa(encodeURIComponent(String(q.length) + solution)) });
+            const solutionOf = q => unescape(atob(q.s)).slice(String(q.q.length).length);
+            const dataGameOf = html => html.match(/<div class="trivial-DataGame js-hidden">([\s\S]*?)<\/div>/)[1];
+
+            test('pre-renders its questions and keeps their solutions', async () => {
+                const game = {
+                    typeGame: 'Trivial',
+                    temas: [[{ ...withSolution('Is \\(a<b\\) & true?', 'B'), o: ['\\(x\\)', 'No'] }]],
+                };
+                const html = `<div class="trivial-DataGame js-hidden">${asText(JSON.stringify(game))}</div>`;
+
+                const result = await LatexPreRenderer.preRenderDataGameLatex(html);
+
+                expect(result.count).toBe(1);
+                const stored = dataGameOf(result.html);
+                // Still text: no markup the page would read as elements.
+                expect(stored).not.toContain('<');
+                const [question] = JSON.parse(fromText(stored)).temas[0];
+                expect(question.q).toContain('exe-math-rendered');
+                expect(question.q).toContain(' & true?');
+                expect(question.o[0]).toContain('exe-math-rendered');
+                // The rendered question is longer, so its solution was stored again.
+                expect(String(question.q.length).length).toBeGreaterThan(2);
+                expect(solutionOf(question)).toBe('B');
+            });
+
+            test('keeps the solution of a question without formulas', async () => {
+                const game = {
+                    typeGame: 'Trivial',
+                    temas: [[withSolution('Plain', 'A'), withSolution('\\(x\\)', 'C')]],
+                };
+                const html = `<div class="trivial-DataGame js-hidden">${asText(JSON.stringify(game))}</div>`;
+
+                const result = await LatexPreRenderer.preRenderDataGameLatex(html);
+
+                const questions = JSON.parse(fromText(dataGameOf(result.html))).temas[0];
+                expect(questions[0]).toEqual(game.temas[0][0]);
+                expect(questions[1].q).toContain('exe-math-rendered');
+                expect(questions.map(solutionOf)).toEqual(['A', 'C']);
+            });
+
+            test('keeps a "$" of a formula, which is no replacement pattern', async () => {
+                const game = { typeGame: 'Trivial', temas: [[withSolution('\\(x\\) costs $$5', 'A')]] };
+                const html = `<div class="trivial-DataGame js-hidden">${asText(JSON.stringify(game))}</div>`;
+
+                const result = await LatexPreRenderer.preRenderDataGameLatex(html);
+
+                const [question] = JSON.parse(fromText(dataGameOf(result.html))).temas[0];
+                expect(question.q).toContain('exe-math-rendered');
+                expect(question.q).toContain('costs $$5');
+            });
+
+            test('keeps its dollars through the page pass, which sets it aside', async () => {
+                // "$$", "$&", "$'" and "$`" are replacement patterns of String.replace.
+                const tail = "costs $$5, a $& b, it's $' here, before $` after";
+                const game = { typeGame: 'Trivial', temas: [[withSolution(`\\(x\\) ${tail}`, 'A')]] };
+                const html = `<p>\\(y\\)</p><div class="trivial-DataGame js-hidden">${asText(JSON.stringify(game))}</div>`;
+
+                const first = await LatexPreRenderer.preRenderDataGameLatex(html);
+                const result = await LatexPreRenderer.preRender(first.html);
+
+                expect(result.count).toBe(1);
+                expect(dataGameOf(result.html)).toBe(dataGameOf(first.html));
+                const [question] = JSON.parse(fromText(dataGameOf(result.html))).temas[0];
+                expect(question.q).toContain(tail);
+                expect(solutionOf(question)).toBe('A');
+            });
+
+            test('leaves alone a DataGame whose markup the page reads as elements', async () => {
+                const html = '<div class="mapa-DataGame js-hidden">{"title":"<b>\\(x\\)</b>"}</div>';
+
+                const result = await LatexPreRenderer.preRenderDataGameLatex(html);
+
+                expect(result.count).toBe(0);
+                expect(result.html).toBe(html);
+            });
+        });
     });
 
     describe('renderLatexExpression with tex2svgPromise', () => {
@@ -1410,6 +1493,23 @@ describe('LatexPreRenderer', () => {
             const result = await LatexPreRenderer.preRender(html);
 
             expect(result.html).toContain('<base href="http://test.com">');
+        });
+
+        test("leaves a game's DataGame to preRenderDataGameLatex", async () => {
+            const dataGame = '<div class="trivial-DataGame js-hidden">{"q":"Is \\(a&lt;b\\)?"}</div>';
+            const result = await LatexPreRenderer.preRender(`${dataGame}<p>\\(y\\)</p>`);
+
+            expect(result.html).toContain(dataGame);
+            expect(result.count).toBe(1);
+        });
+
+        test('gives back the DataGame of a page with nothing else to render', async () => {
+            const html =
+                '<div class="idevice_node trivial"><div class="trivial-DataGame js-hidden">{"q":"\\(x\\)"}</div></div>';
+            const result = await LatexPreRenderer.preRender(html);
+
+            expect(result.count).toBe(0);
+            expect(result.html).toBe(html);
         });
     });
 
