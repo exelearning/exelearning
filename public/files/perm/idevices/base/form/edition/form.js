@@ -418,7 +418,8 @@ var $exeDevice = {
         $('#eXeGameExportImport').show();
         $('#eXeGameImportGame').attr('accept', '.txt, .xml');
         if (content && content.includes('\u0000')) {
-            eXe.app.alert(msg);
+            // A file with a null byte is binary, not text.
+            eXe.app.alert(_('Sorry, wrong file format'));
             return;
         } else if (content) {
             if (filetype.match('text/plain')) {

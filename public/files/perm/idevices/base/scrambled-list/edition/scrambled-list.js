@@ -435,7 +435,8 @@ var $exeDevice = {
     },
 
     importGame: function (content, filetype) {
-        if (content && filetype.match('text/plain')) {
+        // A file with a null byte is binary, not text.
+        if (content && filetype.match('text/plain') && !content.includes('\u0000')) {
             $exeDevice.importText(content);
         } else {
             eXe.app.alert(_('Sorry, wrong file format'));

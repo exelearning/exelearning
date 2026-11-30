@@ -440,6 +440,17 @@ describe('scrambled-list text import', () => {
     delete window.SanitizeHtml;
   });
 
+  it('rejects a file with a null byte, which is binary, not text', () => {
+    const alert = vi.spyOn(eXe.app, 'alert').mockImplementation(() => {});
+    const importText = vi.spyOn(device, 'importText');
+
+    device.importGame('One#Two\u0000#Three', 'text/plain');
+
+    expect(alert).toHaveBeenCalledWith('Sorry, wrong file format');
+    expect(importText).not.toHaveBeenCalled();
+    alert.mockRestore();
+  });
+
   it('sanitizes each element of a line, from a file or from Create with AI', () => {
     window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
 

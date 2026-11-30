@@ -615,6 +615,19 @@ describe('form iDevice edition', () => {
     });
   });
 
+  describe('importActivity with a binary file', () => {
+    it('says the format is wrong, instead of throwing, and imports nothing', () => {
+      eXe.app.alert = vi.fn();
+      const importText = vi.spyOn($exeDevice, 'importText').mockImplementation(() => {});
+
+      expect(() => $exeDevice.importActivity('0#Text\u0000#A#B', 'text/plain')).not.toThrow();
+
+      expect(eXe.app.alert).toHaveBeenCalledWith('Sorry, wrong file format');
+      expect(importText).not.toHaveBeenCalled();
+      importText.mockRestore();
+    });
+  });
+
   describe('checkFormValues', () => {
     beforeEach(() => {
       eXe.app.alert = vi.fn();
