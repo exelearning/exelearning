@@ -143,16 +143,29 @@ var $exeDevice = {
      *
      * @return {String}
      */
-    save: function () {
-        this.instructions = '';
-        const inst = tinyMCE.get('eXeGameInstructions');
-        if (inst) {
-            this.instructions = inst.getContent();
-            inst.getContainer().classList.toggle(
-                'empty',
-                this.instructions === ''
-            );
+    /**
+     * The content of a rich-text field. Saving can come before TinyMCE has
+     * rendered its editor, or even registered it: until then the editor has
+     * no container, and its textarea still holds the content it will load,
+     * so that is what is read.
+     *
+     * @param {string} id
+     * @return {String}
+     */
+    readEditor: function (id) {
+        const editor = typeof tinyMCE !== 'undefined' ? tinyMCE.get(id) : null;
+        if (!editor || !editor.initialized) {
+            const textarea = this.ideviceBody.querySelector('#' + id);
+            return textarea ? textarea.value : '';
         }
+        const content = editor.getContent();
+        const container = editor.getContainer();
+        if (container) container.classList.toggle('empty', content === '');
+        return content;
+    },
+
+    save: function () {
+        this.instructions = this.readEditor('eXeGameInstructions');
 
         this.options = [];
         this.counter = 0;
@@ -194,12 +207,7 @@ var $exeDevice = {
             1
         );
 
-        this.textAfter = '';
-        const ta = tinyMCE.get('eXeIdeviceTextAfter');
-        if (ta) {
-            this.textAfter = ta.getContent();
-            ta.getContainer().classList.toggle('empty', this.textAfter === '');
-        }
+        this.textAfter = this.readEditor('eXeIdeviceTextAfter');
         this.afterElement = this.textAfter
             ? `<div class="exe-sortableList-textAfter">${this.textAfter}</div>`
             : '';

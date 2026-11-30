@@ -181,6 +181,83 @@ describe('scrambled-list iDevice', () => {
     });
   });
 
+  // Saving can come before TinyMCE has rendered the instructions editor.
+  describe('save before the rich-text editors are ready', () => {
+    let previousEdition;
+
+    beforeEach(() => {
+      previousEdition = global.$exeDevicesEdition;
+      global.$exeDevicesEdition = {
+        ...previousEdition,
+        iDevice: {
+          ...previousEdition.iDevice,
+          gamification: {
+            ...previousEdition.iDevice.gamification,
+            progressBar: { getValues: vi.fn(() => ({ evaluation: false, evaluationID: '' })) },
+            passScore: { getValues: vi.fn(() => ({ passScoreMode: 'global', passScoreCustom: 5 })) },
+            scorm: { getValues: vi.fn(() => ({ isScorm: 0, textButtonScorm: '', repeatActivity: true, weighted: 100 })) },
+          },
+        },
+      };
+      document.body.innerHTML = `
+        <div id="editor">
+          <div id="sortableListFormList"><input value="One"><input value="Two"><input value="Three"></div>
+          <input id="sortableListButtonText" value="Check">
+          <input id="sortableListRightText" value="Right">
+          <input id="sortableListWrongText" value="Wrong">
+          <textarea id="eXeGameInstructions">Order them</textarea>
+          <textarea id="eXeIdeviceTextAfter">After</textarea>
+        </div>`;
+      $exeDevice.ideviceBody = document.getElementById('editor');
+    });
+
+    afterEach(() => {
+      global.$exeDevicesEdition = previousEdition;
+      vi.restoreAllMocks();
+      document.body.innerHTML = '';
+    });
+
+    it('reads the textareas while TinyMCE has not registered the editors', () => {
+      // The instructions used to be saved empty.
+      vi.spyOn(tinyMCE, 'get').mockReturnValue(null);
+
+      expect($exeDevice.save()).toMatchObject({
+        instructions: 'Order them',
+        textAfter: 'After',
+        options: ['One', 'Two', 'Three'],
+      });
+    });
+
+    it('reads the textareas while the editors are registered but not rendered', () => {
+      // An editor not rendered yet has no container: marking it used to throw.
+      vi.spyOn(tinyMCE, 'get').mockReturnValue({
+        initialized: false,
+        getContainer: () => null,
+        getContent: () => {
+          throw new Error('not rendered');
+        },
+      });
+
+      expect($exeDevice.save()).toMatchObject({ instructions: 'Order them', textAfter: 'After' });
+    });
+
+    it('reads a rendered editor and marks its container when it is empty', () => {
+      const containers = {};
+      vi.spyOn(tinyMCE, 'get').mockImplementation(id => {
+        containers[id] = document.createElement('div');
+        return {
+          initialized: true,
+          getContainer: () => containers[id],
+          getContent: () => (id === 'eXeGameInstructions' ? '<p>Order</p>' : ''),
+        };
+      });
+
+      expect($exeDevice.save()).toMatchObject({ instructions: '<p>Order</p>', textAfter: '' });
+      expect(containers.eXeGameInstructions.classList.contains('empty')).toBe(false);
+      expect(containers.eXeIdeviceTextAfter.classList.contains('empty')).toBe(true);
+    });
+  });
+
     /**
      * The pass-score control is a shared block in common_edition.js, exercised
      * by its own tests. What is specific to this iDevice -- and what silently
