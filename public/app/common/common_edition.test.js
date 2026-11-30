@@ -197,9 +197,10 @@ describe('common_edition.js', () => {
       });
 
       it('returns the content of an element read as text with its tags', () => {
-        // A browser reads script, textarea, title, xmp, iframe, noembed and noframes the same
-        // way (see the docstring); happy-dom only style.
+        // A browser reads textarea, title, xmp, iframe, noembed and noframes the same way too (see
+        // the docstring); happy-dom only style and script.
         expect(removeTags('<style><b>x</b></style>')).toBe('<b>x</b>');
+        expect(removeTags('<script><b>x</b></script>')).toBe('<b>x</b>');
       });
     });
 
