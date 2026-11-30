@@ -1182,7 +1182,9 @@ describe('004_fix_user_foreign_keys migration', () => {
             it('up() propagates failures outside the tolerated foreign key drop and stops', async () => {
                 const { recorder, executed } = recordingDb('mysql', [/ADD COLUMN owner_id/]);
 
-                await expect(up(recorder)).rejects.toThrow('simulated failure: ALTER TABLE users_preferences ADD COLUMN');
+                await expect(up(recorder)).rejects.toThrow(
+                    'simulated failure: ALTER TABLE users_preferences ADD COLUMN',
+                );
 
                 expect(executed).toHaveLength(3);
                 expect(executed.some(statement => statement.startsWith('UPDATE'))).toBe(false);
@@ -1301,4 +1303,3 @@ describe('004_fix_user_foreign_keys migration', () => {
         });
     });
 });
-
