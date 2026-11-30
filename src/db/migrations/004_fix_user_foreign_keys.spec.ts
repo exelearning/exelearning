@@ -7,8 +7,18 @@
  * 3. app_settings.updated_by - Add FK with ON DELETE SET NULL
  */
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { Kysely, sql } from 'kysely';
+import {
+    Kysely,
+    MysqlAdapter,
+    MysqlIntrospector,
+    MysqlQueryCompiler,
+    PostgresAdapter,
+    PostgresIntrospector,
+    PostgresQueryCompiler,
+    sql,
+} from 'kysely';
 import { BunSqliteDialect } from 'kysely-bun-worker/normal';
+import type { DbDialect } from '../dialect';
 import { up, down, configure, resetDependencies } from './004_fix_user_foreign_keys';
 
 describe('004_fix_user_foreign_keys migration', () => {
@@ -1063,4 +1073,232 @@ describe('004_fix_user_foreign_keys migration', () => {
             expect(byAdmin2After?.updated_by).toBe(2); // Still valid
         });
     });
+
+    // ========================================================================
+    // GENERATED SQL PER DIALECT (recording driver, no real MySQL/PostgreSQL)
+    // ========================================================================
+
+    describe('generated SQL for server dialects', () => {
+        /**
+         * A Kysely that compiles with the real MySQL/PostgreSQL compiler and records each statement
+         * (whitespace-normalised) instead of sending it to a server. Statements matching `failOn` reject.
+         */
+        function recordingDb(dialect: 'mysql' | 'postgres', failOn: RegExp[] = []) {
+            const executed: string[] = [];
+            const recorder = new Kysely<any>({
+                dialect: {
+                    createAdapter: () => (dialect === 'mysql' ? new MysqlAdapter() : new PostgresAdapter()),
+                    createDriver: () => ({
+                        init: async () => {},
+                        acquireConnection: async () => ({
+                            executeQuery: async <R>(cq: { sql: string }) => {
+                                const statement = cq.sql.replace(/\s+/g, ' ').trim();
+                                executed.push(statement);
+                                if (failOn.some(pattern => pattern.test(statement))) {
+                                    throw new Error(`simulated failure: ${statement}`);
+                                }
+                                return { rows: [] as R[] };
+                            },
+                            streamQuery: () => {
+                                throw new Error('not used');
+                            },
+                        }),
+                        beginTransaction: async () => {},
+                        commitTransaction: async () => {},
+                        rollbackTransaction: async () => {},
+                        releaseConnection: async () => {},
+                        destroy: async () => {},
+                    }),
+                    createIntrospector: d =>
+                        dialect === 'mysql' ? new MysqlIntrospector(d) : new PostgresIntrospector(d),
+                    createQueryCompiler: () =>
+                        dialect === 'mysql' ? new MysqlQueryCompiler() : new PostgresQueryCompiler(),
+                },
+            });
+            return { recorder, executed };
+        }
+
+        const indexOf = (executed: string[], pattern: RegExp) => {
+            const index = executed.findIndex(statement => pattern.test(statement));
+            expect(index).toBeGreaterThanOrEqual(0);
+            return index;
+        };
+
+        describe('MySQL', () => {
+            beforeEach(() => {
+                configure({ getDialect: () => 'mysql' });
+            });
+
+            it('up() runs the MySQL statements in order', async () => {
+                const { recorder, executed } = recordingDb('mysql');
+
+                await up(recorder);
+
+                expect(executed).toEqual([
+                    'ALTER TABLE projects DROP FOREIGN KEY projects_ibfk_1',
+                    'ALTER TABLE projects ADD CONSTRAINT projects_owner_fk FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE',
+                    'ALTER TABLE users_preferences ADD COLUMN owner_id INTEGER',
+                    "UPDATE users_preferences SET owner_id = CAST(user_id AS UNSIGNED) WHERE user_id REGEXP '^[0-9]+$'",
+                    'DELETE FROM users_preferences WHERE owner_id IS NULL OR owner_id NOT IN (SELECT id FROM users)',
+                    'ALTER TABLE users_preferences MODIFY COLUMN owner_id INTEGER NOT NULL',
+                    'ALTER TABLE users_preferences DROP COLUMN user_id',
+                    'ALTER TABLE users_preferences ADD CONSTRAINT users_preferences_owner_fk FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE',
+                    'CREATE INDEX idx_users_preferences_owner_id ON users_preferences(owner_id)',
+                    'UPDATE app_settings SET updated_by = NULL WHERE updated_by IS NOT NULL AND updated_by NOT IN (SELECT id FROM users)',
+                    'ALTER TABLE app_settings ADD CONSTRAINT app_settings_updated_by_fk FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL',
+                ]);
+            });
+
+            it('up() continues when the legacy projects_ibfk_1 foreign key does not exist', async () => {
+                const { recorder, executed } = recordingDb('mysql', [/DROP FOREIGN KEY projects_ibfk_1/]);
+
+                await expect(up(recorder)).resolves.toBeUndefined();
+
+                expect(executed).toHaveLength(11);
+                expect(executed[1]).toContain('ADD CONSTRAINT projects_owner_fk');
+                expect(executed.at(-1)).toContain('ADD CONSTRAINT app_settings_updated_by_fk');
+            });
+
+            it('up() orphans preferences only after mapping numeric user ids, and before NOT NULL', async () => {
+                const { recorder, executed } = recordingDb('mysql');
+
+                await up(recorder);
+
+                const backfill = indexOf(executed, /^UPDATE users_preferences SET owner_id/);
+                const purge = indexOf(executed, /^DELETE FROM users_preferences/);
+                const notNull = indexOf(executed, /MODIFY COLUMN owner_id INTEGER NOT NULL/);
+                const dropUserId = indexOf(executed, /DROP COLUMN user_id/);
+                const fk = indexOf(executed, /ADD CONSTRAINT users_preferences_owner_fk/);
+                expect(backfill).toBeLessThan(purge);
+                expect(purge).toBeLessThan(notNull);
+                expect(notNull).toBeLessThan(dropUserId);
+                expect(dropUserId).toBeLessThan(fk);
+                // Dangling updated_by values must be cleared before the FK is added, or the ALTER fails.
+                expect(indexOf(executed, /^UPDATE app_settings SET updated_by = NULL/)).toBeLessThan(
+                    indexOf(executed, /ADD CONSTRAINT app_settings_updated_by_fk/),
+                );
+            });
+
+            it('up() propagates failures outside the tolerated foreign key drop and stops', async () => {
+                const { recorder, executed } = recordingDb('mysql', [/ADD COLUMN owner_id/]);
+
+                await expect(up(recorder)).rejects.toThrow('simulated failure: ALTER TABLE users_preferences ADD COLUMN');
+
+                expect(executed).toHaveLength(3);
+                expect(executed.some(statement => statement.startsWith('UPDATE'))).toBe(false);
+            });
+
+            it('down() restores user_id, drops the new constraints and re-adds the non-cascading FK', async () => {
+                const { recorder, executed } = recordingDb('mysql');
+
+                await down(recorder);
+
+                expect(executed).toEqual([
+                    'ALTER TABLE app_settings DROP FOREIGN KEY app_settings_updated_by_fk',
+                    'ALTER TABLE users_preferences ADD COLUMN user_id VARCHAR(255)',
+                    'UPDATE users_preferences SET user_id = CAST(owner_id AS CHAR)',
+                    'ALTER TABLE users_preferences MODIFY COLUMN user_id VARCHAR(255) NOT NULL',
+                    'ALTER TABLE users_preferences DROP FOREIGN KEY users_preferences_owner_fk',
+                    'DROP INDEX idx_users_preferences_owner_id ON users_preferences',
+                    'ALTER TABLE users_preferences DROP COLUMN owner_id',
+                    'ALTER TABLE projects DROP FOREIGN KEY projects_owner_fk',
+                    'ALTER TABLE projects ADD CONSTRAINT projects_ibfk_1 FOREIGN KEY (owner_id) REFERENCES users(id)',
+                ]);
+                expect(executed.at(-1)).not.toContain('CASCADE');
+            });
+
+            it('down() continues when projects_owner_fk does not exist', async () => {
+                const { recorder, executed } = recordingDb('mysql', [/DROP FOREIGN KEY projects_owner_fk/]);
+
+                await expect(down(recorder)).resolves.toBeUndefined();
+
+                expect(executed.at(-1)).toBe(
+                    'ALTER TABLE projects ADD CONSTRAINT projects_ibfk_1 FOREIGN KEY (owner_id) REFERENCES users(id)',
+                );
+            });
+
+            it('down() propagates a failure to drop the app_settings FK without touching other tables', async () => {
+                const { recorder, executed } = recordingDb('mysql', [/DROP FOREIGN KEY app_settings_updated_by_fk/]);
+
+                await expect(down(recorder)).rejects.toThrow('simulated failure');
+
+                expect(executed).toEqual(['ALTER TABLE app_settings DROP FOREIGN KEY app_settings_updated_by_fk']);
+            });
+        });
+
+        describe('PostgreSQL', () => {
+            beforeEach(() => {
+                configure({ getDialect: () => 'postgres' });
+            });
+
+            it('up() runs the PostgreSQL statements in order', async () => {
+                const { recorder, executed } = recordingDb('postgres');
+
+                await up(recorder);
+
+                expect(executed).toEqual([
+                    'ALTER TABLE projects DROP CONSTRAINT IF EXISTS projects_owner_id_fkey',
+                    'ALTER TABLE projects ADD CONSTRAINT projects_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE',
+                    'ALTER TABLE users_preferences ADD COLUMN owner_id INTEGER',
+                    "UPDATE users_preferences SET owner_id = CAST(user_id AS INTEGER) WHERE user_id ~ '^[0-9]+$'",
+                    'DELETE FROM users_preferences WHERE owner_id IS NULL OR owner_id NOT IN (SELECT id FROM users)',
+                    'ALTER TABLE users_preferences ALTER COLUMN owner_id SET NOT NULL',
+                    'ALTER TABLE users_preferences DROP COLUMN user_id',
+                    'ALTER TABLE users_preferences ADD CONSTRAINT users_preferences_owner_fk FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE',
+                    'CREATE INDEX idx_users_preferences_owner_id ON users_preferences(owner_id)',
+                    'UPDATE app_settings SET updated_by = NULL WHERE updated_by IS NOT NULL AND updated_by NOT IN (SELECT id FROM users)',
+                    'ALTER TABLE app_settings ADD CONSTRAINT app_settings_updated_by_fk FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL',
+                ]);
+            });
+
+            it('up() does not swallow errors (PostgreSQL relies on IF EXISTS instead of try/catch)', async () => {
+                const { recorder, executed } = recordingDb('postgres', [/DROP CONSTRAINT IF EXISTS/]);
+
+                await expect(up(recorder)).rejects.toThrow('simulated failure');
+
+                expect(executed).toHaveLength(1);
+            });
+
+            it('down() reverts every change and re-adds the non-cascading FK', async () => {
+                const { recorder, executed } = recordingDb('postgres');
+
+                await down(recorder);
+
+                expect(executed).toEqual([
+                    'ALTER TABLE app_settings DROP CONSTRAINT app_settings_updated_by_fk',
+                    'ALTER TABLE users_preferences ADD COLUMN user_id VARCHAR(255)',
+                    'UPDATE users_preferences SET user_id = CAST(owner_id AS VARCHAR)',
+                    'ALTER TABLE users_preferences ALTER COLUMN user_id SET NOT NULL',
+                    'ALTER TABLE users_preferences DROP CONSTRAINT users_preferences_owner_fk',
+                    'DROP INDEX idx_users_preferences_owner_id',
+                    'ALTER TABLE users_preferences DROP COLUMN owner_id',
+                    'ALTER TABLE projects DROP CONSTRAINT IF EXISTS projects_owner_id_fkey',
+                    'ALTER TABLE projects ADD CONSTRAINT projects_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES users(id)',
+                ]);
+                expect(executed.at(-1)).not.toContain('CASCADE');
+            });
+
+            it('down() stops at the first failing statement', async () => {
+                const { recorder, executed } = recordingDb('postgres', [/^DROP INDEX/]);
+
+                await expect(down(recorder)).rejects.toThrow('simulated failure: DROP INDEX');
+
+                expect(executed).toHaveLength(6);
+                expect(executed.some(statement => statement.includes('DROP COLUMN owner_id'))).toBe(false);
+            });
+        });
+
+        describe('unsupported dialect', () => {
+            it('up() and down() run no statements', async () => {
+                configure({ getDialect: () => 'oracle' as unknown as DbDialect });
+                const { recorder, executed } = recordingDb('postgres');
+
+                await up(recorder);
+                await down(recorder);
+
+                expect(executed).toEqual([]);
+            });
+        });
+    });
 });
+
