@@ -2743,8 +2743,10 @@ var $exeDevice = {
     },
 
     importMoodle(xmlString) {
-        const xmlDoc = $.parseXML(xmlString),
-            $xml = $(xmlDoc);
+        const xmlDoc = $exeDevicesEdition.iDevice.common.readImportedXml(xmlString);
+        // null: the author was already told the file cannot be read.
+        if (!xmlDoc) return null;
+        const $xml = $(xmlDoc);
         if ($xml.find('GLOSSARY').length > 0) {
             return $exeDevice.importGlosary(xmlString);
         } else if ($xml.find('quiz').length > 0) {
@@ -2938,6 +2940,7 @@ var $exeDevice = {
             filetype.match('text/xml')
         ) {
             questions = $exeDevice.importMoodle(content);
+            if (questions === null) return;
         }
         if (questions && questions.length > 0) {
             $exeDevice.temas[$exeDevice.activeTema] = questions;

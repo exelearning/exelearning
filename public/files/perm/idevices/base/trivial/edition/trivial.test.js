@@ -548,6 +548,24 @@ describe('trivial Moodle import', () => {
     // happy-dom keeps the attributes of the unclosed tag as text; a browser drops them. Neither opens a tag.
     expect(question.quextion).not.toMatch(/<[A-Za-z/!?]/);
   });
+
+  it.each([
+      ['a broken file', '<quiz><question></quiz>', 'alert'],
+      ['a well-formed file that is neither a quiz nor a glossary', '<rss><channel/></rss>', 'showMessage'],
+  ])('says once that the format is wrong for %s', (_kind, xml, told) => {
+      global.$exeDevice = undefined;
+      const device = global.loadIdevice(join(__dirname, 'trivial.js'));
+      const alert = vi.spyOn(eXe.app, 'alert').mockImplementation(() => {});
+      const showMessage = vi.spyOn(device, 'showMessage').mockImplementation(() => {});
+
+      expect(() => device.gameAdd(xml, 'text/xml')).not.toThrow();
+
+      const calls = { alert: alert.mock.calls, showMessage: showMessage.mock.calls };
+      expect(calls[told]).toEqual([['Sorry, wrong file format']]);
+      expect(alert.mock.calls.length + showMessage.mock.calls.length).toBe(1);
+      alert.mockRestore();
+      showMessage.mockRestore();
+  });
 });
 
 describe('trivial text import', () => {

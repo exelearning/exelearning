@@ -417,6 +417,22 @@ var $exeDevicesEdition = {
                 const sanitizer = window.SanitizeHtml && window.SanitizeHtml.sanitizeCollaborativeHtml;
                 if (typeof sanitizer === 'function') return sanitizer(text);
                 return common.escapeTags(common.removeTags(text));
+            },
+            /**
+             * An imported Moodle file read as XML, or null after telling the
+             * author the file cannot be read. $.parseXML throws on XML that is
+             * not well formed, which ended an import with no message.
+             *
+             * @param {*} xmlString
+             * @returns {XMLDocument|null}
+             */
+            readImportedXml: function (xmlString) {
+                const doc = new DOMParser().parseFromString(xmlString == null ? '' : String(xmlString), 'text/xml');
+                if (doc.getElementsByTagName('parsererror').length > 0) {
+                    eXe.app.alert(_('Sorry, wrong file format'));
+                    return null;
+                }
+                return doc;
             }
         },
         // Gamification

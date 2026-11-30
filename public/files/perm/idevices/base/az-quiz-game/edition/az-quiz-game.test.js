@@ -1037,6 +1037,18 @@ describe('az-quiz-game save', () => {
       expect(word.definition).toBe('Less &lt;b> than');
     });
 
+    it.each([
+      ['a broken file', '<quiz><question></quiz>'],
+      ['a well-formed file that is neither a quiz nor a glossary', '<rss><channel/></rss>'],
+    ])('says the format is wrong for %s, without throwing', (_kind, xml) => {
+      const alert = vi.spyOn(eXe.app, 'alert').mockImplementation(() => {});
+
+      expect(() => device.importMoodle(xml)).not.toThrow();
+
+      expect(alert).toHaveBeenCalledWith('Sorry, wrong file format');
+      alert.mockRestore();
+    });
+
     it('saves a Moodle answer with a "<" that opens no tag', () => {
       device.importCuestionaryXML(`<quiz><question type="shortanswer">
         <questiontext format="html"><text>Less than</text></questiontext>

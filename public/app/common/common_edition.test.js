@@ -500,6 +500,35 @@ describe('common_edition.js', () => {
         expect(sanitizeImportedHtml(undefined)).toBe('');
       });
     });
+
+    describe('readImportedXml', () => {
+      const { readImportedXml } = globalThis.$exeDevicesEdition.iDevice.common;
+      let alert;
+
+      beforeEach(() => {
+        alert = vi.spyOn(eXe.app, 'alert').mockImplementation(() => {});
+      });
+
+      afterEach(() => {
+        alert.mockRestore();
+      });
+
+      it('reads a well-formed file and says nothing', () => {
+        const doc = readImportedXml('<quiz><question type="truefalse"/></quiz>');
+
+        expect(doc.querySelector('question').getAttribute('type')).toBe('truefalse');
+        expect(alert).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['a broken file', '<quiz><question></quiz>'],
+        ['an HTML entity XML does not define', '<quiz><text>a&nbsp;b</text></quiz>'],
+        ['nothing', undefined],
+      ])('returns null for %s and says the format is wrong, where $.parseXML threw', (_kind, xml) => {
+        expect(readImportedXml(xml)).toBeNull();
+        expect(alert).toHaveBeenCalledWith('Sorry, wrong file format');
+      });
+    });
   });
 
   describe('gamification', () => {

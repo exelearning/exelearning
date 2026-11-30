@@ -101,6 +101,20 @@ describe('relate iDevice', () => {
         });
     });
 
+    describe('XML files that are not Moodle files', () => {
+        it.each([
+            ['a broken file', '<quiz><question></quiz>'],
+            ['a well-formed file that is neither a quiz nor a glossary', '<rss><channel/></rss>'],
+        ])('says the format is wrong for %s, without throwing', (_kind, xml) => {
+            const alert = vi.spyOn(eXe.app, 'alert').mockImplementation(() => {});
+
+            expect(() => $exeDevice.importMoodle(xml)).not.toThrow();
+
+            expect(alert).toHaveBeenCalledWith('Sorry, wrong file format');
+            alert.mockRestore();
+        });
+    });
+
     describe('edition lifecycle', () => {
         let savedGamification;
         let savedMedia;

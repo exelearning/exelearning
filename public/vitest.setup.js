@@ -1427,7 +1427,7 @@ global.$exeDevices = {
 function readCommonEditionTextMethods() {
   const file = 'app/common/common_edition.js';
   const source = readFileSync(join(__vitest_setup_dirname, file), 'utf8');
-  const methods = ['removeTags', 'escapeTags', 'protectImportedLatex', 'sanitizeImportedHtml'].map(name => {
+  const methods = ['removeTags', 'escapeTags', 'protectImportedLatex', 'sanitizeImportedHtml', 'readImportedXml'].map(name => {
     const start = source.indexOf(`${name}: function (`);
     if (start === -1) {
       throw new Error(`vitest.setup: ${name} not found in ${file}`);

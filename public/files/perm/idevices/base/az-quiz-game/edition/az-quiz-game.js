@@ -1153,13 +1153,16 @@ var $exeDevice = {
     },
 
     importMoodle: function (xmlString) {
-        const xmlDoc = $.parseXML(xmlString),
-            $xml = $(xmlDoc);
+        const xmlDoc = $exeDevicesEdition.iDevice.common.readImportedXml(xmlString);
+        if (!xmlDoc) return false;
+        const $xml = $(xmlDoc);
         if ($xml.find('GLOSSARY').length > 0) {
             return $exeDevice.importGlosary(xmlString);
         } else if ($xml.find('quiz').length > 0) {
             return $exeDevice.importCuestionaryXML(xmlString);
         }
+        // Well formed, but neither a Moodle quiz nor a glossary.
+        eXe.app.alert(_('Sorry, wrong file format'));
         return false;
     },
 
