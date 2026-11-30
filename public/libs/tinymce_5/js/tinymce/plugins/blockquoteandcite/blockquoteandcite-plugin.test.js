@@ -376,3 +376,62 @@ describe('blockquoteandcite plugin - formatting and content preservation', () =>
         expect(bq.querySelector('cite')?.getAttribute('data-x')).toBeNull();
     });
 });
+
+describe('blockquoteandcite plugin - authorship handling (review #2827)', () => {
+    afterEach(() => {
+        document.body.innerHTML = '';
+    });
+
+    it('reads and updates only the direct-child authorship cite, not an inline <cite> in the body', () => {
+        const editor = makeEditor(
+            '<blockquote class="exe-quote-cite">' +
+                '<p>A reference to <cite>Don Quixote</cite>.</p>' +
+                '<cite>Miguel de Cervantes</cite>' +
+                '</blockquote>',
+        );
+        const p = editor.container.querySelector('p');
+        const win = openQuoteAt(editor, p);
+
+        // The authorship comes from the direct-child cite, not the inline one.
+        expect(win.config.initialData.author).toBe('Miguel de Cervantes');
+
+        submitDialog(win, { author: 'Cervantes' });
+
+        const bq = editor.container.querySelector('blockquote.exe-quote-cite');
+        // The inline cite inside the paragraph is left untouched.
+        expect(bq.querySelector('p cite')?.textContent).toBe('Don Quixote');
+        // Only the authorship (direct-child cite) changed.
+        const directCites = Array.from(bq.children).filter((n) => n.nodeName === 'CITE');
+        expect(directCites).toHaveLength(1);
+        expect(directCites[0].textContent).toBe('Cervantes');
+    });
+
+    it('treats HTML-like authorship as plain text when creating a quote', () => {
+        const editor = makeEditor('<p id="here">x</p>');
+        const p = editor.container.querySelector('#here');
+        const win = openQuoteAt(editor, p);
+
+        submitDialog(win, { blockquote: 'Body', author: '<b>hack</b>' });
+
+        const bq = editor.container.querySelector('blockquote.exe-quote-cite');
+        const cite = Array.from(bq.children).find((n) => n.nodeName === 'CITE');
+        expect(cite).toBeTruthy();
+        expect(cite.querySelector('b')).toBeNull();
+        expect(cite.textContent).toBe('<b>hack</b>');
+    });
+
+    it('treats HTML-like authorship as plain text when updating a quote', () => {
+        const editor = makeEditor(
+            '<blockquote class="exe-quote-cite"><p>Body</p><cite>Author A</cite></blockquote>',
+        );
+        const p = editor.container.querySelector('p');
+        const win = openQuoteAt(editor, p);
+
+        submitDialog(win, { author: '<b>hack</b>' });
+
+        const bq = editor.container.querySelector('blockquote.exe-quote-cite');
+        const cite = Array.from(bq.children).find((n) => n.nodeName === 'CITE');
+        expect(cite.querySelector('b')).toBeNull();
+        expect(cite.textContent).toBe('<b>hack</b>');
+    });
+});
