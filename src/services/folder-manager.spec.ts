@@ -1486,13 +1486,7 @@ describe('Folder Manager Service', () => {
             ]);
         });
 
-        // TODO: extractZipAsset derives each asset's virtual folder_path from
-        // path.dirname(entryPath) without normalizing or validating it with
-        // isValidFolderPath. An entry like 'foo/../bar.txt' passes the Zip Slip
-        // check (it normalizes to 'bar.txt') but is stored with folder_path
-        // 'out/foo/..', which every other folder operation rejects as invalid,
-        // so that virtual folder cannot be renamed, moved or deleted.
-        it.skip('extractZipAsset stores only valid folder paths for entries with dot segments', async () => {
+        it('extractZipAsset stores only valid folder paths for entries with dot segments', async () => {
             const { id } = await seedZipAsset({ 'foo/../bar.txt': text('bar') });
 
             const result = await service.extractZipAsset(testProjectId, testProjectUuid, id, 'out');
@@ -1504,6 +1498,67 @@ describe('Folder Manager Service', () => {
             for (const folder of result.folders) {
                 expect(service.isValidFolderPath(folder)).toBe(true);
             }
+        });
+
+        it('extractZipAsset resolves dot segments and repeated slashes into canonical, manageable folders', async () => {
+            const { id } = await seedZipAsset({
+                'foo/../bar.txt': text('bar'),
+                'a/./b//c.txt': text('c'),
+                'x/y/../z.txt': text('z'),
+            });
+
+            const result = await service.extractZipAsset(testProjectId, testProjectUuid, id, 'out');
+
+            expect(result.success).toBe(true);
+            const byName = Object.fromEntries(result.assets.map(a => [a.filename, a.folder_path]));
+            expect(byName).toEqual({ 'bar.txt': 'out', 'c.txt': 'out/a/b', 'z.txt': 'out/x' });
+            expect(result.folders).toEqual(['out/a', 'out/a/b', 'out/x']);
+            expect(await service.renameFolder(testProjectId, 'out/a', 'out/renamed')).toEqual({
+                success: true,
+                affectedCount: 1,
+            });
+            expect(await assetQueries.findAssetByPath(db, testProjectId, 'out/renamed/b', 'c.txt')).toBeDefined();
+        });
+
+        it('extractZipAsset resolves dot segments at the project root when no target folder is given', async () => {
+            const { id } = await seedZipAsset({ 'foo/../bar.txt': text('bar'), 'p/q/../r.txt': text('r') });
+
+            const result = await service.extractZipAsset(testProjectId, testProjectUuid, id, '');
+
+            expect(result.success).toBe(true);
+            const byName = Object.fromEntries(result.assets.map(a => [a.filename, a.folder_path]));
+            expect(byName).toEqual({ 'bar.txt': '', 'r.txt': 'p' });
+            expect(result.folders).toEqual(['p']);
+        });
+
+        it('extractZipAsset skips entries in folders the folder operations reject and keeps the rest', async () => {
+            const { id } = await seedZipAsset({
+                '.git/config': text('hidden folder'),
+                'CON/x.txt': text('reserved name'),
+                'trailing./y.txt': text('trailing dot'),
+                'ok/fine.txt': text('ok'),
+            });
+
+            const result = await service.extractZipAsset(testProjectId, testProjectUuid, id, 'out');
+
+            expect(result.success).toBe(true);
+            expect(result.assets.map(a => `${a.folder_path}/${a.filename}`)).toEqual(['out/ok/fine.txt']);
+            expect(result.folders).toEqual(['out/ok']);
+            expect(await service.folderExists(testProjectId, 'out/.git')).toBe(false);
+        });
+
+        it('extractZipAsset still rejects entries whose dot segments escape the extraction root', async () => {
+            const { id } = await seedZipAsset({ 'ok.txt': text('ok'), 'foo/../../escape.txt': text('x') });
+
+            const result = await service.extractZipAsset(testProjectId, testProjectUuid, id, 'out');
+
+            expect(result).toEqual({
+                success: false,
+                error: 'Security error: invalid file paths detected',
+                extractedCount: 0,
+                folders: [],
+                assets: [],
+            });
         });
     });
 });

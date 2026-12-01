@@ -585,8 +585,11 @@ export function createFolderManagerService(deps: FolderManagerDeps = {}): Folder
                 continue;
             }
 
-            // Calculate folder path within target
-            const dirname = path.dirname(entryPath);
+            // Calculate folder path within target. ZIP entry names always use
+            // '/', so '.' and '..' segments (and repeated slashes) are resolved
+            // with POSIX semantics; the Zip Slip check above already rejected
+            // any entry that would escape the extraction root.
+            const dirname = path.posix.dirname(path.posix.normalize(entryPath));
             const entryFilename = path.basename(entryPath);
 
             // Skip hidden files
@@ -597,6 +600,13 @@ export function createFolderManagerService(deps: FolderManagerDeps = {}): Folder
             // Build the full folder path
             const assetFolderPath =
                 dirname === '.' ? targetFolder : targetFolder ? `${targetFolder}/${dirname}` : dirname;
+
+            // Store only folder paths the other folder operations accept, so the
+            // extracted folder can later be renamed, moved or deleted. Entries in
+            // hidden or otherwise invalid folders (e.g. '.git/', 'CON/') are skipped.
+            if (!isValidFolderPath(assetFolderPath)) {
+                continue;
+            }
 
             // Track folders
             if (dirname !== '.') {
