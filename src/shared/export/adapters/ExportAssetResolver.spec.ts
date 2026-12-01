@@ -308,10 +308,34 @@ describe('ExportAssetResolver', () => {
             );
         });
 
-        it.skip('should resolve quoted root-relative /files/tmp/ paths to relative package paths', () => {
+        it('should resolve quoted root-relative /files/tmp/ paths to relative package paths', () => {
             const resolver = new ExportAssetResolver();
             expect(resolver.processHtml('<img src="/files/tmp/session/uuid/f.jpg">')).toBe(
                 '<img src="content/resources/uuid/f.jpg">',
+            );
+        });
+
+        it('should resolve root-relative /files/tmp/ paths in single-quoted, unquoted and CSS url() values', () => {
+            const resolver = new ExportAssetResolver({ basePath: '../' });
+            expect(resolver.processHtml("<img src='/files/tmp/2025/01/16/sess/uuid/f.jpg'>")).toBe(
+                "<img src='../content/resources/uuid/f.jpg'>",
+            );
+            expect(resolver.processHtml('<img src=/files/tmp/s/uuid/f.jpg alt="x">')).toBe(
+                '<img src=../content/resources/uuid/f.jpg alt="x">',
+            );
+            expect(resolver.processHtml('<div style="background:url(/files/tmp/s/uuid/bg.png)"></div>')).toBe(
+                '<div style="background:url(../content/resources/uuid/bg.png)"></div>',
+            );
+            expect(resolver.processHtml('<img srcset="/files/tmp/s/u1/a.png 1x,/files/tmp/s/u2/b.png 2x">')).toBe(
+                '<img srcset="../content/resources/u1/a.png 1x,../content/resources/u2/b.png 2x">',
+            );
+            expect(resolver.processHtml('/files/tmp/s/uuid/f.jpg')).toBe('../content/resources/uuid/f.jpg');
+        });
+
+        it('should keep the slash before files/tmp when it is part of a longer URL', () => {
+            const resolver = new ExportAssetResolver();
+            expect(resolver.processHtml('<img src="http://host/files/tmp/s/uuid/f.jpg">')).toBe(
+                '<img src="http://host/content/resources/uuid/f.jpg">',
             );
         });
     });

@@ -83,13 +83,20 @@ export class ExportAssetResolver implements AssetResolver {
         });
 
         // Fix files/tmp/<temp dirs>/<uuid>/<file> paths (from server temp paths), keeping <uuid>/<file>.
-        // No segment may cross a quote or whitespace, so the match never runs into later markup.
-        result = result.replace(/files\/tmp\/[^"'\s]+\/([^"'\s/]+\/[^"'\s]+)/g, (_match, relativePath) => {
-            if (relativePath.startsWith('blob:') || relativePath.startsWith('data:')) {
-                return _match;
-            }
-            return `${this.basePath}${this.resourceDir}/${relativePath}`;
-        });
+        // No segment may cross a quote or whitespace, so the match never runs into later markup. A
+        // root-relative "/files/tmp/..." that starts a URL value becomes a relative package path too;
+        // a "/" inside a longer URL (e.g. "http://host/files/tmp/...") is kept.
+        result = result.replace(
+            /(\/?)files\/tmp\/[^"'\s]+\/([^"'\s/]+\/[^"'\s]+)/g,
+            (_match, leadingSlash: string, relativePath: string, offset: number, source: string) => {
+                if (relativePath.startsWith('blob:') || relativePath.startsWith('data:')) {
+                    return _match;
+                }
+                const startsUrlValue = offset === 0 || /["'(=,\s]/.test(source[offset - 1]);
+                const prefix = leadingSlash && !startsUrlValue ? leadingSlash : '';
+                return `${prefix}${this.basePath}${this.resourceDir}/${relativePath}`;
+            },
+        );
 
         // Fix relative paths that start with /files/
         result = result.replace(/["']\/files\/tmp\/[^"']+\/([^"']+)["']/g, (_match, path) => {
