@@ -161,8 +161,10 @@ function sortXlfContent(content: string, referenceOrder: string[]): string {
         }
     }
 
-    // Replace the body content between <body> and </body>
-    return content.replace(/<body>([\s\S]*?)<\/body>/, `<body>${orderedBlocks.join('')}\n    </body>`);
+    // Replace the body content between <body> and </body>. The replacement is returned
+    // from a function so `$` sequences inside translations ($$, $&, $1...) stay literal.
+    const newBody = `<body>${orderedBlocks.join('')}\n    </body>`;
+    return content.replace(/<body>([\s\S]*?)<\/body>/, () => newBody);
 }
 
 export async function execute(

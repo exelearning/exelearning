@@ -647,12 +647,7 @@ describe('Translations Sort Command', () => {
             expect(logs).toContain('Sorted: messages.es.xlf');
         });
 
-        // TODO: sortXlfContent passes the joined blocks as a *string* replacement to
-        // String.prototype.replace, so `$$`, `$&`, `$'`, `` $` `` and `$1` inside any
-        // source/target are interpreted as replacement patterns and corrupt the file
-        // (e.g. "$$5" becomes "$5", "$&" expands to the whole old <body>). Fix by using a
-        // replacer function: content.replace(re, () => `<body>...`).
-        it.skip('should preserve dollar sequences in targets verbatim', async () => {
+        it('should preserve dollar sequences in targets verbatim', async () => {
             const tricky = 'Pay $$5 or $& or $1';
             await fs.writeFile(
                 esPath(),
@@ -672,10 +667,6 @@ describe('Translations Sort Command', () => {
             expect(sorted.match(/<trans-unit /g)?.length).toBe(3);
         });
 
-        // TODO: parseTransUnitBlocks only matches a <trans-unit> preceded by a newline, but
-        // sortXlfContent replaces the whole <body>. A unit written on the same line as
-        // <body> (e.g. a minified or hand-edited file) is therefore silently deleted, and
-        // the post-sort verification only re-reads messages.en.xlf, so it is not caught.
         it.skip('should not drop a trans-unit that shares a line with <body>', async () => {
             const sameLine =
                 `<?xml version="1.0" encoding="utf-8"?>\n<xliff version="1.2">\n  <file target-language="es">\n` +
