@@ -1300,13 +1300,7 @@ describe('Folder Manager Service', () => {
             await fs.remove(path.join(tempDir, 'assets', getAssetShard(testProjectUuid)));
         });
 
-        // TODO: duplicateAsset creates the destination <clientId> directory with
-        // ensureDir before fs.copy; when the copy then fails (missing source),
-        // the catch block returns without removing that directory, so every
-        // failed duplicate leaves an empty orphan directory under
-        // assets/<shard>/<projectUuid>/. The database-failure path already
-        // cleans up (fs.remove(dirname)); the copy-failure path should too.
-        it.skip('duplicateAsset leaves no empty directory behind when the copy fails', async () => {
+        it('duplicateAsset leaves no empty directory behind when the copy fails', async () => {
             const original = await assetQueries.createAsset(db, {
                 project_id: testProjectId,
                 filename: 'gone.txt',
@@ -1321,6 +1315,33 @@ describe('Folder Manager Service', () => {
             expect(result.success).toBe(false);
             const leftovers = (await fs.pathExists(projectShardDir)) ? await fs.readdir(projectShardDir) : [];
             expect(leftovers).toEqual([]);
+        });
+
+        it('duplicateAsset still reports the copy failure when removing the new directory also fails', async () => {
+            const original = await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'gone.txt',
+                storage_path: `assets/${getAssetShard(testProjectUuid)}/${testProjectUuid}/gone-client/gone.txt`,
+                folder_path: '',
+            });
+            const removed: string[] = [];
+            const failingService = serviceWith({
+                fs: {
+                    ...fs,
+                    remove: async (target: string) => {
+                        removed.push(target);
+                        throw new Error('EBUSY: resource busy');
+                    },
+                } as typeof fs,
+            });
+
+            const result = await failingService.duplicateAsset(testProjectId, testProjectUuid, original.id);
+
+            expect(result.success).toBe(false);
+            expect(result.error).toStartWith('Failed to copy file:');
+            expect(removed).toHaveLength(1);
+            expect(path.basename(path.dirname(removed[0]))).toBe(testProjectUuid);
+            await fs.remove(removed[0]);
         });
 
         it('extractZipAsset refuses an asset from another project', async () => {

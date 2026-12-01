@@ -414,7 +414,7 @@ export function createFolderManagerService(deps: FolderManagerDeps = {}): Folder
         const originalFilePath = original.storage_path ? tryResolveAssetStoragePath(original.storage_path) : null;
 
         let newStoragePath: string;
-        let newFilePath: string;
+        let newFilePath: string | undefined;
         try {
             if (!originalFilePath) {
                 throw new Error('source storage path is not resolvable');
@@ -424,6 +424,11 @@ export function createFolderManagerService(deps: FolderManagerDeps = {}): Folder
             await fs.ensureDir(path.dirname(newFilePath));
             await fs.copy(originalFilePath, newFilePath);
         } catch (err) {
+            // The <clientId> directory is new and owned by this duplicate, so
+            // removing it after a failed copy leaves no empty orphan behind.
+            if (newFilePath) {
+                await fs.remove(path.dirname(newFilePath)).catch(() => {});
+            }
             return { success: false, error: `Failed to copy file: ${(err as Error).message}` };
         }
 
