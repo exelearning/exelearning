@@ -1597,6 +1597,20 @@ describe('PreviewPanelManager', () => {
       expect(manager._printResourceBlobUrls).toBeNull();
     });
 
+    it('keeps an HTML comment opener in the runtime from swallowing the closing script tag', () => {
+      // css-tree and parse5 put "<!--" in the bundle; a later "<script" would then hide the real </script>.
+      const runtime = 'window.cdo="<!--";window.tag=/<script/i;window.ExePrintPreview={};';
+      const files = { 'libs/exe_print/data.js': 'window.__exePrintPackage={};', 'libs/exe_print/runtime.js': runtime };
+      const result = manager._inlinePrintPreview('<html><body></body></html>', files);
+      expect(result).not.toContain('<!--');
+      expect(result).toContain('window.cdo="\\x3C!--";window.tag=/<script/i;');
+      const parsed = new DOMParser().parseFromString(result, 'text/html');
+      const scripts = [...parsed.querySelectorAll('script')].map(script => script.textContent);
+      expect(scripts).toHaveLength(2);
+      expect(scripts[1]).toBe('window.cdo="\\x3C!--";window.tag=/<script/i;window.ExePrintPreview={};');
+      expect(new Function(`${scripts[1]}; return window.cdo;`)()).toBe('<!--');
+    });
+
     it('leaves packages without printing alone', () => {
       expect(manager._inlinePrintPreview('<body>Unchanged</body>', {})).toBe('<body>Unchanged</body>');
       expect(URL.createObjectURL).not.toHaveBeenCalled();

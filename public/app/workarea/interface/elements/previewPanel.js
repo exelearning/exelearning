@@ -1238,7 +1238,12 @@ export default class PreviewPanelManager {
             this._printResourceBlobUrls.push(urls[path]);
         }
         const root = new URL('viewer/', document.baseURI).href;
-        const script = (content, attributes = '') => `<script${attributes}>${content.replace(/<\/script/gi, '<\\/script')}</script>`;
+        // Neither a closing tag nor an HTML comment opener may reach the parser: after "<!--", a later
+        // "<script" in the bundle keeps the real </script> from closing the element. \x3C is "<" in
+        // strings, templates and regular expressions alike.
+        const script = (content, attributes = '') => `<script${attributes}>${content
+            .replace(/<\/script/gi, '<\\/script')
+            .replace(/<!--/g, '\\x3C!--')}</script>`;
         const bootstrap = `<link rel="stylesheet" href="${urls['libs/exe_print/preview.css']}">` +
             script(data + '\nwindow.__exePrintResourceUrls=' + JSON.stringify(urls).replace(/</g, '\\u003c') + ';') +
             script(runtime, ` data-print-root="${root}"`);
