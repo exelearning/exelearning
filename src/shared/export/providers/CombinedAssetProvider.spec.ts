@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { CombinedAssetProvider } from './CombinedAssetProvider';
 import type { AssetProvider, ExportAsset } from '../interfaces';
 
@@ -429,6 +429,318 @@ describe('CombinedAssetProvider', () => {
 
             const result = await combined.getAsset('asset-1/image1.png');
             expect(result?.data).toEqual(newData);
+        });
+    });
+});
+
+/** Build a hand-written provider fake from only the methods a test needs. */
+function fakeProvider(parts: Partial<AssetProvider>): AssetProvider {
+    return {
+        getAsset: async () => null,
+        getAllAssets: async () => [],
+        getProjectAssets: async () => [],
+        ...parts,
+    };
+}
+
+function exportAsset(id: string, extra: Partial<ExportAsset> = {}): ExportAsset {
+    return {
+        id,
+        filename: `${id}.png`,
+        originalPath: `${id}/${id}.png`,
+        folderPath: '',
+        mime: 'image/png',
+        data: new Uint8Array([1, 2, 3]),
+        ...extra,
+    };
+}
+
+describe('CombinedAssetProvider fallback order and edge cases', () => {
+    let warnSpy: ReturnType<typeof spyOn>;
+
+    beforeEach(() => {
+        warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        warnSpy.mockRestore();
+    });
+
+    describe('getAsset', () => {
+        it('queries providers in order and stops at the first hit', async () => {
+            const calls: string[] = [];
+            const first = fakeProvider({
+                getAsset: async path => {
+                    calls.push(`first:${path}`);
+                    return null;
+                },
+            });
+            const second = fakeProvider({
+                getAsset: async path => {
+                    calls.push(`second:${path}`);
+                    return exportAsset('hit');
+                },
+            });
+            const third = fakeProvider({
+                getAsset: async path => {
+                    calls.push(`third:${path}`);
+                    return exportAsset('late');
+                },
+            });
+            const combined = new CombinedAssetProvider([first, second, third]);
+
+            const result = await combined.getAsset('hit/hit.png');
+
+            expect(result?.id).toBe('hit');
+            expect(calls).toEqual(['first:hit/hit.png', 'second:hit/hit.png']);
+        });
+
+        it('returns null and warns once per provider when every provider fails', async () => {
+            const failing = fakeProvider({
+                getAsset: async () => {
+                    throw new Error('boom');
+                },
+            });
+            const combined = new CombinedAssetProvider([failing, failing]);
+
+            expect(await combined.getAsset('x/y.png')).toBeNull();
+            expect(warnSpy).toHaveBeenCalledTimes(2);
+            expect(warnSpy).toHaveBeenCalledWith(
+                '[CombinedAssetProvider] Provider error for x/y.png:',
+                expect.any(Error),
+            );
+        });
+
+        it('returns null when there are no providers', async () => {
+            expect(await new CombinedAssetProvider([]).getAsset('x')).toBeNull();
+        });
+    });
+
+    describe('getAllAssets', () => {
+        it('deduplicates assets without id by originalPath, keeping the first provider copy', async () => {
+            const first = fakeProvider({
+                getAllAssets: async () => [exportAsset('', { originalPath: 'shared/a.png', filename: 'first.png' })],
+            });
+            const second = fakeProvider({
+                getAllAssets: async () => [
+                    exportAsset('', { originalPath: 'shared/a.png', filename: 'second.png' }),
+                    exportAsset('', { originalPath: 'shared/b.png' }),
+                ],
+            });
+            const combined = new CombinedAssetProvider([first, second]);
+
+            const result = await combined.getAllAssets();
+
+            expect(result.map(a => [a.originalPath, a.filename])).toEqual([
+                ['shared/a.png', 'first.png'],
+                ['shared/b.png', '.png'],
+            ]);
+        });
+    });
+
+    describe('forEachAsset', () => {
+        it('uses provider forEachAsset, deduplicating across providers in priority order', async () => {
+            const first = fakeProvider({
+                forEachAsset: async callback => {
+                    await callback(exportAsset('a', { filename: 'from-first.png' }));
+                    await callback(exportAsset('b'));
+                    return 2;
+                },
+                getAllAssets: async () => {
+                    throw new Error('getAllAssets must not be used when forEachAsset exists');
+                },
+            });
+            const second = fakeProvider({
+                forEachAsset: async callback => {
+                    await callback(exportAsset('a', { filename: 'from-second.png' }));
+                    await callback(exportAsset('c'));
+                    return 2;
+                },
+            });
+            const combined = new CombinedAssetProvider([first, second]);
+
+            const seen: string[] = [];
+            const count = await combined.forEachAsset(async asset => {
+                seen.push(`${asset.id}:${asset.filename}`);
+            });
+
+            expect(count).toBe(3);
+            expect(seen).toEqual(['a:from-first.png', 'b:b.png', 'c:c.png']);
+        });
+
+        it('deduplicates id-less assets by originalPath across forEachAsset and getAllAssets providers', async () => {
+            const streaming = fakeProvider({
+                forEachAsset: async callback => {
+                    await callback(exportAsset('', { originalPath: 'p/one.png' }));
+                    await callback(exportAsset('', { originalPath: 'p/one.png' }));
+                    return 2;
+                },
+            });
+            const legacy = fakeProvider({
+                getAllAssets: async () => [
+                    exportAsset('', { originalPath: 'p/one.png' }),
+                    exportAsset('', { originalPath: 'p/two.png' }),
+                ],
+            });
+            const combined = new CombinedAssetProvider([streaming, legacy]);
+
+            const seen: string[] = [];
+            const count = await combined.forEachAsset(async asset => {
+                seen.push(asset.originalPath);
+            });
+
+            expect(count).toBe(2);
+            expect(seen).toEqual(['p/one.png', 'p/two.png']);
+        });
+
+        it('propagates a provider error instead of skipping that provider', async () => {
+            const failing = fakeProvider({
+                forEachAsset: async () => {
+                    throw new Error('stream failed');
+                },
+            });
+            const combined = new CombinedAssetProvider([failing]);
+
+            await expect(combined.forEachAsset(async () => {})).rejects.toThrow('stream failed');
+        });
+
+        it('returns 0 when there are no providers', async () => {
+            expect(await new CombinedAssetProvider([]).forEachAsset(async () => {})).toBe(0);
+        });
+    });
+
+    describe('listAssetMetadata', () => {
+        it('uses provider listAssetMetadata in priority order, deduplicating by id', async () => {
+            let getAllAssetsCalled = false;
+            const first = fakeProvider({
+                listAssetMetadata: async () => [
+                    { id: 'a', filename: 'first-a.png', folderPath: 'f', mime: 'image/png' },
+                    { id: 'b', filename: 'b.png', mime: 'image/png' },
+                ],
+                getAllAssets: async () => {
+                    getAllAssetsCalled = true;
+                    return [];
+                },
+            });
+            const second = fakeProvider({
+                listAssetMetadata: async () => [
+                    { id: 'a', filename: 'second-a.png', mime: 'image/png' },
+                    { id: 'c', filename: 'c.png', mime: 'image/png' },
+                ],
+            });
+            const combined = new CombinedAssetProvider([first, second]);
+
+            const result = await combined.listAssetMetadata();
+
+            expect(getAllAssetsCalled).toBe(false);
+            expect(result).toEqual([
+                { id: 'a', filename: 'first-a.png', folderPath: 'f', mime: 'image/png' },
+                { id: 'b', filename: 'b.png', mime: 'image/png' },
+                { id: 'c', filename: 'c.png', mime: 'image/png' },
+            ]);
+        });
+
+        it('mixes listAssetMetadata and getAllAssets providers, without exposing binary data', async () => {
+            const metaProvider = fakeProvider({
+                listAssetMetadata: async () => [{ id: 'm', filename: 'm.png', mime: 'image/png' }],
+            });
+            const legacy = fakeProvider({
+                getAllAssets: async () => [
+                    exportAsset('m'),
+                    exportAsset('l', { folderPath: 'dir', mime: 'image/gif' }),
+                ],
+            });
+            const combined = new CombinedAssetProvider([metaProvider, legacy]);
+
+            const result = await combined.listAssetMetadata();
+
+            expect(result).toEqual([
+                { id: 'm', filename: 'm.png', mime: 'image/png' },
+                { id: 'l', filename: 'l.png', folderPath: 'dir', mime: 'image/gif' },
+            ]);
+            expect(result.some(item => 'data' in item)).toBe(false);
+        });
+    });
+
+    describe('exists', () => {
+        it('returns true from the first provider whose exists() answers true without fetching data', async () => {
+            let getAssetCalled = false;
+            const first = fakeProvider({ exists: async () => false });
+            const second = fakeProvider({
+                exists: async () => true,
+                getAsset: async () => {
+                    getAssetCalled = true;
+                    return null;
+                },
+            });
+            const combined = new CombinedAssetProvider([first, second]);
+
+            expect(await combined.exists('a/b.png')).toBe(true);
+            expect(getAssetCalled).toBe(false);
+        });
+
+        it('falls back to getAsset for providers without exists()', async () => {
+            const noExists = fakeProvider({ getAsset: async path => (path === 'x/y.png' ? exportAsset('x') : null) });
+            const combined = new CombinedAssetProvider([noExists]);
+
+            expect(await combined.exists('x/y.png')).toBe(true);
+            expect(await combined.exists('missing.png')).toBe(false);
+        });
+    });
+
+    describe('getContent', () => {
+        it('converts Uint8Array data to a Buffer with the same bytes', async () => {
+            const provider = fakeProvider({
+                getAsset: async () => exportAsset('u', { data: new Uint8Array([7, 8, 9]) }),
+            });
+            const combined = new CombinedAssetProvider([provider]);
+
+            const content = await combined.getContent('u/u.png');
+
+            expect(Buffer.isBuffer(content)).toBe(true);
+            expect(Array.from(content as Buffer)).toEqual([7, 8, 9]);
+        });
+
+        it('returns the same Buffer instance when the asset data is already a Buffer', async () => {
+            const data = Buffer.from('buf');
+            const provider = fakeProvider({ getAsset: async () => exportAsset('b', { data }) });
+            const combined = new CombinedAssetProvider([provider]);
+
+            expect(await combined.getContent('b/b.png')).toBe(data);
+        });
+    });
+
+    describe('getMimeType', () => {
+        it('skips providers without getMimeType and uses the first one that has it', () => {
+            const calls: string[] = [];
+            const without = fakeProvider({});
+            const first = fakeProvider({
+                getMimeType: path => {
+                    calls.push(`first:${path}`);
+                    return 'image/webp';
+                },
+            });
+            const second = fakeProvider({
+                getMimeType: path => {
+                    calls.push(`second:${path}`);
+                    return 'image/png';
+                },
+            });
+            const combined = new CombinedAssetProvider([without, first, second]);
+
+            expect(combined.getMimeType('a.webp')).toBe('image/webp');
+            expect(calls).toEqual(['first:a.webp']);
+        });
+    });
+
+    describe('addProvider', () => {
+        it('searches an appended provider only after the existing ones', async () => {
+            const original = fakeProvider({ getAsset: async () => exportAsset('a', { filename: 'original.png' }) });
+            const appended = fakeProvider({ getAsset: async () => exportAsset('a', { filename: 'appended.png' }) });
+            const combined = new CombinedAssetProvider([original]);
+            combined.addProvider(appended);
+
+            expect((await combined.getAsset('a'))?.filename).toBe('original.png');
         });
     });
 });
