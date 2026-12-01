@@ -323,7 +323,13 @@ export class GameHandler extends BaseLegacyHandler {
                         'i',
                     );
                     if (regex.test(html)) {
-                        return html.replace(regex, `$1${this.escapeHtml(newJson)}$2`);
+                        // Use a replacer function: game text is user content, and a
+                        // replacement string would expand "$1", "$&", "$'"... in it.
+                        const escapedJson = this.escapeHtml(newJson);
+                        return html.replace(
+                            regex,
+                            (_match, openTag: string, closeTag: string) => `${openTag}${escapedJson}${closeTag}`,
+                        );
                     }
                 }
                 break;

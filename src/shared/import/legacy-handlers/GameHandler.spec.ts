@@ -119,11 +119,7 @@ describe('GameHandler', () => {
             expect(handler.extractHtmlView(dict)).toContain('{&quot;typeGame&quot;:&quot;Mapa&quot;}</div>');
         });
 
-        // TODO: updateDataGameDivInHtml passes the re-serialized JSON as a String.replace
-        // replacement string, so "$1", "$&", "$'" etc. in game text are expanded as
-        // replacement patterns instead of being written literally. A flipcard saying
-        // "costs $1" is rewritten with the opening <div> tag in place of "$1".
-        it.skip('writes dollar signs in game text literally into the DataGame div', () => {
+        it('writes dollar signs in game text literally into the DataGame div', () => {
             const handler = new GameHandler();
             const dict = gameDictionary(gameHtml('flipcards-DataGame', '{"cards":[{"front":"costs $1 or $&"}]}'));
 
@@ -131,6 +127,19 @@ describe('GameHandler', () => {
 
             expect(html).toContain('costs $1 or $&amp;');
             expect(html.match(/flipcards-DataGame/g)).toHaveLength(1);
+        });
+
+        it('keeps every replacement-pattern sequence in game text literal', () => {
+            const handler = new GameHandler();
+            const front = "$$ $' $` $2 $<name>";
+            const dict = gameDictionary(gameHtml('flipcards-DataGame', JSON.stringify({ cards: [{ front }] })));
+
+            const html = handler.extractHtmlView(dict);
+
+            expect(html).toBe(
+                `<div class="game-IDevice"><p>Intro</p><div class="flipcards-DataGame js-hidden">` +
+                    `{&quot;cards&quot;:[{&quot;front&quot;:&quot;$$ $&#039; $\` $2 $&lt;name&gt;&quot;}]}</div></div>`,
+            );
         });
     });
 
