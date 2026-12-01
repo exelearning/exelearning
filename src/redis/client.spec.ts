@@ -1,7 +1,8 @@
 /**
  * Tests for Redis client module
  */
-import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
+import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test';
+import type Redis from 'ioredis';
 import {
     isRedisEnabled,
     getRedisConfig,
@@ -242,6 +243,216 @@ describe('Redis Client', () => {
             getSubscriber();
 
             await expect(disconnectRedis()).resolves.toBeUndefined();
+        });
+    });
+
+    describe('with stubbed ioredis clients', () => {
+        // The real ioredis clients use lazyConnect, so no socket is opened as long as
+        // connect() is stubbed. The status is forced to emulate a live server.
+        let logSpy: ReturnType<typeof spyOn>;
+        let errorSpy: ReturnType<typeof spyOn>;
+        let clients: Redis[];
+
+        const setStatus = (client: Redis, status: string) => {
+            (client as unknown as { status: string }).status = status;
+        };
+
+        const createClients = () => {
+            const publisher = getPublisher() as Redis;
+            const subscriber = getSubscriber() as Redis;
+            clients = [publisher, subscriber];
+            return { publisher, subscriber };
+        };
+
+        beforeEach(() => {
+            clients = [];
+            logSpy = spyOn(console, 'log').mockImplementation(() => {});
+            errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+            process.env.REDIS_HOST = 'redis.invalid';
+            process.env.REDIS_PORT = '6390';
+        });
+
+        afterEach(() => {
+            for (const client of clients) {
+                client.removeAllListeners();
+            }
+            logSpy.mockRestore();
+            errorSpy.mockRestore();
+        });
+
+        test('creates clients from the environment with lazy connect and retry options', () => {
+            process.env.REDIS_PASSWORD = 'secret';
+            const { publisher, subscriber } = createClients();
+
+            for (const client of [publisher, subscriber]) {
+                expect(client.options.host).toBe('redis.invalid');
+                expect(client.options.port).toBe(6390);
+                expect(client.options.password).toBe('secret');
+                expect(client.options.lazyConnect).toBe(true);
+                expect(client.options.maxRetriesPerRequest).toBe(3);
+                expect(client.options.enableReadyCheck).toBe(true);
+                expect(client.status).toBe('wait');
+            }
+        });
+
+        test('retryStrategy backs off linearly up to 3 seconds and gives up after 10 retries', () => {
+            const { publisher, subscriber } = createClients();
+            const pubRetry = publisher.options.retryStrategy as (times: number) => number | null;
+            const subRetry = subscriber.options.retryStrategy as (times: number) => number | null;
+
+            expect(pubRetry(1)).toBe(100);
+            expect(pubRetry(5)).toBe(500);
+            expect(pubRetry(10)).toBe(1000);
+            expect(errorSpy).not.toHaveBeenCalled();
+
+            expect(pubRetry(11)).toBeNull();
+            expect(errorSpy).toHaveBeenCalledWith('[Redis-pub] Max retries reached, giving up');
+
+            expect(subRetry(11)).toBeNull();
+            expect(errorSpy).toHaveBeenCalledWith('[Redis-sub] Max retries reached, giving up');
+        });
+
+        test('logs connection lifecycle events with the client role', () => {
+            const { publisher, subscriber } = createClients();
+
+            publisher.emit('connect');
+            publisher.emit('ready');
+            publisher.emit('reconnecting');
+            publisher.emit('close');
+            subscriber.emit('ready');
+
+            expect(logSpy.mock.calls).toEqual([
+                ['[Redis-pub] Connected to redis.invalid:6390'],
+                ['[Redis-pub] Ready'],
+                ['[Redis-pub] Reconnecting...'],
+                ['[Redis-pub] Connection closed'],
+                ['[Redis-sub] Ready'],
+            ]);
+        });
+
+        test('logs client errors with the client role and message', () => {
+            const { subscriber } = createClients();
+
+            subscriber.emit('error', new Error('ECONNREFUSED'));
+
+            expect(errorSpy).toHaveBeenCalledWith('[Redis-sub] Error:', 'ECONNREFUSED');
+        });
+
+        test('connectRedis connects both clients and marks Redis as connected once both are ready', async () => {
+            const { publisher, subscriber } = createClients();
+            const pubConnect = spyOn(publisher, 'connect').mockResolvedValue(undefined);
+            const subConnect = spyOn(subscriber, 'connect').mockResolvedValue(undefined);
+
+            expect(await connectRedis()).toBe(true);
+
+            expect(pubConnect).toHaveBeenCalledTimes(1);
+            expect(subConnect).toHaveBeenCalledTimes(1);
+            expect(logSpy).toHaveBeenCalledWith('[Redis] Pub/sub clients connected successfully');
+
+            // Connected flag is set, but readiness still depends on the client status
+            expect(isRedisConnected()).toBe(false);
+
+            setStatus(publisher, 'ready');
+            expect(isRedisConnected()).toBe(false);
+
+            setStatus(subscriber, 'ready');
+            expect(isRedisConnected()).toBe(true);
+            expect(getRedisStatus()).toEqual({
+                enabled: true,
+                connected: true,
+                publisherStatus: 'ready',
+                subscriberStatus: 'ready',
+            });
+
+            setStatus(publisher, 'reconnecting');
+            expect(isRedisConnected()).toBe(false);
+            expect(getRedisStatus().publisherStatus).toBe('reconnecting');
+        });
+
+        test('connectRedis returns false and logs the message when a client fails to connect', async () => {
+            const { publisher, subscriber } = createClients();
+            spyOn(publisher, 'connect').mockResolvedValue(undefined);
+            spyOn(subscriber, 'connect').mockRejectedValue(new Error('Connection refused'));
+
+            expect(await connectRedis()).toBe(false);
+
+            expect(errorSpy).toHaveBeenCalledWith('[Redis] Failed to connect:', 'Connection refused');
+            setStatus(publisher, 'ready');
+            setStatus(subscriber, 'ready');
+            expect(isRedisConnected()).toBe(false);
+        });
+
+        test('connectRedis stringifies non-Error rejections', async () => {
+            const { publisher, subscriber } = createClients();
+            spyOn(publisher, 'connect').mockRejectedValue('boom');
+            spyOn(subscriber, 'connect').mockResolvedValue(undefined);
+
+            expect(await connectRedis()).toBe(false);
+
+            expect(errorSpy).toHaveBeenCalledWith('[Redis] Failed to connect:', 'boom');
+        });
+
+        test('connectRedis fails cleanly when a client cannot be created', async () => {
+            // REDIS_HOST disappears between the enabled check and the client factory,
+            // so the factory has no configuration and yields no client.
+            let reads = 0;
+            const env = { ...process.env };
+            delete env.REDIS_HOST;
+            Object.defineProperty(env, 'REDIS_HOST', {
+                configurable: true,
+                enumerable: true,
+                get: () => (++reads <= 2 ? 'redis.invalid' : undefined),
+            });
+            process.env = env;
+
+            expect(await connectRedis()).toBe(false);
+
+            expect(errorSpy).toHaveBeenCalledWith('[Redis] Failed to create clients');
+            expect(isRedisConnected()).toBe(false);
+        });
+
+        test('disconnectRedis quits both clients and resets the state', async () => {
+            const { publisher, subscriber } = createClients();
+            spyOn(publisher, 'connect').mockResolvedValue(undefined);
+            spyOn(subscriber, 'connect').mockResolvedValue(undefined);
+            const pubQuit = spyOn(publisher, 'quit').mockResolvedValue('OK');
+            const subQuit = spyOn(subscriber, 'quit').mockResolvedValue('OK');
+            expect(await connectRedis()).toBe(true);
+            setStatus(publisher, 'ready');
+            setStatus(subscriber, 'ready');
+            expect(isRedisConnected()).toBe(true);
+
+            await disconnectRedis();
+
+            expect(pubQuit).toHaveBeenCalledTimes(1);
+            expect(subQuit).toHaveBeenCalledTimes(1);
+            expect(logSpy).toHaveBeenCalledWith('[Redis] Disconnected');
+            expect(isRedisConnected()).toBe(false);
+            expect(getRedisStatus()).toEqual({
+                enabled: true,
+                connected: false,
+                publisherStatus: 'not_initialized',
+                subscriberStatus: 'not_initialized',
+            });
+
+            // Configuration is re-read from the environment after a disconnect
+            process.env.REDIS_HOST = 'other.invalid';
+            expect(getRedisConfig()!.host).toBe('other.invalid');
+        });
+
+        test('disconnectRedis ignores quit errors from both clients', async () => {
+            const { publisher, subscriber } = createClients();
+            const pubQuit = spyOn(publisher, 'quit').mockRejectedValue(new Error('pub quit failed'));
+            const subQuit = spyOn(subscriber, 'quit').mockRejectedValue(new Error('sub quit failed'));
+
+            await expect(disconnectRedis()).resolves.toBeUndefined();
+
+            expect(pubQuit).toHaveBeenCalledTimes(1);
+            expect(subQuit).toHaveBeenCalledTimes(1);
+            expect(errorSpy).not.toHaveBeenCalled();
+            expect(logSpy).toHaveBeenCalledWith('[Redis] Disconnected');
+            expect(getRedisStatus().publisherStatus).toBe('not_initialized');
+            expect(getRedisStatus().subscriberStatus).toBe('not_initialized');
         });
     });
 });
