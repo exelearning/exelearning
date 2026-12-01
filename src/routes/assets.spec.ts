@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeEach, beforeAll, afterEach } from 'bun:test';
 import * as fs from 'fs-extra';
 import * as path from 'path';
+import * as os from 'os';
 import { Elysia } from 'elysia';
 import { SignJWT } from 'jose';
 import {
@@ -2417,5 +2418,717 @@ describe('Chunked upload FILES_DIR resolution (#2283)', () => {
         // Chunk workspace is gone from the configured location.
         expect(await fs.pathExists(path.join(customFilesDir, 'chunks', '1', identifier))).toBe(false);
         expect(__getChunkUploadsForTest().has(`1:${identifier}`)).toBe(false);
+    });
+});
+
+// =====================================================
+// Additional coverage: UUID-addressed projects, storage failures,
+// projects removed after the access gate, and authorization boundaries.
+// Each test gets its own FILES_DIR under os.tmpdir().
+// =====================================================
+describe('Assets routes: storage failures and access boundaries', () => {
+    const PROJECT_UUID = 'a1b2c3d4-0000-4000-8000-000000000001';
+    const OTHER_UUID = 'b2c3d4e5-0000-4000-8000-000000000002';
+    const OWNER_ID = 4201;
+    const OTHER_OWNER_ID = 4202;
+    const COLLABORATOR_ID = 4203;
+    const STRANGER_ID = 4204;
+
+    let filesDir: string;
+    let assets: Map<number, any>;
+    let projects: Map<string, any>;
+    let collaborators: Set<string>;
+    let nextAssetId: number;
+    /** Number of project lookups that still succeed; afterwards the project "disappears". */
+    let lookupsBeforeVanish: number;
+    let tokens: Record<'owner' | 'collaborator' | 'stranger' | 'admin', string>;
+
+    function lookupProject<T>(project: T | undefined): T | undefined {
+        if (!project) return undefined;
+        if (lookupsBeforeVanish <= 0) return undefined;
+        lookupsBeforeVanish -= 1;
+        return project;
+    }
+
+    function buildDeps(overrides: Partial<AssetsDependencies['queries']> = {}): AssetsDependencies {
+        return {
+            db: {} as any,
+            queries: {
+                createAsset: async (_db: any, data: any) => {
+                    const asset = { id: nextAssetId++, created_at: 1, updated_at: 1, ...data };
+                    assets.set(asset.id, asset);
+                    return asset;
+                },
+                createAssets: async (_db: any, rows: any[]) =>
+                    rows.map(data => {
+                        const asset = { id: nextAssetId++, created_at: 1, updated_at: 1, ...data };
+                        assets.set(asset.id, asset);
+                        return asset;
+                    }),
+                findAssetById: async (_db: any, id: number) => assets.get(id),
+                findAllAssetsForProject: async (_db: any, projectId: number) =>
+                    [...assets.values()].filter(a => a.project_id === projectId),
+                findAssetByClientId: async (_db: any, clientId: string, projectId?: number) =>
+                    [...assets.values()].find(
+                        a => a.client_id === clientId && (projectId === undefined || a.project_id === projectId),
+                    ),
+                findAssetsByClientIds: async (_db: any, clientIds: string[], projectId: number) =>
+                    [...assets.values()].filter(a => clientIds.includes(a.client_id) && a.project_id === projectId),
+                deleteAsset: async (_db: any, id: number) => {
+                    assets.delete(id);
+                },
+                updateAsset: async (_db: any, id: number, data: any) => {
+                    const existing = assets.get(id);
+                    if (!existing) return undefined;
+                    const updated = { ...existing, ...data };
+                    assets.set(id, updated);
+                    return updated;
+                },
+                bulkUpdateAssets: async (_db: any, updates: Array<{ id: number; data: any }>) => {
+                    for (const { id, data } of updates) {
+                        const existing = assets.get(id);
+                        if (existing) assets.set(id, { ...existing, ...data });
+                    }
+                },
+                findProjectByUuid: async (_db: any, uuid: string) => lookupProject(projects.get(uuid)),
+                findProjectById: async (_db: any, id: number) =>
+                    lookupProject([...projects.values()].find(p => p.id === id)),
+                checkProjectAccess: async (_db: any, project: any, userId?: number) => {
+                    if (!project) return { hasAccess: false, reason: 'PROJECT_NOT_FOUND' };
+                    if (project.visibility === 'public') return { hasAccess: true };
+                    if (project.owner_id === userId) return { hasAccess: true };
+                    if (collaborators.has(`${project.id}:${userId}`)) return { hasAccess: true };
+                    return { hasAccess: false, reason: 'ACCESS_DENIED' };
+                },
+                ...overrides,
+            },
+            fileHelper: {
+                ...createMockFileHelper(),
+                getFilesDir: () => filesDir,
+                resolveAssetStoragePath: (storagePath: string) => resolveAssetStoragePathPure(filesDir, storagePath),
+                tryResolveAssetStoragePath: (storagePath: string) =>
+                    tryResolveAssetStoragePathPure(filesDir, storagePath),
+            },
+            sessionManager: createMockSessionManager(),
+            priorityQueue: createMockPriorityQueue(),
+        };
+    }
+
+    let app: Pick<Elysia, 'handle'>;
+
+    function useDeps(deps: AssetsDependencies): void {
+        app = createAssetsRoutes(deps);
+    }
+
+    function request(
+        method: string,
+        subPath: string,
+        init: { body?: BodyInit; headers?: Record<string, string>; as?: keyof typeof tokens | null } = {},
+        projectRef = PROJECT_UUID,
+    ): Promise<Response> {
+        const headers: Record<string, string> = { ...(init.headers ?? {}) };
+        const who = init.as === undefined ? 'owner' : init.as;
+        if (who) headers.Authorization = `Bearer ${tokens[who]}`;
+        return app.handle(
+            new Request(`http://localhost/api/projects/${projectRef}/assets${subPath}`, {
+                method,
+                headers,
+                body: init.body,
+            }),
+        );
+    }
+
+    function uploadForm(content: string, filename: string, clientId: string): FormData {
+        const formData = new FormData();
+        formData.append('file', new Blob([content], { type: 'text/plain' }), filename);
+        formData.append('clientId', clientId);
+        return formData;
+    }
+
+    function chunkForm(identifier: string, chunkNumber: number, totalChunks: number, content: string): FormData {
+        const formData = new FormData();
+        formData.append('file', new Blob([content], { type: 'application/octet-stream' }));
+        formData.append('resumableIdentifier', identifier);
+        formData.append('resumableChunkNumber', String(chunkNumber));
+        formData.append('resumableTotalChunks', String(totalChunks));
+        formData.append('resumableFilename', 'doc.txt');
+        return formData;
+    }
+
+    function finalizeForm(identifier: string, clientId: string): FormData {
+        const formData = new FormData();
+        formData.append('resumableIdentifier', identifier);
+        formData.append('clientId', clientId);
+        return formData;
+    }
+
+    /** Seed an asset row and its file at the sharded FILES_DIR-relative location. */
+    async function seedAsset(projectUuid: string, projectId: number, clientId: string, content = 'data') {
+        const storagePath = buildAssetStoragePath(projectUuid, `${clientId}.txt`);
+        const absPath = resolveAssetStoragePathPure(filesDir, storagePath);
+        await fs.ensureDir(path.dirname(absPath));
+        await fs.writeFile(absPath, content);
+        const asset = {
+            id: nextAssetId++,
+            project_id: projectId,
+            filename: `${clientId}.txt`,
+            storage_path: storagePath,
+            mime_type: 'text/plain',
+            file_size: String(content.length),
+            component_id: null,
+            client_id: clientId,
+            folder_path: '',
+            created_at: 1,
+            updated_at: 1,
+        };
+        assets.set(asset.id, asset);
+        return { asset, absPath };
+    }
+
+    beforeAll(async () => {
+        tokens = {
+            owner: await signTestToken(OWNER_ID),
+            collaborator: await signTestToken(COLLABORATOR_ID),
+            stranger: await signTestToken(STRANGER_ID),
+            admin: await signTestToken(STRANGER_ID + 1, ['ROLE_USER', 'ROLE_ADMIN']),
+        };
+    });
+
+    beforeEach(async () => {
+        filesDir = await fs.mkdtemp(path.join(os.tmpdir(), 'assets-routes-cov-'));
+        assets = new Map();
+        collaborators = new Set();
+        nextAssetId = 100;
+        lookupsBeforeVanish = Number.POSITIVE_INFINITY;
+        projects = new Map([
+            [
+                PROJECT_UUID,
+                { id: 501, uuid: PROJECT_UUID, owner_id: OWNER_ID, visibility: 'private', status: 'active' },
+            ],
+            [
+                OTHER_UUID,
+                { id: 502, uuid: OTHER_UUID, owner_id: OTHER_OWNER_ID, visibility: 'private', status: 'active' },
+            ],
+        ]);
+        __getChunkUploadsForTest().clear();
+        useDeps(buildDeps());
+    });
+
+    afterEach(async () => {
+        __getChunkUploadsForTest().clear();
+        await fs.remove(filesDir);
+    });
+
+    describe('UUID-addressed uploads', () => {
+        it('stores a FILES_DIR-relative sharded path derived from the project UUID', async () => {
+            const res = await request('POST', '', { body: uploadForm('hello', 'note.txt', 'uuid-client') });
+
+            expect(res.status).toBe(200);
+            const json = await res.json();
+            expect(json.success).toBe(true);
+            const stored = [...assets.values()][0];
+            const expectedRelative = buildAssetStoragePath(PROJECT_UUID, 'uuid-client.txt');
+            expect(stored.storage_path).toBe(expectedRelative);
+            expect(path.isAbsolute(stored.storage_path)).toBe(false);
+            expect(stored.project_id).toBe(501);
+            const onDisk = resolveAssetStoragePathPure(filesDir, expectedRelative);
+            expect(onDisk.startsWith(filesDir)).toBe(true);
+            expect((await fs.readFile(onDisk)).toString()).toBe('hello');
+        });
+
+        it('re-uploading the same clientId overwrites the file in place and keeps one row', async () => {
+            await request('POST', '', { body: uploadForm('first', 'note.txt', 'same-client') });
+            const res = await request('POST', '', { body: uploadForm('second!', 'note.txt', 'same-client') });
+
+            expect(res.status).toBe(200);
+            const json = await res.json();
+            expect(json.data.size).toBe(7);
+            expect(assets.size).toBe(1);
+            const onDisk = resolveAssetStoragePathPure(
+                filesDir,
+                buildAssetStoragePath(PROJECT_UUID, 'same-client.txt'),
+            );
+            // Same storage path: the superseded-file cleanup must not delete the fresh file.
+            expect((await fs.readFile(onDisk)).toString()).toBe('second!');
+        });
+
+        it('removes traversal sequences from folderPath before storing it', async () => {
+            const formData = uploadForm('x', 'x.txt', 'folder-client');
+            formData.append('folderPath', '/images/../../etc/');
+
+            const res = await request('POST', '', { body: formData });
+
+            expect(res.status).toBe(200);
+            const json = await res.json();
+            expect(json.data.folderPath).not.toContain('..');
+            expect(json.data.folderPath).toBe('images/etc');
+            // The file location never depends on folderPath.
+            const stored = [...assets.values()][0];
+            expect(stored.storage_path).toBe(buildAssetStoragePath(PROJECT_UUID, 'folder-client.txt'));
+        });
+
+        // TODO: sanitizeFolderPath trims leading slashes BEFORE removing "..", so a folderPath such as
+        // "../media" (or "/../etc/") is stored as "/media" ("/etc"). A leading-slash folder path is
+        // rejected by the file manager's isValidFolderPath (empty first segment), so the folder that
+        // holds the asset can no longer be renamed or deleted from the file manager.
+        it.skip('does not store a leading slash after removing a leading traversal segment', async () => {
+            const formData = uploadForm('x', 'x.txt', 'lead-slash');
+            formData.append('folderPath', '../media');
+
+            const res = await request('POST', '', { body: formData });
+
+            expect(res.status).toBe(200);
+            expect((await res.json()).data.folderPath).toBe('media');
+        });
+    });
+
+    describe('storage failures', () => {
+        it('POST /upload-chunk returns 500 when the chunk directory cannot be created', async () => {
+            // A regular file where the chunks root should be makes ensureDir fail.
+            await fs.writeFile(path.join(filesDir, 'chunks'), 'not a directory');
+
+            const res = await request('POST', '/upload-chunk', { body: chunkForm('blocked-id', 1, 1, 'abc') });
+
+            expect(res.status).toBe(500);
+            const json = await res.json();
+            expect(json.success).toBe(false);
+            expect(typeof json.error).toBe('string');
+            expect(json.error.length).toBeGreaterThan(0);
+        });
+
+        it('POST /upload-chunk/finalize returns 500 when a staged chunk vanished from disk', async () => {
+            await request('POST', '/upload-chunk', { body: chunkForm('lost-chunk', 1, 2, 'one') });
+            await request('POST', '/upload-chunk', { body: chunkForm('lost-chunk', 2, 2, 'two') });
+            const entry = __getChunkUploadsForTest().get(`${PROJECT_UUID}:lost-chunk`);
+            expect(entry).toBeDefined();
+            await fs.remove(path.join(entry!.chunkDir, 'chunk_2'));
+
+            const res = await request('POST', '/upload-chunk/finalize', {
+                body: finalizeForm('lost-chunk', 'lost-client'),
+            });
+
+            expect(res.status).toBe(500);
+            expect((await res.json()).success).toBe(false);
+            expect(assets.size).toBe(0);
+        });
+
+        it('POST /upload-chunk/finalize falls back to the existing row when the update returns nothing', async () => {
+            const { asset } = await seedAsset(PROJECT_UUID, 501, 'retry-client', 'old');
+            useDeps(buildDeps({ updateAsset: async () => undefined }));
+            await request('POST', '/upload-chunk', { body: chunkForm('retry-id', 1, 1, 'new-bytes') });
+
+            const res = await request('POST', '/upload-chunk/finalize', {
+                body: finalizeForm('retry-id', 'retry-client'),
+            });
+
+            expect(res.status).toBe(200);
+            const json = await res.json();
+            expect(json.complete).toBe(true);
+            expect(json.data.id).toBe(asset.id);
+            expect(json.data.clientId).toBe('retry-client');
+            expect(json.data.size).toBe('new-bytes'.length);
+            expect(__getChunkUploadsForTest().has(`${PROJECT_UUID}:retry-id`)).toBe(false);
+        });
+
+        it('POST /sync reports a per-file failure when the target path cannot be written', async () => {
+            // A directory occupying the target file path makes the write reject.
+            const blocked = resolveAssetStoragePathPure(filesDir, buildAssetStoragePath(PROJECT_UUID, 'blocked.txt'));
+            await fs.ensureDir(blocked);
+            const formData = new FormData();
+            formData.append('files', new Blob(['ok'], { type: 'text/plain' }), 'ok.txt');
+            formData.append('files', new Blob(['no'], { type: 'text/plain' }), 'blocked.txt');
+            formData.append(
+                'metadata',
+                JSON.stringify([
+                    { clientId: 'ok', filename: 'ok.txt' },
+                    { clientId: 'blocked', filename: 'blocked.txt' },
+                ]),
+            );
+
+            const res = await request('POST', '/sync', { body: formData });
+
+            expect(res.status).toBe(200);
+            const json = await res.json();
+            expect(json.success).toBe(false);
+            expect(json.uploaded).toBe(1);
+            expect(json.failed).toBe(1);
+            const failed = json.results.find((r: any) => r.clientId === 'blocked');
+            expect(failed.success).toBe(false);
+            expect(typeof failed.error).toBe('string');
+            expect([...assets.values()].map(a => a.client_id)).toEqual(['ok']);
+        });
+
+        it('POST /stream returns 500 when persisting the asset row fails', async () => {
+            useDeps(
+                buildDeps({
+                    createAsset: async () => {
+                        throw new Error('db-unavailable');
+                    },
+                }),
+            );
+
+            const res = await request('POST', '/stream', {
+                body: 'payload',
+                headers: { 'x-client-id': 'stream-fail', 'x-filename': 'a.bin' },
+            });
+
+            expect(res.status).toBe(500);
+            expect(await res.json()).toEqual({ success: false, error: 'db-unavailable' });
+            expect(assets.size).toBe(0);
+        });
+
+        it('POST /stream stores the sanitized folder path and a relative storage path', async () => {
+            const res = await request('POST', '/stream', {
+                body: 'streamed',
+                headers: { 'x-client-id': 'stream-ok', 'x-filename': 'a.bin', 'x-folder-path': 'media/../docs' },
+            });
+
+            expect(res.status).toBe(200);
+            const json = await res.json();
+            expect(json.data.size).toBe('streamed'.length);
+            expect(json.data.folderPath).toBe('media/docs');
+            const stored = [...assets.values()][0];
+            expect(stored.storage_path).toBe(buildAssetStoragePath(PROJECT_UUID, 'stream-ok.bin'));
+        });
+
+        it('POST /sync returns 500 when the existing-asset lookup fails', async () => {
+            useDeps(
+                buildDeps({
+                    findAssetsByClientIds: async () => {
+                        throw new Error('lookup-failed');
+                    },
+                }),
+            );
+            const formData = new FormData();
+            formData.append('files', new Blob(['x'], { type: 'text/plain' }), 'x.txt');
+            formData.append('metadata', JSON.stringify([{ clientId: 'sync-err', filename: 'x.txt' }]));
+
+            const res = await request('POST', '/sync', { body: formData });
+
+            expect(res.status).toBe(500);
+            expect(await res.json()).toEqual({ success: false, error: 'lookup-failed' });
+            expect(assets.size).toBe(0);
+        });
+
+        describe('best-effort file removal', () => {
+            let removeCalls: string[];
+
+            /** A file helper whose remove() always fails, like a locked file on Windows. */
+            function useFailingRemove(): void {
+                removeCalls = [];
+                const deps = buildDeps();
+                deps.fileHelper = {
+                    ...deps.fileHelper!,
+                    remove: async (filePath: string) => {
+                        removeCalls.push(filePath);
+                        throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+                    },
+                };
+                useDeps(deps);
+            }
+
+            it('DELETE /by-client-id still deletes the row when the file cannot be removed', async () => {
+                const { absPath } = await seedAsset(PROJECT_UUID, 501, 'locked-1');
+                useFailingRemove();
+
+                const res = await request('DELETE', '/by-client-id/locked-1');
+
+                expect(res.status).toBe(200);
+                expect(await res.json()).toEqual({ success: true, message: 'Asset deleted' });
+                expect(assets.size).toBe(0);
+                expect(removeCalls).toEqual([absPath]);
+            });
+
+            it('DELETE /bulk still deletes the rows when files cannot be removed', async () => {
+                const first = await seedAsset(PROJECT_UUID, 501, 'locked-a');
+                const second = await seedAsset(PROJECT_UUID, 501, 'locked-b');
+                useFailingRemove();
+
+                const res = await request('DELETE', '/bulk', {
+                    body: JSON.stringify({ clientIds: ['locked-a', 'locked-b'] }),
+                    headers: { 'Content-Type': 'application/json' },
+                });
+
+                expect(res.status).toBe(200);
+                expect(await res.json()).toEqual({ success: true, deleted: 2 });
+                expect(assets.size).toBe(0);
+                expect(removeCalls.sort()).toEqual([first.absPath, second.absPath].sort());
+            });
+
+            it('DELETE /:assetId still deletes the row when the file cannot be removed', async () => {
+                const { asset, absPath } = await seedAsset(PROJECT_UUID, 501, 'locked-n');
+                useFailingRemove();
+
+                const res = await request('DELETE', `/${asset.id}`);
+
+                expect(res.status).toBe(200);
+                expect(assets.has(asset.id)).toBe(false);
+                expect(removeCalls).toEqual([absPath]);
+            });
+
+            it('re-upload relocating an asset succeeds even if the superseded file cannot be removed', async () => {
+                const { asset, absPath: uploadTarget } = await seedAsset(PROJECT_UUID, 501, 'relocate');
+                // Point the row at a different (legacy) location than the upload will use.
+                const legacyRelative = buildAssetStoragePath(PROJECT_UUID, 'legacy-relocate.txt');
+                assets.set(asset.id, { ...asset, storage_path: legacyRelative });
+                useFailingRemove();
+
+                const res = await request('POST', '', { body: uploadForm('fresh', 'r.txt', 'relocate') });
+
+                expect(res.status).toBe(200);
+                expect(assets.get(asset.id).storage_path).toBe(buildAssetStoragePath(PROJECT_UUID, 'relocate.txt'));
+                expect(removeCalls).toEqual([resolveAssetStoragePathPure(filesDir, legacyRelative)]);
+                expect((await fs.readFile(uploadTarget)).toString()).toBe('fresh');
+            });
+        });
+
+        it('POST /stream does not preempt when the priority header is absent', async () => {
+            let preemptCalls = 0;
+            const deps = buildDeps();
+            deps.priorityQueue = {
+                shouldPreempt: () => {
+                    preemptCalls += 1;
+                    return { shouldPreempt: true };
+                },
+                getStats: createMockPriorityQueue().getStats,
+            };
+            useDeps(deps);
+
+            const res = await request('POST', '/stream', { body: 'x', headers: { 'x-client-id': 'no-prio' } });
+
+            expect(res.status).toBe(200);
+            expect(preemptCalls).toBe(0);
+        });
+    });
+
+    describe('chunk number validation', () => {
+        // TODO: POST /upload-chunk bounds resumableTotalChunks but never checks that
+        // resumableChunkNumber lies in 1..totalChunks. Chunks 1 and 3 of a 2-chunk upload are
+        // accepted, the upload reports allUploaded=true (2 distinct chunks), and finalize then
+        // fails with 500 because chunk_2 does not exist (the write stream to the final asset
+        // location is already open at that point). An out-of-range chunk number should be rejected with 400.
+        it.skip('rejects a chunk number greater than the declared total', async () => {
+            await request('POST', '/upload-chunk', { body: chunkForm('range-id', 1, 2, 'one') });
+            const res = await request('POST', '/upload-chunk', { body: chunkForm('range-id', 3, 2, 'three') });
+
+            expect(res.status).toBe(400);
+            expect((await res.json()).success).toBe(false);
+        });
+    });
+
+    describe('project removed between the access gate and the handler', () => {
+        async function vanishingRequest(method: string, subPath: string, init: { body?: BodyInit } = {}) {
+            lookupsBeforeVanish = 1;
+            return request(method, subPath, init);
+        }
+
+        it('POST / returns 404 and writes nothing', async () => {
+            const res = await vanishingRequest('POST', '', { body: uploadForm('x', 'x.txt', 'gone-upload') });
+            expect(res.status).toBe(404);
+            expect(await res.json()).toEqual({ success: false, error: 'Project not found' });
+            expect(assets.size).toBe(0);
+            expect(await fs.pathExists(path.join(filesDir, 'assets'))).toBe(false);
+        });
+
+        it('POST /upload-chunk/finalize returns 404 and keeps the staged upload', async () => {
+            await request('POST', '/upload-chunk', { body: chunkForm('gone-final', 1, 1, 'abc') });
+
+            const res = await vanishingRequest('POST', '/upload-chunk/finalize', {
+                body: finalizeForm('gone-final', 'gone-client'),
+            });
+
+            expect(res.status).toBe(404);
+            expect(await res.json()).toEqual({ success: false, error: 'Project not found' });
+            expect(assets.size).toBe(0);
+            expect(__getChunkUploadsForTest().has(`${PROJECT_UUID}:gone-final`)).toBe(true);
+        });
+
+        it('GET / returns an empty list', async () => {
+            await seedAsset(PROJECT_UUID, 501, 'listed');
+            const res = await vanishingRequest('GET', '');
+            expect(res.status).toBe(200);
+            expect(await res.json()).toEqual({ success: true, data: [] });
+        });
+
+        it('GET /storage-usage returns zero usage', async () => {
+            await seedAsset(PROJECT_UUID, 501, 'counted');
+            const res = await vanishingRequest('GET', '/storage-usage');
+            expect(res.status).toBe(200);
+            expect(await res.json()).toEqual({
+                success: true,
+                data: { totalAssets: 0, totalSize: 0, totalSizeMB: '0.00' },
+            });
+        });
+
+        it('GET /:assetId returns 404', async () => {
+            const { asset } = await seedAsset(PROJECT_UUID, 501, 'dl');
+            const res = await vanishingRequest('GET', `/${asset.id}`);
+            expect(res.status).toBe(404);
+            expect(await res.json()).toEqual({ success: false, error: 'Project not found' });
+        });
+
+        it('GET /:assetId/metadata returns 404', async () => {
+            const { asset } = await seedAsset(PROJECT_UUID, 501, 'meta');
+            const res = await vanishingRequest('GET', `/${asset.id}/metadata`);
+            expect(res.status).toBe(404);
+            expect(await res.json()).toEqual({ success: false, error: 'Project not found' });
+        });
+
+        it('DELETE /by-client-id/:clientId returns 404 and keeps the file', async () => {
+            const { absPath } = await seedAsset(PROJECT_UUID, 501, 'keep-me');
+            const res = await vanishingRequest('DELETE', '/by-client-id/keep-me');
+            expect(res.status).toBe(404);
+            expect(assets.size).toBe(1);
+            expect(await fs.pathExists(absPath)).toBe(true);
+        });
+
+        it('DELETE /bulk returns 404 and keeps the files', async () => {
+            const { absPath } = await seedAsset(PROJECT_UUID, 501, 'bulk-keep');
+            lookupsBeforeVanish = 1;
+            const res = await request('DELETE', '/bulk', {
+                body: JSON.stringify({ clientIds: ['bulk-keep'] }),
+                headers: { 'Content-Type': 'application/json' },
+            });
+            expect(res.status).toBe(404);
+            expect(await res.json()).toEqual({ success: false, error: 'Project not found' });
+            expect(assets.size).toBe(1);
+            expect(await fs.pathExists(absPath)).toBe(true);
+        });
+
+        it('DELETE /:assetId returns 404 and keeps the file', async () => {
+            const { asset, absPath } = await seedAsset(PROJECT_UUID, 501, 'numeric-keep');
+            const res = await vanishingRequest('DELETE', `/${asset.id}`);
+            expect(res.status).toBe(404);
+            expect(assets.has(asset.id)).toBe(true);
+            expect(await fs.pathExists(absPath)).toBe(true);
+        });
+
+        it('POST /sync returns 404 and writes nothing', async () => {
+            const formData = new FormData();
+            formData.append('files', new Blob(['x']), 'x.txt');
+            formData.append('metadata', JSON.stringify([{ clientId: 'sync-gone', filename: 'x.txt' }]));
+            const res = await vanishingRequest('POST', '/sync', { body: formData });
+            expect(res.status).toBe(404);
+            expect(assets.size).toBe(0);
+        });
+
+        it('POST /stream returns 404 and writes nothing', async () => {
+            const res = await vanishingRequest('POST', '/stream', { body: 'bytes' });
+            expect(res.status).toBe(404);
+            expect(await res.json()).toEqual({ success: false, error: 'Project not found' });
+            expect(assets.size).toBe(0);
+        });
+
+        // TODO: GET /by-client-id/:clientId passes `project?.id` to findAssetByClientId, so when the
+        // project lookup in the handler yields nothing the query runs without a project filter and
+        // serves an asset owned by a different project. The handler should answer 404 instead
+        // (every other handler in this file does). Reachable only if the project disappears between
+        // the access gate and the handler, so the impact is low, but the scoping is wrong.
+        it.skip('GET /by-client-id/:clientId does not fall back to an unscoped lookup', async () => {
+            await seedAsset(OTHER_UUID, 502, 'shared-client-id', 'other tenant secret');
+            const res = await vanishingRequest('GET', '/by-client-id/shared-client-id');
+            expect(res.status).toBe(404);
+        });
+    });
+
+    describe('authorization boundaries', () => {
+        it('rejects an unauthenticated delete with 401 and keeps the asset', async () => {
+            const { asset, absPath } = await seedAsset(PROJECT_UUID, 501, 'anon');
+            const res = await request('DELETE', `/${asset.id}`, { as: null });
+            expect(res.status).toBe(401);
+            expect(assets.has(asset.id)).toBe(true);
+            expect(await fs.pathExists(absPath)).toBe(true);
+        });
+
+        it('rejects a stranger deleting by client id with 403 and keeps the file', async () => {
+            const { absPath } = await seedAsset(PROJECT_UUID, 501, 'private-file');
+            const res = await request('DELETE', '/by-client-id/private-file', { as: 'stranger' });
+            expect(res.status).toBe(403);
+            expect(await res.json()).toEqual({ success: false, error: 'Access denied' });
+            expect(assets.size).toBe(1);
+            expect(await fs.pathExists(absPath)).toBe(true);
+        });
+
+        it('rejects a stranger downloading by client id with 403', async () => {
+            await seedAsset(PROJECT_UUID, 501, 'secret', 'secret bytes');
+            const res = await request('GET', '/by-client-id/secret', { as: 'stranger' });
+            expect(res.status).toBe(403);
+            expect(await res.text()).not.toContain('secret bytes');
+        });
+
+        it('rejects a stranger cancelling another user upload and keeps its chunks', async () => {
+            await request('POST', '/upload-chunk', { body: chunkForm('owned-upload', 1, 2, 'abc') });
+            const entry = __getChunkUploadsForTest().get(`${PROJECT_UUID}:owned-upload`);
+
+            const res = await request('DELETE', '/upload-chunk/owned-upload', { as: 'stranger' });
+
+            expect(res.status).toBe(403);
+            expect(__getChunkUploadsForTest().has(`${PROJECT_UUID}:owned-upload`)).toBe(true);
+            expect(await fs.pathExists(path.join(entry!.chunkDir, 'chunk_1'))).toBe(true);
+        });
+
+        it('rejects a stranger bulk delete with 403 and keeps the files', async () => {
+            const { absPath } = await seedAsset(PROJECT_UUID, 501, 'bulk-private');
+            const res = await request('DELETE', '/bulk', {
+                as: 'stranger',
+                body: JSON.stringify({ clientIds: ['bulk-private'] }),
+                headers: { 'Content-Type': 'application/json' },
+            });
+            expect(res.status).toBe(403);
+            expect(assets.size).toBe(1);
+            expect(await fs.pathExists(absPath)).toBe(true);
+        });
+
+        it('does not let the owner of one project delete assets of another through bulk', async () => {
+            const { absPath } = await seedAsset(OTHER_UUID, 502, 'other-bulk');
+            const res = await request('DELETE', '/bulk', {
+                body: JSON.stringify({ clientIds: ['other-bulk'] }),
+                headers: { 'Content-Type': 'application/json' },
+            });
+            expect(res.status).toBe(200);
+            expect(await res.json()).toEqual({ success: true, deleted: 0 });
+            expect(assets.size).toBe(1);
+            expect(await fs.pathExists(absPath)).toBe(true);
+        });
+
+        it('does not serve another project asset through by-client-id', async () => {
+            await seedAsset(OTHER_UUID, 502, 'foreign-client', 'foreign');
+            const res = await request('GET', '/by-client-id/foreign-client');
+            expect(res.status).toBe(404);
+            expect(await res.json()).toEqual({ success: false, error: 'Asset not found' });
+        });
+
+        it('allows a collaborator to upload and delete by client id', async () => {
+            collaborators.add(`501:${COLLABORATOR_ID}`);
+            const upload = await request('POST', '', {
+                as: 'collaborator',
+                body: uploadForm('collab', 'c.txt', 'collab-file'),
+            });
+            expect(upload.status).toBe(200);
+            const onDisk = resolveAssetStoragePathPure(
+                filesDir,
+                buildAssetStoragePath(PROJECT_UUID, 'collab-file.txt'),
+            );
+            expect(await fs.pathExists(onDisk)).toBe(true);
+
+            const del = await request('DELETE', '/by-client-id/collab-file', { as: 'collaborator' });
+            expect(del.status).toBe(200);
+            expect(await del.json()).toEqual({ success: true, message: 'Asset deleted' });
+            expect(assets.size).toBe(0);
+            expect(await fs.pathExists(onDisk)).toBe(false);
+        });
+
+        it('allows an admin to read metadata of a private project asset', async () => {
+            const { asset } = await seedAsset(PROJECT_UUID, 501, 'admin-view');
+            const res = await request('GET', `/${asset.id}/metadata`, { as: 'admin' });
+            expect(res.status).toBe(200);
+            expect((await res.json()).data.clientId).toBe('admin-view');
+        });
+
+        it('returns 404 for an unknown project UUID before any handler work', async () => {
+            const res = await request('GET', '/storage-usage', {}, 'ffffffff-0000-4000-8000-00000000ffff');
+            expect(res.status).toBe(404);
+            expect(await res.json()).toEqual({ success: false, error: 'Project not found' });
+        });
     });
 });
