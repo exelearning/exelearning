@@ -45,7 +45,7 @@ import {
 import { getSession as getSessionDefault } from '../services/session-manager';
 import { type QueueStats, serverPriorityQueue as serverPriorityQueueDefault } from '../services/asset-priority-queue';
 import { castRequestBody } from './types/request-payloads';
-import { isSafePathSegment, safeJoin, sanitizeFileExtension } from '../utils/safe-path';
+import { isSafePathSegment, safeJoin, sanitizeFileExtension, sanitizeFolderPath } from '../utils/safe-path';
 import { buildAssetStoragePath } from '../utils/asset-paths';
 
 // Upload bodies. Fields stay optional so a missing one keeps the handlers' own
@@ -1498,23 +1498,4 @@ function serializeAsset(asset: Asset): SerializedAsset {
         createdAt: asset.created_at,
         updatedAt: asset.updated_at,
     };
-}
-
-/**
- * Helper: Sanitize folder path to prevent path traversal
- * Returns empty string for root, or sanitized path like "images/icons"
- */
-function sanitizeFolderPath(folderPath: string | undefined | null): string {
-    if (!folderPath) return '';
-
-    // Remove leading/trailing slashes and normalize
-    let sanitized = folderPath.trim().replace(/^\/+|\/+$/g, '');
-
-    // Remove any path traversal attempts
-    sanitized = sanitized.replace(/\.\./g, '').replace(/\/+/g, '/');
-
-    // Remove any invalid characters (keep alphanumeric, dash, underscore, dot, slash)
-    sanitized = sanitized.replace(/[^a-zA-Z0-9\-_./]/g, '_');
-
-    return sanitized;
 }

@@ -2667,11 +2667,7 @@ describe('Assets routes: storage failures and access boundaries', () => {
             expect(stored.storage_path).toBe(buildAssetStoragePath(PROJECT_UUID, 'folder-client.txt'));
         });
 
-        // TODO: sanitizeFolderPath trims leading slashes BEFORE removing "..", so a folderPath such as
-        // "../media" (or "/../etc/") is stored as "/media" ("/etc"). A leading-slash folder path is
-        // rejected by the file manager's isValidFolderPath (empty first segment), so the folder that
-        // holds the asset can no longer be renamed or deleted from the file manager.
-        it.skip('does not store a leading slash after removing a leading traversal segment', async () => {
+        it('does not store a leading slash after removing a leading traversal segment', async () => {
             const formData = uploadForm('x', 'x.txt', 'lead-slash');
             formData.append('folderPath', '../media');
 
