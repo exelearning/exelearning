@@ -13,6 +13,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn
 import type { Kysely } from 'kysely';
 import * as Y from 'yjs';
 import { cleanTestDb, createTestDb, destroyTestDb, seedTestProject, seedTestUser } from '../../test/helpers/test-db';
+import * as queries from '../db/queries';
 import type { Database } from '../db/types';
 import {
     compactToSnapshot,
@@ -355,12 +356,7 @@ describe('Yjs persistence with a real SQLite database', () => {
             expect(textOf(await loadDocumentEfficient(projectId))).toBe('kept');
         });
 
-        // TODO: versions are millisecond timestamps and loadDocumentWithUpdates keeps only updates with
-        // version > snapshot_version. An incremental update stored in the same millisecond as a compaction
-        // (concurrent collaborators, or a slower clock tick on Windows) gets version === snapshot_version, is
-        // not part of the snapshot, and is silently dropped on every later load; the next compaction then
-        // deletes it (deleteUpdatesUpToVersion uses <=). Un-skip once versions are strictly monotonic.
-        it.skip('keeps an update saved in the same millisecond as the compaction snapshot', async () => {
+        it('keeps an update saved in the same millisecond as the compaction snapshot', async () => {
             const client = trackedDoc();
             const updates = recordUpdates(client);
             client.getText('content').insert(0, 'A');
@@ -372,6 +368,40 @@ describe('Yjs persistence with a real SQLite database', () => {
             await saveIncrementalUpdate(projectId, updates[1]);
 
             expect(textOf(await loadDocumentEfficient(projectId))).toBe('AB');
+        });
+
+        it('neither skips nor prunes an update stored while a compaction is running', async () => {
+            const client = trackedDoc();
+            const updates = recordUpdates(client);
+            client.getText('content').insert(0, 'A');
+            await saveIncrementalUpdate(projectId, updates[0]);
+            // A collaborator's update lands after compaction has read the rows, in the same millisecond
+            // as the newest compacted update, so it is neither in the snapshot nor newer than it.
+            dateNowSpy.mockImplementation(() => clock);
+            client.getText('content').insert(1, 'B');
+            await saveIncrementalUpdate(projectId, updates[1]);
+            client.getText('content').insert(2, 'C');
+            configure({
+                db,
+                queries: {
+                    ...queries,
+                    loadDocumentWithUpdates: async (database, id) => {
+                        const stored = await queries.loadDocumentWithUpdates(database, id);
+                        await queries.saveIncrementalUpdate(database, id, updates[2]);
+                        return stored;
+                    },
+                },
+            });
+            await compactToSnapshot(projectId);
+            configure({ db });
+
+            expect(await countRows('yjs_updates')).toBe(1);
+            expect(textOf(await loadDocument(projectId))).toBe('ABC');
+            expect(textOf(await loadDocumentEfficient(projectId))).toBe('ABC');
+
+            await compactToSnapshot(projectId);
+            expect(await countRows('yjs_updates')).toBe(0);
+            expect(textOf(await loadDocumentEfficient(projectId))).toBe('ABC');
         });
     });
 

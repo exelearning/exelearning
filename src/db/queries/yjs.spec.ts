@@ -32,6 +32,7 @@ import {
     getUpdateStats,
     saveIncrementalUpdate,
     deleteUpdatesUpToVersion,
+    deleteUpdatesByIds,
     loadDocumentWithUpdates,
     // Version history
     createVersionSnapshot,
@@ -935,6 +936,69 @@ describe('Yjs Queries', () => {
             });
         });
 
+        describe('deleteUpdatesByIds', () => {
+            it('deletes only the given rows of the given project, even when versions collide', async () => {
+                const otherProjectId = await seedTestProject(db, testUserId, {
+                    uuid: 'fedcba9876543210fedcba9876543210',
+                });
+                const compacted = await createUpdate(db, {
+                    project_id: testProjectId,
+                    update_data: new Uint8Array([1]),
+                    version: '100',
+                    client_id: null,
+                });
+                const sameMillisecond = await createUpdate(db, {
+                    project_id: testProjectId,
+                    update_data: new Uint8Array([2]),
+                    version: '100',
+                    client_id: null,
+                });
+                const otherProject = await createUpdate(db, {
+                    project_id: otherProjectId,
+                    update_data: new Uint8Array([3]),
+                    version: '100',
+                    client_id: null,
+                });
+
+                const count = await deleteUpdatesByIds(db, testProjectId, [compacted.id, otherProject.id]);
+
+                expect(count).toBe(1);
+                expect((await findUpdatesByProjectId(db, testProjectId)).map(u => u.id)).toEqual([sameMillisecond.id]);
+                expect((await findUpdatesByProjectId(db, otherProjectId)).map(u => u.id)).toEqual([otherProject.id]);
+            });
+
+            it('deletes more ids than fit in one statement chunk', async () => {
+                const ids: number[] = [];
+                for (let i = 0; i < 1201; i++) {
+                    const row = await createUpdate(db, {
+                        project_id: testProjectId,
+                        update_data: new Uint8Array([i % 256]),
+                        version: String(1000 + i),
+                        client_id: null,
+                    });
+                    ids.push(row.id);
+                }
+
+                const count = await deleteUpdatesByIds(db, testProjectId, ids.slice(0, 1200));
+
+                expect(count).toBe(1200);
+                const remaining = await findUpdatesByProjectId(db, testProjectId);
+                expect(remaining.map(u => u.id)).toEqual([ids[1200]]);
+            });
+
+            it('does nothing for an empty id list', async () => {
+                await createUpdate(db, {
+                    project_id: testProjectId,
+                    update_data: new Uint8Array([1]),
+                    version: '100',
+                    client_id: null,
+                });
+
+                expect(await deleteUpdatesByIds(db, testProjectId, [])).toBe(0);
+                expect(await countUpdates(db, testProjectId)).toBe(1);
+            });
+        });
+
         describe('loadDocumentWithUpdates', () => {
             it('should return snapshot and relevant updates', async () => {
                 // Create snapshot at version 100
@@ -972,6 +1036,24 @@ describe('Yjs Queries', () => {
                 expect(result.updates.length).toBe(2);
                 expect(result.updates[0].version).toBe('150');
                 expect(result.updates[1].version).toBe('200');
+            });
+
+            it('keeps an update whose version equals the snapshot version (#2841)', async () => {
+                await createSnapshot(db, {
+                    project_id: testProjectId,
+                    snapshot_data: new Uint8Array([1, 2, 3]),
+                    snapshot_version: '100',
+                });
+                await createUpdate(db, {
+                    project_id: testProjectId,
+                    update_data: new Uint8Array([10]),
+                    version: '100',
+                    client_id: null,
+                });
+
+                const result = await loadDocumentWithUpdates(db, testProjectId);
+
+                expect(result.updates.map(u => u.version)).toEqual(['100']);
             });
 
             it('should return all updates when no snapshot exists', async () => {
