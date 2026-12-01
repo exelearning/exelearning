@@ -593,17 +593,22 @@ describe('ServerLatexPreRenderer', () => {
             expect(refGlyphs(second.html)).toBe('1');
         });
 
-        // TODO: renderLatexExpression extracts the SVG with the lazy regex
-        // /<svg[^>]*>[\s\S]*?<\/svg>/, which stops at the first nested </svg>. MathJax draws a
-        // numbered equation (mlabeledtr) with nested <svg data-table> elements, so the outer SVG
-        // is cut short: the equation number "(1)" is dropped and the emitted markup has two <svg>
-        // openings but only one </svg>. Unskip once the extraction keeps the whole outer element.
-        it.skip('keeps the equation number and balanced SVG markup for numbered equations', async () => {
+        it('keeps the equation number and balanced SVG markup for numbered equations', async () => {
             const result = await renderer.preRender('<p>\\begin{equation}x\\end{equation}</p>');
 
             expect(result.count).toBe(1);
             expect((result.html.match(/<svg\b/g) || []).length).toBe((result.html.match(/<\/svg>/g) || []).length);
             expect(glyphsOf(result.html)).toBe('𝑥(1)');
+        });
+
+        it('keeps every row number and balanced SVG markup for a numbered align', async () => {
+            const result = await renderer.preRender('<p>\\begin{align}a&=b\\\\c&=d\\end{align}</p>');
+
+            expect(result.count).toBe(1);
+            expect((result.html.match(/<svg\b/g) || []).length).toBe((result.html.match(/<\/svg>/g) || []).length);
+            const glyphs = glyphsOf(result.html);
+            expect(glyphs).toContain('(1)');
+            expect(glyphs).toContain('(2)');
         });
 
         it('treats starred environments as plain block formulas', async () => {
