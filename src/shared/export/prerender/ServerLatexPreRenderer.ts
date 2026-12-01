@@ -43,17 +43,33 @@ const LATEX_PATTERNS: Array<{ regex: RegExp; display: 'inline' | 'block' }> = [
 ];
 
 // TikZ code, which TikZJax draws, not MathJax. Nothing inside it is a formula,
-// not even an environment such as a circuit's \begin{scope}. A block that is
-// never closed runs to the end of the text. Mirrors TIKZ_BLOCK in LatexPreRenderer.js.
-const TIKZ_BLOCK = /\\begin\{(tikzpicture|circuitikz)\}[\s\S]*?(?:\\end\{\1\}|$)/g;
+// not even an environment such as a circuit's \begin{scope}. Only a closed block
+// counts: a \begin that is never closed is a mention, not code TikZJax could draw.
+// Mirrors TIKZ_BLOCK in LatexPreRenderer.js.
+const TIKZ_BLOCK = /\\begin\{(tikzpicture|circuitikz)\}[\s\S]*?\\end\{\1\}/g;
 
 interface TextRange {
     start: number;
     end: number;
 }
 
-function findTikzRanges(text: string): TextRange[] {
-    return [...text.matchAll(TIKZ_BLOCK)].map(match => ({ start: match.index, end: match.index + match[0].length }));
+/**
+ * The TikZ code of a text, where no formula is searched. In HTML, a \begin
+ * inside an attribute or an element whose content is skipped, such as code,
+ * opens no block: it is a mention, and the search goes on from its next character.
+ */
+function findTikzRanges(text: string, html = true): TextRange[] {
+    const ranges: TextRange[] = [];
+    TIKZ_BLOCK.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = TIKZ_BLOCK.exec(text)) !== null) {
+        if (html && shouldSkipPosition(text, match.index)) {
+            TIKZ_BLOCK.lastIndex = match.index + 1;
+            continue;
+        }
+        ranges.push({ start: match.index, end: match.index + match[0].length });
+    }
+    return ranges;
 }
 
 function overlapsRanges(ranges: TextRange[], start: number, end: number): boolean {
@@ -574,7 +590,7 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
         const formattingTagPattern =
             /<(?:strong|em|b|i|u|mark|s|del|ins|sub|sup)(?:\s+[A-Za-z_:][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/i;
 
-        const tikzRanges = findTikzRanges(html);
+        const tikzRanges = findTikzRanges(html, !plainText);
         for (const pattern of LATEX_PATTERNS) {
             pattern.regex.lastIndex = 0;
             let match: RegExpExecArray | null;

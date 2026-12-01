@@ -594,7 +594,7 @@ test('quick-questions preserves imported formula formatting and keeps attribute 
         body:
             '0#<a href="/help" title="\\(">help</a> ' +
             '\\[a+b=<BR><SPAN style=color:red>c</SPAN>\\] ' +
-            '<code>\\(</code> starts; <code>\\)</code> ends. ' +
+            '<code>\\(</code> starts; <code>\\)</code> ends; <code>\\begin{tikzpicture}</code> draws. ' +
             '\\(d<span style=color:red>+e</span>=f\\) ' +
             // A tag in forms the browser accepts: an unquoted value with "=", and a stray "/".
             '<a href=/x?a=b title="\\(" / x>more</a> \\(x<y\\) and \\(p<q\\)#Yes#No',
@@ -607,8 +607,9 @@ test('quick-questions preserves imported formula formatting and keeps attribute 
     await preview.locator('#quextStartGame-0').click();
     const question = preview.locator('#quextQuestion-0');
     await expect(question.locator('a')).toHaveText(['help', 'more']);
-    await expect(question.locator('code')).toHaveText(['\\(', '\\)']);
-    // The "\(" of the second title, skipped, no longer takes "\(x<y\)" with it.
+    await expect(question.locator('code')).toHaveText(['\\(', '\\)', '\\begin{tikzpicture}']);
+    // The "\(" of the second title, skipped, no longer takes "\(x<y\)" with it, and the
+    // \begin{tikzpicture} in code, a mention, opens no TikZ code that hides what follows.
     await expect(question.locator('.exe-math-rendered')).toHaveCount(4);
     const formulas = await question
         .locator('.exe-math-rendered')

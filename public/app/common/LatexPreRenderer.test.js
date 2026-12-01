@@ -395,14 +395,63 @@ describe('LatexPreRenderer', () => {
         describe('TikZ code, which TikZJax draws', () => {
             const circuit =
                 '\\begin{circuitikz}\\begin{scope}[shift={(1,0)}]\\draw (0,0) to[R] (2,0);\\end{scope}\\end{circuitikz}';
-            const unclosed = '\\begin{tikzpicture}\\begin{scope}\\draw (0,0) -- (1,1);\\end{scope}';
+            // The formulas MathJax was asked to draw
+            const drawn = () => globalThis.MathJax.tex2svg.mock.calls.map(([latex]) => latex);
 
-            test('is left whole, a scope inside it included, even when it is never closed', async () => {
-                const result = await LatexPreRenderer.preRender(`<p>\\(x\\) and ${circuit}</p><p>${unclosed}</p>`);
+            test('is left whole, a scope inside it included', async () => {
+                const result = await LatexPreRenderer.preRender(`<p>\\(x\\) and ${circuit}</p>`);
 
                 expect(result.count).toBe(1);
                 expect(result.html).toContain(circuit);
-                expect(result.html).toContain(unclosed);
+            });
+
+            // Inside an iDevice, as in a preview: its pass has no fallback for text
+            // nodes, which would find these formulas again.
+            test('is not opened by a \\begin in code or an attribute, which is a mention', async () => {
+                const html =
+                    '<div class="idevice_node">' +
+                    String.raw`<p><code>\begin{circuitikz}</code> then \(a\)</p>` +
+                    String.raw`<p><a href="#" title="\begin{tikzpicture}">link</a> then \(b\)</p>` +
+                    String.raw`<p>Write <code>\begin{tikzpicture}</code>, then \(c\), then <code>\end{tikzpicture}</code>.</p>` +
+                    '</div>';
+
+                const result = await LatexPreRenderer.preRender(html);
+
+                expect(result.count).toBe(3);
+                expect(drawn()).toEqual(['a', 'b', 'c']);
+            });
+
+            test('is not opened by a \\begin that is never closed, which is a mention', async () => {
+                await LatexPreRenderer.preRender(
+                    String.raw`<div class="idevice_node"><p>Write \begin{tikzpicture} to start a drawing, then \(x\).</p></div>`
+                );
+
+                expect(drawn()).toEqual(['x']);
+            });
+
+            test('is not opened by a \\begin in code in an HTML field of a game', async () => {
+                const data = { questionsGame: [{ quextion: String.raw`<code>\begin{circuitikz}</code> then \(x\)` }] };
+                const encrypted = LatexPreRenderer._encrypt(JSON.stringify(data));
+
+                await LatexPreRenderer.preRenderDataGameLatex(
+                    `<div class="quick-questions-DataGame js-hidden">${encrypted}</div>`
+                );
+
+                expect(drawn()).toEqual(['x']);
+            });
+
+            test('is not opened by a \\begin in code in an HTML field of a JSON iDevice', async () => {
+                const node = document.createElement('div');
+                node.className = 'idevice_node';
+                node.setAttribute('data-idevice-type', 'trueorfalse');
+                node.setAttribute(
+                    'data-idevice-json-data',
+                    JSON.stringify({ questionsGame: [{ question: String.raw`<code>\begin{circuitikz}</code> then \(x\)` }] })
+                );
+
+                await LatexPreRenderer.preRender(node.outerHTML);
+
+                expect(drawn()).toEqual(['x']);
             });
 
             test('is left whole by the pass for text nodes', async () => {

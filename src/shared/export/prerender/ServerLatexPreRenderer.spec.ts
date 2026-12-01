@@ -149,6 +149,39 @@ describe('ServerLatexPreRenderer', () => {
             expect(result.html).toContain(String.raw`data-latex="\(x+1\)"`);
         });
 
+        it('leaves TikZ code whole, a scope inside it included', async () => {
+            const circuit = String.raw`\begin{circuitikz}\begin{scope}\draw (0,0) to[R] (2,0);\end{scope}\end{circuitikz}`;
+
+            const result = await renderer.preRender(String.raw`<p>\(x\) and ${circuit}</p>`);
+
+            expect(result.count).toBe(1);
+            expect(result.html).toContain(circuit);
+        });
+
+        it('takes a \\begin in code or an attribute for a mention, not for TikZ code', async () => {
+            // Each of these used to leave every later formula of the page unrendered.
+            const html =
+                String.raw`<code>\begin{circuitikz}</code><p>\(a\)</p>` +
+                String.raw`<p><a href="#" title="\begin{tikzpicture}">link</a> then \(b\)</p>` +
+                String.raw`<p>Write <code>\begin{tikzpicture}</code>, then \(c\), then <code>\end{tikzpicture}</code>.</p>`;
+
+            const result = await renderer.preRender(html);
+
+            expect(result.count).toBe(3);
+            for (const name of ['a', 'b', 'c']) {
+                expect(result.html).toContain(String.raw`data-latex="\(${name}\)"`);
+            }
+        });
+
+        it('takes a \\begin that is never closed for a mention, not for TikZ code', async () => {
+            const html = String.raw`<p>Write \begin{tikzpicture} to start a drawing.</p><p>\(x\)</p>`;
+
+            const result = await renderer.preRender(html);
+
+            expect(result.count).toBe(1);
+            expect(result.html).toContain(String.raw`data-latex="\(x\)"`);
+        });
+
         it('should return unchanged HTML for text without LaTeX', async () => {
             const html = '<p>Hello world</p>';
             const result = await renderer.preRender(html);
@@ -368,17 +401,6 @@ describe('ServerLatexPreRenderer', () => {
             expect(result.html).toBe(html);
         });
 
-        it('leaves TikZ code whole, a scope inside it included, even when it is never closed', async () => {
-            const circuit = String.raw`\begin{circuitikz}\begin{scope}\draw (0,0) to[R] (2,0);\end{scope}\end{circuitikz}`;
-            const unclosed = String.raw`\begin{tikzpicture}\begin{scope}\draw (0,0) -- (1,1);\end{scope}`;
-
-            const result = await renderer.preRender(String.raw`<p>\(x\) and ${circuit}</p><p>${unclosed}</p>`);
-
-            expect(result.count).toBe(1);
-            expect(result.html).toContain(circuit);
-            expect(result.html).toContain(unclosed);
-        });
-
         it('leaves the circuits of electrical-circuits to TikZJax, as the browser does', async () => {
             const tikz = String.raw`\begin{circuitikz}\begin{scope}[shift={(1,0)}]\draw (0,0) to[R] (2,0);\end{scope}\end{circuitikz}`;
             const data = { questionsGame: [{ quextion: String.raw`Is \(R_1<R_2\)?`, tikzCode: tikz }] };
@@ -391,6 +413,18 @@ describe('ServerLatexPreRenderer', () => {
 
             expect(question.quextion).toContain('exe-math-rendered');
             expect(question.tikzCode).toBe(tikz);
+        });
+
+        it('takes a \\begin in code in an HTML field of a game for a mention, not for TikZ code', async () => {
+            const data = { questionsGame: [{ quextion: String.raw`<code>\begin{circuitikz}</code> then \(x\)` }] };
+            const cls = 'quick-questions-DataGame js-hidden';
+            const html = `<div class="${cls}">${encryptDataGame(JSON.stringify(data))}</div>`;
+
+            const result = await renderer.preRenderDataGameLatex(html);
+            const inner = result.html.match(new RegExp(`<div class="${cls}">([\\s\\S]*?)</div>`))![1];
+            const [question] = JSON.parse(decryptDataGame(inner)).questionsGame;
+
+            expect(question.quextion).toContain(String.raw`data-latex="\(x\)"`);
         });
 
         describe('JSON written as text (trivial)', () => {
@@ -490,6 +524,16 @@ describe('ServerLatexPreRenderer', () => {
             expect(result.html).toContain('exe-math-rendered');
             // Raw delimiters must be gone from the (now pre-rendered) attribute.
             expect(result.html).not.toContain('\\(x^2\\)');
+        });
+
+        it('takes a \\begin in code in an HTML field for a mention, not for TikZ code', async () => {
+            const html = buildIdevice('trueorfalse', {
+                questionsGame: [{ question: String.raw`<code>\begin{circuitikz}</code> then \(x\)` }],
+            });
+
+            const result = await renderer.preRender(html);
+
+            expect(decodeJsonAttr(result.html).questionsGame[0].question).toContain(String.raw`data-latex="\(x\)"`);
         });
 
         it('recursively pre-renders nested LaTeX for adaptative-quiz', async () => {

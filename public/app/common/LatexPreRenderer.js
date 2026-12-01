@@ -20,10 +20,11 @@
     const HAS_LATEX_PATTERN = /\\\(|\\\[|\$\$|\\begin\{|\\(?:eq)?ref\{/;
 
     // TikZ code, which TikZJax draws, not MathJax. Nothing inside it is a
-    // formula, not even an environment such as a circuit's \begin{scope}. A
-    // block that is never closed runs to the end of the text.
+    // formula, not even an environment such as a circuit's \begin{scope}. Only
+    // a closed block counts: a \begin that is never closed is a mention, not
+    // code TikZJax could draw.
     // Mirrors TIKZ_BLOCK in src/shared/export/prerender/ServerLatexPreRenderer.ts.
-    const TIKZ_BLOCK = /\\begin\{(tikzpicture|circuitikz)\}[\s\S]*?(?:\\end\{\1\}|$)/g;
+    const TIKZ_BLOCK = /\\begin\{(tikzpicture|circuitikz)\}[\s\S]*?\\end\{\1\}/g;
 
     // Patterns for matching LaTeX in innerHTML (may contain <br>, &nbsp;, etc.)
     const LATEX_PATTERNS = [
@@ -123,15 +124,26 @@
     }
 
     /**
-     * Find the TikZ code of a text, where no formula is searched
+     * Find the TikZ code of a text, where no formula is searched. In HTML, a
+     * \begin inside an attribute or an element whose content is skipped, such
+     * as code, opens no block: it is a mention, and the search goes on from
+     * its next character.
      * @param {string} text - Text or HTML
+     * @param {boolean} [html=true] - Whether the text is HTML
      * @returns {Array<{start: number, end: number}>}
      */
-    function findTikzRanges(text) {
-        return Array.from(text.matchAll(TIKZ_BLOCK), match => ({
-            start: match.index,
-            end: match.index + match[0].length,
-        }));
+    function findTikzRanges(text, html = true) {
+        const ranges = [];
+        TIKZ_BLOCK.lastIndex = 0;
+        let match;
+        while ((match = TIKZ_BLOCK.exec(text)) !== null) {
+            if (html && shouldSkipPosition(text, match.index)) {
+                TIKZ_BLOCK.lastIndex = match.index + 1;
+                continue;
+            }
+            ranges.push({ start: match.index, end: match.index + match[0].length });
+        }
+        return ranges;
     }
 
     /**
@@ -622,7 +634,7 @@
             if (!HAS_LATEX_PATTERN.test(text)) continue;
 
             const matches = [];
-            const tikzRanges = findTikzRanges(text);
+            const tikzRanges = findTikzRanges(text, false);
             for (const pattern of LATEX_PATTERNS) {
                 pattern.regex.lastIndex = 0;
                 let match;
@@ -1183,7 +1195,7 @@
 
         // Collect ALL matches from all patterns with their positions
         const allMatches = [];
-        const tikzRanges = findTikzRanges(text);
+        const tikzRanges = findTikzRanges(text, !plainText);
         for (const pattern of LATEX_PATTERNS) {
             pattern.regex.lastIndex = 0;
             let match;
