@@ -2902,17 +2902,75 @@ describe('Assets routes: storage failures and access boundaries', () => {
     });
 
     describe('chunk number validation', () => {
-        // TODO: POST /upload-chunk bounds resumableTotalChunks but never checks that
-        // resumableChunkNumber lies in 1..totalChunks. Chunks 1 and 3 of a 2-chunk upload are
-        // accepted, the upload reports allUploaded=true (2 distinct chunks), and finalize then
-        // fails with 500 because chunk_2 does not exist (the write stream to the final asset
-        // location is already open at that point). An out-of-range chunk number should be rejected with 400.
-        it.skip('rejects a chunk number greater than the declared total', async () => {
+        it('rejects a chunk number greater than the declared total', async () => {
             await request('POST', '/upload-chunk', { body: chunkForm('range-id', 1, 2, 'one') });
             const res = await request('POST', '/upload-chunk', { body: chunkForm('range-id', 3, 2, 'three') });
 
             expect(res.status).toBe(400);
             expect((await res.json()).success).toBe(false);
+        });
+
+        it('does not count an out-of-range chunk towards completion', async () => {
+            await request('POST', '/upload-chunk', { body: chunkForm('range-count', 1, 2, 'one') });
+            await request('POST', '/upload-chunk', { body: chunkForm('range-count', 3, 2, 'three') });
+
+            const entry = __getChunkUploadsForTest().get(`${PROJECT_UUID}:range-count`);
+            expect([...entry!.uploadedChunks]).toEqual([1]);
+            expect(await fs.pathExists(path.join(entry!.chunkDir, 'chunk_3'))).toBe(false);
+        });
+
+        it('rejects a negative chunk number before staging anything', async () => {
+            const res = await request('POST', '/upload-chunk', { body: chunkForm('range-neg', -1, 2, 'x') });
+
+            expect(res.status).toBe(400);
+            expect(await res.json()).toEqual({ success: false, error: 'Invalid resumableChunkNumber' });
+            expect(__getChunkUploadsForTest().has(`${PROJECT_UUID}:range-neg`)).toBe(false);
+        });
+
+        it('rejects a non-numeric chunk number', async () => {
+            const formData = chunkForm('range-nan', 1, 2, 'x');
+            formData.set('resumableChunkNumber', 'abc');
+            const res = await request('POST', '/upload-chunk', { body: formData });
+
+            expect(res.status).toBe(400);
+            expect((await res.json()).success).toBe(false);
+            expect(__getChunkUploadsForTest().has(`${PROJECT_UUID}:range-nan`)).toBe(false);
+        });
+
+        it('checks the chunk number against the total recorded by the first chunk', async () => {
+            await request('POST', '/upload-chunk', { body: chunkForm('range-total', 1, 2, 'one') });
+            // A later chunk cannot widen the range by declaring a larger total.
+            const res = await request('POST', '/upload-chunk', { body: chunkForm('range-total', 3, 5, 'three') });
+
+            expect(res.status).toBe(400);
+            expect(await res.json()).toEqual({ success: false, error: 'Invalid resumableChunkNumber' });
+            expect(__getChunkUploadsForTest().get(`${PROJECT_UUID}:range-total`)!.totalChunks).toBe(2);
+        });
+
+        it('GET /upload-chunk rejects a negative chunk number', async () => {
+            const res = await request('GET', '/upload-chunk?resumableIdentifier=range-get&resumableChunkNumber=-1');
+
+            expect(res.status).toBe(400);
+            expect(await res.json()).toEqual({ success: false, error: 'Invalid resumableChunkNumber' });
+        });
+
+        it('GET /upload-chunk rejects a chunk number above the tracked total', async () => {
+            await request('POST', '/upload-chunk', { body: chunkForm('range-get-total', 1, 2, 'one') });
+            const res = await request(
+                'GET',
+                '/upload-chunk?resumableIdentifier=range-get-total&resumableChunkNumber=3',
+            );
+
+            expect(res.status).toBe(400);
+            expect(await res.json()).toEqual({ success: false, error: 'Invalid resumableChunkNumber' });
+        });
+
+        it('GET /upload-chunk still reports an in-range uploaded chunk', async () => {
+            await request('POST', '/upload-chunk', { body: chunkForm('range-get-ok', 2, 2, 'two') });
+            const res = await request('GET', '/upload-chunk?resumableIdentifier=range-get-ok&resumableChunkNumber=2');
+
+            expect(res.status).toBe(200);
+            expect(await res.json()).toEqual({ exists: true });
         });
     });
 

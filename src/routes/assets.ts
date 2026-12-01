@@ -550,6 +550,12 @@ export function createAssetsRoutes(deps: AssetsDependencies = defaultDependencie
                 }
 
                 const upload = chunkUploads.get(`${projectId}:${identifier}`);
+                // Chunk numbers are 1-based and bounded by the total recorded for the upload (#2847).
+                if (chunkNumber < 1 || (upload && chunkNumber > upload.totalChunks)) {
+                    set.status = 400;
+                    return { success: false, error: 'Invalid resumableChunkNumber' };
+                }
+
                 if (upload?.uploadedChunks.has(chunkNumber)) {
                     // Chunk exists, skip upload
                     set.status = 200;
@@ -592,6 +598,16 @@ export function createAssetsRoutes(deps: AssetsDependencies = defaultDependencie
                         if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > MAX_TOTAL_CHUNKS) {
                             set.status = 400;
                             return { success: false, error: 'Invalid resumableTotalChunks' };
+                        }
+
+                        // Chunk numbers are 1-based and must lie within the declared total. Once an
+                        // upload is tracked, its first recorded total wins so a later chunk cannot widen
+                        // the range. An out-of-range chunk would otherwise count towards completion and
+                        // make finalize fail on a missing chunk file (#2847).
+                        const trackedTotal = chunkUploads.get(`${projectId}:${identifier}`)?.totalChunks ?? totalChunks;
+                        if (chunkNumber < 1 || chunkNumber > trackedTotal) {
+                            set.status = 400;
+                            return { success: false, error: 'Invalid resumableChunkNumber' };
                         }
 
                         // Resolve the chunk buffer early so we can enforce the per-chunk size cap
