@@ -996,4 +996,493 @@ describe('Folder Manager Service', () => {
             expect(extracted).toBeFalsy();
         });
     });
+
+    // ============================================================================
+    // ERROR PATHS, UNSAFE INPUT AND PARTIAL FAILURES
+    // ============================================================================
+
+    describe('error paths and edge cases', () => {
+        function serviceWith(overrides: Partial<Parameters<typeof createFolderManagerService>[0]> = {}) {
+            return createFolderManagerService({
+                db,
+                queries: assetQueries,
+                fs,
+                path,
+                fflate,
+                resolveAssetStoragePath: (storagePath: string) => resolveAssetStoragePathPure(tempDir, storagePath),
+                tryResolveAssetStoragePath: (storagePath: string) =>
+                    tryResolveAssetStoragePathPure(tempDir, storagePath),
+                ...overrides,
+            });
+        }
+
+        async function seedOtherProject(): Promise<number> {
+            return seedTestProject(db, testUserId, { uuid: `other-proj-${Date.now()}`, title: 'Other' });
+        }
+
+        let zipCounter = 0;
+        async function seedZipAsset(
+            entries: Record<string, Uint8Array>,
+            overrides: Record<string, unknown> = {},
+        ): Promise<{ id: number; zipPath: string }> {
+            zipCounter++;
+            const zipPath = path.join(tempDir, 'assets', testProjectUuid, `edge-${zipCounter}.zip`);
+            await fs.ensureDir(path.dirname(zipPath));
+            await fs.writeFile(zipPath, Buffer.from(fflate.zipSync(entries)));
+            const asset = await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'archive.zip',
+                storage_path: zipPath,
+                folder_path: '',
+                mime_type: 'application/zip',
+                ...overrides,
+            });
+            return { id: asset.id, zipPath };
+        }
+
+        const text = (value: string) => new TextEncoder().encode(value);
+
+        it('sanitizeFolderName truncates names longer than 255 characters', () => {
+            const sanitized = service.sanitizeFolderName('b'.repeat(300));
+            expect(sanitized).toBe('b'.repeat(255));
+            expect(service.isValidFolderName(sanitized)).toBe(true);
+        });
+
+        it('sanitizeFolderName strips control characters that isValidFolderName rejects', () => {
+            expect(service.isValidFolderName('a\u0001b')).toBe(false);
+            expect(service.sanitizeFolderName('a\u0001b\u001fc')).toBe('abc');
+        });
+
+        it('renameFolder rejects invalid source or destination paths without touching rows', async () => {
+            const asset = await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'a.txt',
+                storage_path: '/a.txt',
+                folder_path: 'src',
+            });
+
+            expect(await service.renameFolder(testProjectId, 'src', '../escape')).toEqual({
+                success: false,
+                error: 'Invalid folder path',
+            });
+            expect(await service.renameFolder(testProjectId, 'bad|name', 'dest')).toEqual({
+                success: false,
+                error: 'Invalid folder path',
+            });
+            expect((await assetQueries.findAssetById(db, asset.id))!.folder_path).toBe('src');
+        });
+
+        it('moveFolder rejects invalid paths', async () => {
+            const result = await service.moveFolder(testProjectId, 'ok', 'a/../b');
+            expect(result).toEqual({ success: false, error: 'Invalid folder path' });
+        });
+
+        it('moveFolder fails when the source folder is empty or missing', async () => {
+            const result = await service.moveFolder(testProjectId, 'ghost', 'images');
+            expect(result.success).toBe(false);
+            expect(result.error).toContain('does not exist');
+        });
+
+        it('moveFolder to the root moves a nested folder up one level', async () => {
+            await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'deep.txt',
+                storage_path: '/deep.txt',
+                folder_path: 'a/b',
+            });
+
+            const result = await service.moveFolder(testProjectId, 'a/b', '');
+
+            expect(result).toEqual({ success: true, affectedCount: 1 });
+            const moved = await assetQueries.findAssetsInFolder(db, testProjectId, 'b');
+            expect(moved.map(a => a.filename)).toEqual(['deep.txt']);
+        });
+
+        it('moveFolder refuses to merge into an existing folder of the same name at the destination', async () => {
+            const moving = await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'one.txt',
+                storage_path: '/one.txt',
+                folder_path: 'icons',
+            });
+            await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'two.txt',
+                storage_path: '/two.txt',
+                folder_path: 'images/icons',
+            });
+
+            const result = await service.moveFolder(testProjectId, 'icons', 'images');
+
+            expect(result.success).toBe(false);
+            expect(result.error).toContain('already exists at destination');
+            expect((await assetQueries.findAssetById(db, moving.id))!.folder_path).toBe('icons');
+        });
+
+        it('deleteFolder rejects invalid paths and deletes nothing', async () => {
+            await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'a.txt',
+                storage_path: '/a.txt',
+                folder_path: 'keep',
+            });
+
+            const result = await service.deleteFolder(testProjectId, 'keep/..');
+
+            expect(result).toEqual({ success: false, error: 'Invalid folder path' });
+            expect(await service.folderExists(testProjectId, 'keep')).toBe(true);
+        });
+
+        it('moveAssets rejects an invalid destination before moving anything', async () => {
+            const asset = await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'a.txt',
+                storage_path: '/a.txt',
+                folder_path: 'src',
+                client_id: 'mv-invalid',
+            });
+
+            const result = await service.moveAssets(testProjectId, [{ type: 'file', clientId: 'mv-invalid' }], 'x/CON');
+
+            expect(result).toEqual({ success: false, error: 'Invalid destination path' });
+            expect((await assetQueries.findAssetById(db, asset.id))!.folder_path).toBe('src');
+        });
+
+        it('moveAssets ignores unknown client ids and malformed items', async () => {
+            const result = await service.moveAssets(
+                testProjectId,
+                [{ type: 'file', clientId: 'does-not-exist' }, { type: 'file' }, { type: 'folder' }],
+                'dest',
+            );
+            expect(result).toEqual({ success: true, affectedCount: 0 });
+        });
+
+        it('moveAssets does not treat an asset as conflicting with itself', async () => {
+            const asset = await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'same.txt',
+                storage_path: '/same.txt',
+                folder_path: 'here',
+                client_id: 'self-move',
+            });
+
+            const result = await service.moveAssets(testProjectId, [{ type: 'file', clientId: 'self-move' }], 'here');
+
+            expect(result).toEqual({ success: true, affectedCount: 1 });
+            expect((await assetQueries.findAssetById(db, asset.id))!.folder_path).toBe('here');
+        });
+
+        it('moveAssets returns the folder error and keeps items moved before it (non-atomic batch)', async () => {
+            const file = await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'first.txt',
+                storage_path: '/first.txt',
+                folder_path: 'src',
+                client_id: 'batch-first',
+            });
+
+            const result = await service.moveAssets(
+                testProjectId,
+                [
+                    { type: 'file', clientId: 'batch-first' },
+                    { type: 'folder', path: 'missing-folder' },
+                ],
+                'dest',
+            );
+
+            expect(result.success).toBe(false);
+            expect(result.error).toContain('does not exist');
+            // Earlier items in the batch are not rolled back.
+            expect((await assetQueries.findAssetById(db, file.id))!.folder_path).toBe('dest');
+        });
+
+        it('duplicateAsset refuses an asset from another project', async () => {
+            const otherProjectId = await seedOtherProject();
+            const foreign = await assetQueries.createAsset(db, {
+                project_id: otherProjectId,
+                filename: 'secret.txt',
+                storage_path: '/secret.txt',
+                folder_path: '',
+            });
+
+            const result = await service.duplicateAsset(testProjectId, testProjectUuid, foreign.id);
+
+            expect(result).toEqual({ success: false, error: 'Asset does not belong to this project' });
+            expect(await assetQueries.findAssetByPath(db, testProjectId, '', 'secret (copy).txt')).toBeUndefined();
+        });
+
+        it('duplicateAsset reports a copy failure when the stored path cannot be resolved', async () => {
+            const original = await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'outside.txt',
+                storage_path: '/etc/outside.txt',
+                folder_path: '',
+            });
+
+            const result = await service.duplicateAsset(testProjectId, testProjectUuid, original.id);
+
+            expect(result).toEqual({
+                success: false,
+                error: 'Failed to copy file: source storage path is not resolvable',
+            });
+            expect(await assetQueries.findAssetByPath(db, testProjectId, '', 'outside (copy).txt')).toBeUndefined();
+        });
+
+        it('duplicateAsset reports a copy failure when the source file is missing and creates no row', async () => {
+            const original = await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'gone.txt',
+                storage_path: `assets/${getAssetShard(testProjectUuid)}/${testProjectUuid}/gone-client/gone.txt`,
+                folder_path: '',
+            });
+
+            const result = await service.duplicateAsset(testProjectId, testProjectUuid, original.id);
+
+            expect(result.success).toBe(false);
+            expect(result.error).toStartWith('Failed to copy file:');
+            expect(await assetQueries.findAssetByPath(db, testProjectId, '', 'gone (copy).txt')).toBeUndefined();
+        });
+
+        it('duplicateAsset rejects an unsafe project uuid without writing outside the assets root', async () => {
+            const sourceDir = path.join(tempDir, 'assets', testProjectUuid, 'unsafe-src');
+            await fs.ensureDir(sourceDir);
+            await fs.writeFile(path.join(sourceDir, 'x.txt'), 'x');
+            const original = await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'x.txt',
+                storage_path: path.join(sourceDir, 'x.txt'),
+                folder_path: '',
+            });
+
+            const result = await service.duplicateAsset(testProjectId, '../escape', original.id);
+
+            expect(result.success).toBe(false);
+            expect(result.error).toContain('Failed to copy file');
+            expect(await fs.pathExists(path.join(tempDir, 'escape'))).toBe(false);
+            expect(await assetQueries.findAssetByPath(db, testProjectId, '', 'x (copy).txt')).toBeUndefined();
+        });
+
+        it('duplicateAsset still reports the database failure when cleaning up the copy also fails', async () => {
+            const sourceDir = path.join(tempDir, 'assets', testProjectUuid, 'double-fail');
+            await fs.ensureDir(sourceDir);
+            await fs.writeFile(path.join(sourceDir, 'doc.txt'), 'content');
+            const original = await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'doc.txt',
+                storage_path: path.join(sourceDir, 'doc.txt'),
+                folder_path: '',
+            });
+            const removed: string[] = [];
+            const failingService = serviceWith({
+                queries: {
+                    ...assetQueries,
+                    createAsset: async () => {
+                        throw new Error('UNIQUE constraint failed');
+                    },
+                },
+                fs: {
+                    ...fs,
+                    remove: async (target: string) => {
+                        removed.push(target);
+                        throw new Error('EBUSY: resource busy');
+                    },
+                } as typeof fs,
+            });
+
+            const result = await failingService.duplicateAsset(testProjectId, testProjectUuid, original.id);
+
+            expect(result).toEqual({
+                success: false,
+                error: 'Failed to create asset record: UNIQUE constraint failed',
+            });
+            expect(removed).toHaveLength(1);
+            expect(path.basename(path.dirname(removed[0]))).toBe(testProjectUuid);
+            await fs.remove(path.join(tempDir, 'assets', getAssetShard(testProjectUuid)));
+        });
+
+        // TODO: duplicateAsset creates the destination <clientId> directory with
+        // ensureDir before fs.copy; when the copy then fails (missing source),
+        // the catch block returns without removing that directory, so every
+        // failed duplicate leaves an empty orphan directory under
+        // assets/<shard>/<projectUuid>/. The database-failure path already
+        // cleans up (fs.remove(dirname)); the copy-failure path should too.
+        it.skip('duplicateAsset leaves no empty directory behind when the copy fails', async () => {
+            const original = await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'gone.txt',
+                storage_path: `assets/${getAssetShard(testProjectUuid)}/${testProjectUuid}/gone-client/gone.txt`,
+                folder_path: '',
+            });
+            const projectShardDir = path.join(tempDir, 'assets', getAssetShard(testProjectUuid), testProjectUuid);
+            await fs.remove(projectShardDir);
+
+            const result = await service.duplicateAsset(testProjectId, testProjectUuid, original.id);
+
+            expect(result.success).toBe(false);
+            const leftovers = (await fs.pathExists(projectShardDir)) ? await fs.readdir(projectShardDir) : [];
+            expect(leftovers).toEqual([]);
+        });
+
+        it('extractZipAsset refuses an asset from another project', async () => {
+            const otherProjectId = await seedOtherProject();
+            const { id } = await seedZipAsset({ 'a.txt': text('a') }, { project_id: otherProjectId });
+
+            const result = await service.extractZipAsset(testProjectId, testProjectUuid, id, 'out');
+
+            expect(result).toEqual({
+                success: false,
+                error: 'Asset does not belong to this project',
+                extractedCount: 0,
+                folders: [],
+                assets: [],
+            });
+            expect(await service.folderExists(testProjectId, 'out')).toBe(false);
+        });
+
+        it('extractZipAsset accepts a .zip filename even without a mime type', async () => {
+            const { id } = await seedZipAsset({ 'a.txt': text('a') }, { mime_type: null });
+
+            const result = await service.extractZipAsset(testProjectId, testProjectUuid, id, '');
+
+            expect(result.success).toBe(true);
+            expect(result.extractedCount).toBe(1);
+            expect(result.assets[0].folder_path).toBe('');
+            expect(result.assets[0].mime_type).toBe('text/plain');
+        });
+
+        it('extractZipAsset fails cleanly when the stored ZIP path cannot be resolved', async () => {
+            const asset = await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'remote.zip',
+                storage_path: '/somewhere/else/remote.zip',
+                folder_path: '',
+                mime_type: 'application/zip',
+            });
+
+            const result = await service.extractZipAsset(testProjectId, testProjectUuid, asset.id, 'out');
+
+            expect(result.success).toBe(false);
+            expect(result.error).toBe('Failed to read ZIP file');
+        });
+
+        it('extractZipAsset fails cleanly when the ZIP file is missing on disk', async () => {
+            const { id, zipPath } = await seedZipAsset({ 'a.txt': text('a') });
+            await fs.remove(zipPath);
+
+            const result = await service.extractZipAsset(testProjectId, testProjectUuid, id, 'out');
+
+            expect(result.success).toBe(false);
+            expect(result.error).toBe('Failed to read ZIP file');
+            expect(await service.folderExists(testProjectId, 'out')).toBe(false);
+        });
+
+        it('extractZipAsset skips directory entries, top-level hidden files and nested AppleDouble files', async () => {
+            const { id } = await seedZipAsset({
+                'docs/': new Uint8Array(0),
+                '.hidden': text('h'),
+                'docs/._readme.txt': text('apple double'),
+                'docs/readme.txt': text('readme'),
+            });
+
+            const result = await service.extractZipAsset(testProjectId, testProjectUuid, id, 'out');
+
+            expect(result.success).toBe(true);
+            expect(result.extractedCount).toBe(1);
+            expect(result.assets[0].filename).toBe('readme.txt');
+            expect(result.assets[0].folder_path).toBe('out/docs');
+            expect(result.folders).toEqual(['out/docs']);
+        });
+
+        it('extractZipAsset is idempotent: re-extracting skips entries that already exist', async () => {
+            const { id } = await seedZipAsset({ 'a.txt': text('a'), 'sub/b.css': text('b') });
+
+            const first = await service.extractZipAsset(testProjectId, testProjectUuid, id, 'out');
+            const second = await service.extractZipAsset(testProjectId, testProjectUuid, id, 'out');
+
+            expect(first.extractedCount).toBe(2);
+            expect(second.success).toBe(true);
+            expect(second.extractedCount).toBe(0);
+            expect(second.folders).toEqual(['out/sub']);
+            expect((await assetQueries.findAssetsInFolder(db, testProjectId, 'out')).length).toBe(1);
+            expect((await assetQueries.findAssetsInFolder(db, testProjectId, 'out/sub')).length).toBe(1);
+        });
+
+        it('extractZipAsset rejects entries with backslashes or absolute paths as a security error', async () => {
+            for (const evil of ['dir\\file.txt', '/abs/file.txt']) {
+                const { id } = await seedZipAsset({ 'fine.txt': text('ok'), [evil]: text('x') });
+
+                const result = await service.extractZipAsset(testProjectId, testProjectUuid, id, `out-${evil.length}`);
+
+                expect(result.success).toBe(false);
+                expect(result.error).toBe('Security error: invalid file paths detected');
+            }
+        });
+
+        it('extractZipAsset skips entries whose filename cannot form a safe storage path', async () => {
+            const { id } = await seedZipAsset({ 'ok.txt': text('ok'), 'bad\u0001name.txt': text('bad') });
+
+            const result = await service.extractZipAsset(testProjectId, testProjectUuid, id, 'out');
+
+            expect(result.success).toBe(true);
+            expect(result.extractedCount).toBe(1);
+            expect(result.assets.map(a => a.filename)).toEqual(['ok.txt']);
+        });
+
+        it('extractZipAsset skips entries whose file write fails and keeps extracting the rest', async () => {
+            const failingFs = {
+                ...fs,
+                writeFile: async (target: string, data: Buffer) => {
+                    if (target.endsWith('fail.txt')) {
+                        throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+                    }
+                    return fs.writeFile(target, data);
+                },
+            } as typeof fs;
+            const { id } = await seedZipAsset({ 'ok.txt': text('ok'), 'fail.txt': text('nope') });
+
+            const result = await serviceWith({ fs: failingFs }).extractZipAsset(
+                testProjectId,
+                testProjectUuid,
+                id,
+                'out',
+            );
+
+            expect(result.success).toBe(true);
+            expect(result.assets.map(a => a.filename)).toEqual(['ok.txt']);
+            expect(await assetQueries.findAssetByPath(db, testProjectId, 'out', 'fail.txt')).toBeUndefined();
+            const okPath = resolveAssetStoragePathPure(tempDir, result.assets[0].storage_path);
+            expect(await fs.readFile(okPath, 'utf-8')).toBe('ok');
+        });
+
+        it('extractZipAsset falls back to application/octet-stream for unknown extensions', async () => {
+            const { id } = await seedZipAsset({ 'data.unknownext': text('?'), noext: text('?') });
+
+            const result = await service.extractZipAsset(testProjectId, testProjectUuid, id, 'out');
+
+            expect(result.assets.map(a => a.mime_type)).toEqual([
+                'application/octet-stream',
+                'application/octet-stream',
+            ]);
+        });
+
+        // TODO: extractZipAsset derives each asset's virtual folder_path from
+        // path.dirname(entryPath) without normalizing or validating it with
+        // isValidFolderPath. An entry like 'foo/../bar.txt' passes the Zip Slip
+        // check (it normalizes to 'bar.txt') but is stored with folder_path
+        // 'out/foo/..', which every other folder operation rejects as invalid,
+        // so that virtual folder cannot be renamed, moved or deleted.
+        it.skip('extractZipAsset stores only valid folder paths for entries with dot segments', async () => {
+            const { id } = await seedZipAsset({ 'foo/../bar.txt': text('bar') });
+
+            const result = await service.extractZipAsset(testProjectId, testProjectUuid, id, 'out');
+
+            expect(result.success).toBe(true);
+            for (const asset of result.assets) {
+                expect(service.isValidFolderPath(asset.folder_path)).toBe(true);
+            }
+            for (const folder of result.folders) {
+                expect(service.isValidFolderPath(folder)).toBe(true);
+            }
+        });
+    });
 });
