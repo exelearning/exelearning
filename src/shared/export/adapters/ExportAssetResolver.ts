@@ -82,8 +82,9 @@ export class ExportAssetResolver implements AssetResolver {
             return `${this.basePath}${this.resourceDir}/${assetPath}`;
         });
 
-        // Fix files/tmp/ paths (from server temp paths)
-        result = result.replace(/files\/tmp\/[^"'\s]+\/([^/]+\/[^"'\s]+)/g, (_match, relativePath) => {
+        // Fix files/tmp/<temp dirs>/<uuid>/<file> paths (from server temp paths), keeping <uuid>/<file>.
+        // No segment may cross a quote or whitespace, so the match never runs into later markup.
+        result = result.replace(/files\/tmp\/[^"'\s]+\/([^"'\s/]+\/[^"'\s]+)/g, (_match, relativePath) => {
             if (relativePath.startsWith('blob:') || relativePath.startsWith('data:')) {
                 return _match;
             }

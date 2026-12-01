@@ -287,21 +287,27 @@ describe('ExportAssetResolver', () => {
             );
         });
 
-        // TODO: possible bug. In the files/tmp/ rule the capture group `([^/]+\/[^"'\s]+)` lets `[^/]+` cross quotes
-        // and whitespace, so when any later markup contains a "/" (another URL, a closing tag such as "</a>") the
-        // match runs past the attribute: the <uuid> directory is swallowed as part of the temp segment and the
-        // resolved path loses it (content/resources/c.png instead of content/resources/u3/c.png).
-        it.skip('should keep the uuid directory of a files/tmp path followed by other markup containing a slash', () => {
+        it('should keep the uuid directory of a files/tmp path followed by other markup containing a slash', () => {
             const resolver = new ExportAssetResolver();
             expect(resolver.processHtml('<img src="files/tmp/s/u3/c.png"><a href="https://example.com/x">x</a>')).toBe(
                 '<img src="content/resources/u3/c.png"><a href="https://example.com/x">x</a>',
             );
         });
 
-        // TODO: possible bug. A quoted root-relative "/files/tmp/<session>/<uuid>/<file>" path is rewritten by the
-        // unquoted files/tmp/ rule first, which leaves the leading "/" in place and yields an absolute
-        // "/content/resources/..." URL that does not resolve inside an exported package. The quoted /files/tmp/ rule
-        // (meant to produce a relative path) never gets a chance to run for whitespace-free paths.
+        it('should not let a files/tmp path cross quotes or whitespace into later markup', () => {
+            const resolver = new ExportAssetResolver();
+            expect(resolver.processHtml("<img src='files/tmp/s/u3/c.png'></a>")).toBe(
+                "<img src='content/resources/u3/c.png'></a>",
+            );
+            expect(resolver.processHtml('see files/tmp/2025/01/16/sess/u3/c.png and </p>')).toBe(
+                'see content/resources/u3/c.png and </p>',
+            );
+            // Two paths in one document keep their own uuid directories
+            expect(resolver.processHtml('<img src="files/tmp/s/u1/a.png"><img src="files/tmp/s/u2/b.png">')).toBe(
+                '<img src="content/resources/u1/a.png"><img src="content/resources/u2/b.png">',
+            );
+        });
+
         it.skip('should resolve quoted root-relative /files/tmp/ paths to relative package paths', () => {
             const resolver = new ExportAssetResolver();
             expect(resolver.processHtml('<img src="/files/tmp/session/uuid/f.jpg">')).toBe(
