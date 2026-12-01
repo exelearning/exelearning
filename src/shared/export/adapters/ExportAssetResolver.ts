@@ -11,6 +11,42 @@
 
 import type { AssetResolver, AssetResolverOptions } from '../interfaces';
 
+/**
+ * Rewrite server temp paths to package resource paths.
+ *
+ * - files/tmp/<temp dirs>/<uuid>/<file> → <resourcePrefix><uuid>/<file>. No segment may cross a quote
+ *   or whitespace, so the match never runs into later markup. A root-relative "/files/tmp/..." that
+ *   starts a URL value becomes a relative package path too; a "/" inside a longer URL
+ *   (e.g. "http://host/files/tmp/...") is kept.
+ * - A quoted "/files/tmp/<temp with whitespace>/<file>" → "<resourcePrefix><file>".
+ *
+ * blob: and data: URLs are left untouched. Shared by ExportAssetResolver and IdeviceRenderer.
+ *
+ * @param html - Content to process
+ * @param resourcePrefix - Prefix for the rewritten path, e.g. "../content/resources/"
+ */
+export function rewriteFilesTmpPaths(html: string, resourcePrefix: string): string {
+    const result = html.replace(
+        /(\/?)files\/tmp\/[^"'\s]+\/([^"'\s/]+\/[^"'\s]+)/g,
+        (_match, leadingSlash: string, relativePath: string, offset: number, source: string) => {
+            if (relativePath.startsWith('blob:') || relativePath.startsWith('data:')) {
+                return _match;
+            }
+            const startsUrlValue = offset === 0 || /["'(=,\s]/.test(source[offset - 1]);
+            const prefix = leadingSlash && !startsUrlValue ? leadingSlash : '';
+            return `${prefix}${resourcePrefix}${relativePath}`;
+        },
+    );
+
+    // Quoted root-relative paths whose temp segment contains whitespace
+    return result.replace(/["']\/files\/tmp\/[^"']+\/([^"']+)["']/g, (_match, path: string) => {
+        if (path.startsWith('blob:') || path.startsWith('data:')) {
+            return _match;
+        }
+        return `"${resourcePrefix}${path}"`;
+    });
+}
+
 export class ExportAssetResolver implements AssetResolver {
     private basePath: string;
     private resourceDir: string;
@@ -82,29 +118,8 @@ export class ExportAssetResolver implements AssetResolver {
             return `${this.basePath}${this.resourceDir}/${assetPath}`;
         });
 
-        // Fix files/tmp/<temp dirs>/<uuid>/<file> paths (from server temp paths), keeping <uuid>/<file>.
-        // No segment may cross a quote or whitespace, so the match never runs into later markup. A
-        // root-relative "/files/tmp/..." that starts a URL value becomes a relative package path too;
-        // a "/" inside a longer URL (e.g. "http://host/files/tmp/...") is kept.
-        result = result.replace(
-            /(\/?)files\/tmp\/[^"'\s]+\/([^"'\s/]+\/[^"'\s]+)/g,
-            (_match, leadingSlash: string, relativePath: string, offset: number, source: string) => {
-                if (relativePath.startsWith('blob:') || relativePath.startsWith('data:')) {
-                    return _match;
-                }
-                const startsUrlValue = offset === 0 || /["'(=,\s]/.test(source[offset - 1]);
-                const prefix = leadingSlash && !startsUrlValue ? leadingSlash : '';
-                return `${prefix}${this.basePath}${this.resourceDir}/${relativePath}`;
-            },
-        );
-
-        // Fix relative paths that start with /files/
-        result = result.replace(/["']\/files\/tmp\/[^"']+\/([^"']+)["']/g, (_match, path) => {
-            if (path.startsWith('blob:') || path.startsWith('data:')) {
-                return _match;
-            }
-            return `"${this.basePath}${this.resourceDir}/${path}"`;
-        });
+        // Fix server temp paths (files/tmp/... and quoted /files/tmp/...)
+        result = rewriteFilesTmpPaths(result, `${this.basePath}${this.resourceDir}/`);
 
         return result;
     }
