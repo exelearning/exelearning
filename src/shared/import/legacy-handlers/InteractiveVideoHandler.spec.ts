@@ -189,12 +189,7 @@ describe('InteractiveVideoHandler', () => {
     });
 
     describe('referenced fields', () => {
-        // TODO: extractFieldsHtml only reads inline <instance> fields and never resolves
-        // <reference key="N"> back-pointers through context.resolveReference (unlike
-        // GameHandler and BaseLegacyHandler.extractFieldsContent, which use
-        // resolveFieldInstances; issues #2159/#2167). An interactive video whose content
-        // field was serialized earlier in contentv3.xml is imported empty.
-        it.skip('resolves a referenced content field through the context resolver', () => {
+        it('resolves a referenced content field through the context resolver', () => {
             const handler = new InteractiveVideoHandler();
             const referenced = createDictionary(
                 textAreaField(legacyVideo('{"slides":[{"type":"text"}],"title":"Referenced"}')).replace(
@@ -218,6 +213,41 @@ describe('InteractiveVideoHandler', () => {
 
             expect(handler.extractHtmlView(dict, context)).toContain('exe-interactive-video-contents');
             expect(handler.extractProperties(dict, 'idevice-1', context).title).toBe('Referenced');
+        });
+
+        it('keeps inline fields and resolved references in document order', () => {
+            const handler = new InteractiveVideoHandler();
+            const referenced = createDictionary(textAreaField('<p>Second</p>'));
+            const dict = fieldsDictionary(textAreaField('<p>First</p>'), '<reference key="7"/>');
+            const context = {
+                language: 'en',
+                ideviceId: 'idevice-1',
+                className: 'exe.engine.jsidevice.JsIdevice',
+                resolveReference: (key: string) => (key === '7' ? referenced : undefined),
+            };
+
+            expect(handler.extractHtmlView(dict, context)).toBe('<p>First</p>\n<p>Second</p>');
+        });
+
+        it('skips a reference that the context cannot resolve', () => {
+            const handler = new InteractiveVideoHandler();
+            const dict = fieldsDictionary(textAreaField('<p>Inline</p>'), '<reference key="99"/>');
+            const context = {
+                language: 'en',
+                ideviceId: 'idevice-1',
+                className: 'exe.engine.jsidevice.JsIdevice',
+                resolveReference: () => undefined,
+            };
+
+            expect(handler.extractHtmlView(dict, context)).toBe('<p>Inline</p>');
+        });
+
+        it('ignores references when no resolver is available', () => {
+            const handler = new InteractiveVideoHandler();
+            const dict = fieldsDictionary('<reference key="12"/>');
+
+            expect(handler.extractHtmlView(dict)).toBe('');
+            expect(handler.extractProperties(dict, 'idevice-1')).toEqual({});
         });
     });
 });
