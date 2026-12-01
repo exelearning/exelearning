@@ -449,4 +449,324 @@ describe('theme-parser', () => {
             expect(config!.type).toBe('base');
         });
     });
+
+    describe('parseThemeConfig edge cases', () => {
+        const baseOptions = {
+            themeId: 'edge',
+            themePath: '/themes/edge',
+            type: 'base' as const,
+            themeUrl: '/files/perm/themes/base/edge',
+        };
+
+        it('reads every optional metadata field and keeps similarly named tags apart', () => {
+            const xmlContent = `<theme>
+    <name>  Full Theme  </name>
+    <version>4.2</version>
+    <exe-version>3.1</exe-version>
+    <author>Jane</author>
+    <author-url>https://example.org/jane</author-url>
+    <license>CC-BY-SA</license>
+    <license-url>https://creativecommons.org/licenses/by-sa/4.0/</license-url>
+    <description>
+        Multi-line
+        description
+    </description>
+    <downloadable>0</downloadable>
+</theme>`;
+
+            const config = parseThemeConfig(xmlContent, { ...baseOptions, fs: createMockFs(), path: mockPath });
+
+            expect(config).not.toBeNull();
+            expect(config!.displayName).toBe('Full Theme');
+            expect(config!.version).toBe('4.2');
+            expect(config!.compatibility).toBe('3.1');
+            expect(config!.author).toBe('Jane');
+            expect(config!.authorUrl).toBe('https://example.org/jane');
+            expect(config!.license).toBe('CC-BY-SA');
+            expect(config!.licenseUrl).toBe('https://creativecommons.org/licenses/by-sa/4.0/');
+            expect(config!.description).toBe('Multi-line\n        description');
+            expect(config!.downloadable).toBe('0');
+        });
+
+        it('prefers <name> over <title> and uses the first occurrence of a tag', () => {
+            const xmlContent = '<theme><title>Title</title><name>First</name><name>Second</name></theme>';
+
+            const config = parseThemeConfig(xmlContent, { ...baseOptions, fs: createMockFs(), path: mockPath });
+
+            expect(config!.displayName).toBe('First');
+            expect(config!.title).toBe('First');
+            // id/name/dirName always come from the directory, never from the XML
+            expect(config!.name).toBe('edge');
+            expect(config!.dirName).toBe('edge');
+        });
+
+        it('falls back to the theme id when name and title are empty or whitespace', () => {
+            const xmlContent = '<theme><name>   </name><title></title></theme>';
+
+            const config = parseThemeConfig(xmlContent, { ...baseOptions, fs: createMockFs(), path: mockPath });
+
+            expect(config!.displayName).toBe('edge');
+        });
+
+        it('treats malformed or non-XML content as a theme with default metadata', () => {
+            for (const xmlContent of [
+                '',
+                'not xml at all',
+                '<theme><name>Unclosed</theme>',
+                '<name attr="x">A</name>',
+            ]) {
+                const config = parseThemeConfig(xmlContent, { ...baseOptions, fs: createMockFs(), path: mockPath });
+
+                expect(config).not.toBeNull();
+                expect(config!.valid).toBe(true);
+                expect(config!.displayName).toBe('edge');
+                expect(config!.version).toBe('1.0');
+                expect(config!.compatibility).toBe('3.0');
+                expect(config!.downloadable).toBe('1');
+                expect(config!.authorUrl).toBe('');
+                expect(config!.licenseUrl).toBe('');
+            }
+        });
+
+        it('returns null when the content is not a string', () => {
+            const config = parseThemeConfig(null as unknown as string, {
+                ...baseOptions,
+                fs: createMockFs(),
+                path: mockPath,
+            });
+
+            expect(config).toBeNull();
+        });
+
+        it('returns null when the file system reader throws', () => {
+            const throwingFs: ThemeFileSystemReader = {
+                existsSync: () => {
+                    throw new Error('EACCES');
+                },
+                readFileSync: () => '',
+                readdirSync: () => [],
+            };
+
+            const config = parseThemeConfig('<theme><name>X</name></theme>', {
+                ...baseOptions,
+                fs: throwingFs,
+                path: mockPath,
+            });
+
+            expect(config).toBeNull();
+        });
+
+        it('returns null when readdirSync throws while scanning the theme directory', () => {
+            const fsReader: ThemeFileSystemReader = {
+                existsSync: () => true,
+                readFileSync: () => '',
+                readdirSync: () => {
+                    throw new Error('ENOTDIR');
+                },
+            };
+
+            expect(parseThemeConfig('<theme/>', { ...baseOptions, fs: fsReader, path: mockPath })).toBeNull();
+        });
+
+        it('accepts plain string entries from readdirSync', () => {
+            const calls: Array<{ path: string; options?: { withFileTypes: boolean } }> = [];
+            const fsReader: ThemeFileSystemReader = {
+                existsSync: p => p === '/themes/edge' || p === '/themes/edge/icons',
+                readFileSync: () => '',
+                readdirSync: (p, options) => {
+                    calls.push({ path: p, options });
+                    return p === '/themes/edge/icons'
+                        ? ['b.png', 'a.svg', 'notes.txt']
+                        : ['style.css', 'theme.js', 'readme.md', 'css'];
+                },
+            };
+
+            const config = parseThemeConfig('<theme/>', { ...baseOptions, fs: fsReader, path: mockPath });
+
+            expect(config!.cssFiles).toEqual(['style.css']);
+            expect(config!.js).toEqual(['theme.js']);
+            expect(Object.keys(config!.icons)).toEqual(['a', 'b']);
+            expect(config!.icons.b.value).toBe('/files/perm/themes/base/edge/icons/b.png');
+            expect(calls).toHaveLength(3);
+            expect(calls.every(c => c.options?.withFileTypes === true)).toBe(true);
+        });
+
+        it('ignores directories and entries without isFile when scanning', () => {
+            type DirEntry = { isFile(): boolean; isDirectory(): boolean; name: string };
+            const dirEntry = (name: string): DirEntry => ({ name, isFile: () => false, isDirectory: () => true });
+            const fsReader: ThemeFileSystemReader = {
+                existsSync: () => true,
+                readFileSync: () => '',
+                readdirSync: p =>
+                    p.endsWith('/icons')
+                        ? [dirEntry('folder.png'), { name: 'ok.gif', isFile: () => true, isDirectory: () => false }]
+                        : [dirEntry('legacy.css'), dirEntry('vendor.js'), { name: 'odd.css' } as unknown as DirEntry],
+            };
+
+            const config = parseThemeConfig('<theme/>', { ...baseOptions, fs: fsReader, path: mockPath });
+
+            expect(config!.cssFiles).toEqual(['style.css']);
+            expect(config!.js).toEqual([]);
+            expect(Object.keys(config!.icons)).toEqual(['ok']);
+        });
+
+        it('accepts jpg and jpeg icons and skips unsupported or upper-case extensions', () => {
+            const mockFs = createMockFs(
+                {
+                    '/themes/edge/icons/photo.jpg': 'binary',
+                    '/themes/edge/icons/large.jpeg': 'binary',
+                    '/themes/edge/icons/vector.webp': 'binary',
+                    '/themes/edge/icons/SHOUT.PNG': 'binary',
+                    '/themes/edge/icons/info.txt': 'text',
+                },
+                ['/themes/edge', '/themes/edge/icons'],
+            );
+
+            const config = parseThemeConfig('<theme/>', { ...baseOptions, fs: mockFs, path: mockPath });
+
+            expect(Object.keys(config!.icons)).toEqual(['large', 'photo']);
+            expect(config!.icons.photo).toEqual({
+                id: 'photo',
+                title: 'photo',
+                type: 'img',
+                value: '/files/perm/themes/base/edge/icons/photo.jpg',
+            });
+            expect(config!.icons.large.value).toBe('/files/perm/themes/base/edge/icons/large.jpeg');
+        });
+
+        it('returns empty icons when the theme has no icons directory', () => {
+            const mockFs = createMockFs({ '/themes/edge/style.css': '' }, ['/themes/edge']);
+
+            const config = parseThemeConfig('<theme/>', { ...baseOptions, fs: mockFs, path: mockPath });
+
+            expect(config!.icons).toEqual({});
+            expect(config!.cssFiles).toEqual(['style.css']);
+        });
+
+        it('treats an empty previewUrl as missing', () => {
+            const config = parseThemeConfig('<theme/>', {
+                ...baseOptions,
+                previewUrl: '',
+                fs: createMockFs(),
+                path: mockPath,
+            });
+
+            expect(config!.preview).toBe('/files/perm/themes/base/edge/preview.png');
+        });
+
+        it('uses a no-op file system when none is provided', () => {
+            const joined: string[][] = [];
+            const pathUtils: ThemePathUtils = {
+                ...mockPath,
+                join: (...paths: string[]) => {
+                    joined.push(paths);
+                    return mockPath.join(...paths);
+                },
+            };
+
+            const config = parseThemeConfig('<theme><name>No FS</name></theme>', {
+                ...baseOptions,
+                path: pathUtils,
+            });
+
+            expect(config).not.toBeNull();
+            expect(config!.displayName).toBe('No FS');
+            expect(config!.cssFiles).toEqual(['style.css']);
+            expect(config!.js).toEqual([]);
+            expect(config!.icons).toEqual({});
+            expect(joined).toEqual([['/themes/edge', 'icons']]);
+        });
+
+        it('uses built-in POSIX path helpers when none are provided', () => {
+            const existsCalls: string[] = [];
+            const fsReader: ThemeFileSystemReader = {
+                existsSync: p => {
+                    existsCalls.push(p);
+                    return p === '/themes/edge/icons';
+                },
+                readFileSync: () => '',
+                readdirSync: () => ['arrow.left.svg', 'star.png', 'photo.jpeg'],
+            };
+
+            const config = parseThemeConfig('<theme/>', { ...baseOptions, fs: fsReader });
+
+            expect(existsCalls).toContain('/themes/edge/icons');
+            expect(Object.keys(config!.icons)).toEqual(['arrow.left', 'photo', 'star']);
+            expect(config!.icons['arrow.left'].value).toBe('/files/perm/themes/base/edge/icons/arrow.left.svg');
+            expect(config!.icons.photo.id).toBe('photo');
+        });
+
+        it('built-in basename strips nested directories from entry names', () => {
+            const fsReader: ThemeFileSystemReader = {
+                existsSync: p => p === '/themes/edge/icons',
+                readFileSync: () => '',
+                readdirSync: () => ['sub/dir/nested.png'],
+            };
+
+            const config = parseThemeConfig('<theme/>', { ...baseOptions, fs: fsReader });
+
+            expect(Object.keys(config!.icons)).toEqual(['nested']);
+            expect(config!.icons.nested.value).toBe('/files/perm/themes/base/edge/icons/sub/dir/nested.png');
+        });
+    });
+
+    describe('parseThemeConfigBasic edge cases', () => {
+        it('falls back to title and then to the theme id for the display name', () => {
+            expect(parseThemeConfigBasic('<theme><title>Only Title</title></theme>', 't')!.displayName).toBe(
+                'Only Title',
+            );
+            expect(parseThemeConfigBasic('<theme></theme>', 't')!.displayName).toBe('t');
+        });
+
+        it('fills every field with defaults for empty or malformed content', () => {
+            for (const xmlContent of ['', 'garbage', '<theme><version>2.0</theme>']) {
+                expect(parseThemeConfigBasic(xmlContent, 'broken', 'user')).toEqual({
+                    id: 'broken',
+                    name: 'broken',
+                    dirName: 'broken',
+                    displayName: 'broken',
+                    title: 'broken',
+                    type: 'user',
+                    version: '1.0',
+                    compatibility: '3.0',
+                    author: '',
+                    authorUrl: '',
+                    license: '',
+                    licenseUrl: '',
+                    description: '',
+                    downloadable: '1',
+                    valid: true,
+                });
+            }
+        });
+
+        it('reads all optional metadata fields', () => {
+            const xmlContent = `<theme>
+    <name>Site</name>
+    <exe-version>3.2</exe-version>
+    <author-url>https://a.example</author-url>
+    <license-url>https://l.example</license-url>
+    <description>Desc</description>
+    <downloadable>0</downloadable>
+</theme>`;
+
+            const config = parseThemeConfigBasic(xmlContent, 'site', 'site');
+
+            expect(config).toMatchObject({
+                type: 'site',
+                compatibility: '3.2',
+                author: '',
+                authorUrl: 'https://a.example',
+                license: '',
+                licenseUrl: 'https://l.example',
+                description: 'Desc',
+                downloadable: '0',
+            });
+        });
+
+        it('returns null when the content is not a string', () => {
+            expect(parseThemeConfigBasic(undefined as unknown as string, 'x')).toBeNull();
+            expect(parseThemeConfigBasic(42 as unknown as string, 'x', 'site')).toBeNull();
+        });
+    });
 });
