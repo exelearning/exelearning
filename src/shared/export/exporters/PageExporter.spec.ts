@@ -1402,18 +1402,25 @@ describe('PageExporter — provider failures and optional hooks', () => {
     });
 
     describe('custom filename', () => {
-        // TODO: export() writes the final single-page HTML to `options.filename || 'index.html'`
-        // (PageExporter.ts line 215). A custom filename is the ZIP archive name (e.g. "custom.zip"),
-        // so the final HTML -- the one with detected-library script tags and pre-rendered LaTeX --
-        // lands in a bogus ZIP entry named like the archive, while index.html keeps the first-pass
-        // HTML rendered without detected libraries.
-        it.skip('stores the final single-page HTML in index.html, not in an entry named after the archive', async () => {
+        it('stores the final single-page HTML in index.html, not in an entry named after the archive', async () => {
             const result = await exporterFor().export({ filename: 'custom.zip' });
 
             expect(result.success).toBe(true);
             expect(result.filename).toBe('custom.zip');
             expect(zip.files.has('custom.zip')).toBe(false);
             expect(zip.getFilePaths().filter(p => p.endsWith('.html') || p.endsWith('.zip'))).toEqual(['index.html']);
+        });
+
+        it('renders the single page once and stores that render in index.html', async () => {
+            const exporter = exporterFor();
+            const renderSpy = spyOn(exporter, 'generateSinglePageHtml');
+
+            const result = await exporter.export({ filename: 'custom.zip' });
+
+            expect(result.success).toBe(true);
+            expect(renderSpy).toHaveBeenCalledTimes(1);
+            expect(text('index.html')).toBe(renderSpy.mock.results[0].value as string);
+            expect(text('index.html')).toContain('Introduction');
         });
     });
 });
