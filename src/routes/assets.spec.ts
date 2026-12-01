@@ -3019,15 +3019,11 @@ describe('Assets routes: storage failures and access boundaries', () => {
             expect(assets.size).toBe(0);
         });
 
-        // TODO: GET /by-client-id/:clientId passes `project?.id` to findAssetByClientId, so when the
-        // project lookup in the handler yields nothing the query runs without a project filter and
-        // serves an asset owned by a different project. The handler should answer 404 instead
-        // (every other handler in this file does). Reachable only if the project disappears between
-        // the access gate and the handler, so the impact is low, but the scoping is wrong.
-        it.skip('GET /by-client-id/:clientId does not fall back to an unscoped lookup', async () => {
+        it('GET /by-client-id/:clientId does not fall back to an unscoped lookup', async () => {
             await seedAsset(OTHER_UUID, 502, 'shared-client-id', 'other tenant secret');
             const res = await vanishingRequest('GET', '/by-client-id/shared-client-id');
             expect(res.status).toBe(404);
+            expect(await res.json()).toEqual({ success: false, error: 'Project not found' });
         });
     });
 

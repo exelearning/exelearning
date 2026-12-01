@@ -851,8 +851,14 @@ export function createAssetsRoutes(deps: AssetsDependencies = defaultDependencie
 
                 // Resolve the project row (handles both UUID and numeric strings)
                 const project = await resolveProject(projectId);
+                // Never run the lookup without a project filter: client ids are not unique across
+                // projects, so an unscoped query could serve another project's asset (#2845).
+                if (!project) {
+                    set.status = 404;
+                    return { success: false, error: 'Project not found' };
+                }
 
-                const asset = await queries.findAssetByClientId(database, clientId, project?.id);
+                const asset = await queries.findAssetByClientId(database, clientId, project.id);
                 if (!asset) {
                     set.status = 404;
                     return { success: false, error: 'Asset not found' };
