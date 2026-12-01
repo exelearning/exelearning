@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'bun:test';
 import { printMetadataHasLatex, printPagesHaveLatex } from './printMath';
 import { encryptDataGame } from './utils/dataGameCipher';
-import type { ExportPage } from './interfaces';
+import type { ExportMetadata, ExportPage } from './interfaces';
+
+/** The checks only read the printed fields; the rest of ExportMetadata does not matter here. */
+const meta = (fields: Partial<ExportMetadata>) => fields as ExportMetadata;
 
 const pages = (content: string, properties: Record<string, unknown> = {}, title = 'Page'): ExportPage[] => [
     {
@@ -75,11 +78,11 @@ describe('printPagesHaveLatex', () => {
 
 describe('printMetadataHasLatex', () => {
     it.each(['title', 'subtitle', 'footer', 'author', 'license'])('finds formulas in %s', field => {
-        expect(printMetadataHasLatex({ title: 'Course', [field]: 'Formula \\(x^2\\)' })).toBe(true);
+        expect(printMetadataHasLatex(meta({ title: 'Course', [field]: 'Formula \\(x^2\\)' }))).toBe(true);
     });
 
     it('ignores metadata that is not printed and plain text', () => {
-        expect(printMetadataHasLatex({ title: 'Course', subtitle: '$5', description: '\\(not printed\\)' })).toBe(
+        expect(printMetadataHasLatex(meta({ title: 'Course', subtitle: '$5', description: '\\(not printed\\)' }))).toBe(
             false,
         );
     });

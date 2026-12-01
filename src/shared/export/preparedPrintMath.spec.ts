@@ -10,11 +10,13 @@ import { captureMolecules } from './worksheet/moleculeCapture';
 import type { ExportDocument, ExportMetadata, ExportPage } from './interfaces';
 
 const formula = String.raw`\(x^2\)`;
-const metadata: ExportMetadata = {
+/** The specs only set the printed fields; the rest of ExportMetadata does not matter here. */
+const meta = (fields: Partial<ExportMetadata> = {}) => fields as ExportMetadata;
+const metadata = meta({
     title: `Course ${formula}`,
     subtitle: `Subtitle ${formula}`,
     footer: `<p>${formula}</p>`,
-};
+});
 function pages(
     type = 'mathematicaloperations',
     content = '<div class="mathoperations-DataGame">{"mode":1,"number":2,"min":2,"max":9,"operations":"1000"}</div>',
@@ -31,7 +33,7 @@ function pages(
                     id: 'block',
                     name: `Exercise ${formula}`,
                     order: 0,
-                    components: [{ id: 'activity', type, order: 0, content }],
+                    components: [{ id: 'activity', type, order: 0, content, properties: {} }],
                 },
             ],
         },
@@ -96,10 +98,10 @@ describe('prepared print math', () => {
             }),
         )}</div>`;
         const source = pages('guess', content);
-        const prepared = await preparePrintMath(source, {}, hooks());
+        const prepared = await preparePrintMath(source, meta(), hooks());
         expect(prepared.math.activities.activity.document.activity?.preRenderedBody).toContain('<math');
         expect(source[0].blocks[0].components[0].content).toBe(content);
-        const document: ExportDocument = { getMetadata: () => ({}), getNavigation: () => prepared.pages };
+        const document: ExportDocument = { getMetadata: () => meta(), getNavigation: () => prepared.pages };
         const model = await new WorksheetExporter(document).buildModel({
             preparedActivities: prepared.math.activities,
         });
@@ -164,7 +166,7 @@ describe('prepared print math', () => {
                 String.raw`<noscript>\(x\)</noscript>`,
                 '<p>Costs 5$$</p>',
             ]) {
-                const result = await preparePrintMath(pages('text', `<p>${formula}</p>${kept}`), {}, hooks());
+                const result = await preparePrintMath(pages('text', `<p>${formula}</p>${kept}`), meta(), hooks());
                 const content = result.pages[0].blocks[0].components[0].content;
                 expect(content).toContain(kept);
                 expect(content).toContain('<svg');
@@ -186,7 +188,7 @@ describe('prepared print math', () => {
                     throw new Error('unreadable');
                 },
             });
-            const prepared = await preparePrintMath(source, {}, hooks());
+            const prepared = await preparePrintMath(source, meta(), hooks());
             expect(prepared.math.activities).toEqual({});
             expect(prepared.math.molecules).toBeUndefined();
             expect(prepared.pages[0].blocks[0].components[0]).toBe(source[0].blocks[0].components[0]);
@@ -202,7 +204,7 @@ describe('prepared print math', () => {
         source[0].blocks[0].name = ` Exercise ${formula}  `;
         // A prime is escaped as &#39; before rendering; the source must still be found.
         const derivative = String.raw`\(f'(x)\)`;
-        const prepared = await preparePrintMath(source, { title: `Course ${derivative} ${formula} ` }, hooks());
+        const prepared = await preparePrintMath(source, meta({ title: `Course ${derivative} ${formula} ` }), hooks());
         // One rendering per formula, whatever surrounds it.
         expect(prepared.math.formulas.map(([source]) => source)).toEqual([derivative, formula]);
         const print = async (html: string) => renderPreparedPrintText(html, prepared.math.formulas);
@@ -227,20 +229,16 @@ describe('prepared print math', () => {
         source[0].title = '';
         source[0].properties = {};
         source[0].blocks[0].name = '';
-        const result = await preparePrintMath(source, {});
+        const result = await preparePrintMath(source, meta());
         expect(result.pages[0].blocks[0].components[0].content).toBe(html);
     });
 
     it('keeps delimiters in the lookup when a renderer returns a bare data-latex expression', async () => {
         const heading = `The value x^2 is written as ${formula}`;
         const markup = '<span class="exe-math-rendered" data-latex="x^2"><svg></svg><math></math></span>';
-        const prepared = await preparePrintMath(
-            [],
-            { title: heading },
-            {
-                preRenderLatex: async () => ({ html: markup, hasLatex: true, latexRendered: true, count: 1 }),
-            },
-        );
+        const prepared = await preparePrintMath([], meta({ title: heading }), {
+            preRenderLatex: async () => ({ html: markup, hasLatex: true, latexRendered: true, count: 1 }),
+        });
         expect(prepared.math.formulas.map(([source]) => source)).toEqual([formula]);
         const printed = renderPreparedPrintText(`<h1>${heading}</h1>`, prepared.math.formulas);
         expect(printed.count).toBe(1);
@@ -271,7 +269,7 @@ describe('prepared print math', () => {
         };
         source[0].blocks[0].components[0].properties = properties;
         const snapshot = JSON.stringify(properties);
-        const prepared = await preparePrintMath(source, {}, hooks());
+        const prepared = await preparePrintMath(source, meta(), hooks());
         const printed = prepared.pages[0].blocks[0].components[0];
         expect(printed.properties).toMatchObject(labels);
         expect(printed.properties?.history).toContain('<svg');
@@ -303,12 +301,12 @@ describe('prepared print math', () => {
         const image = 'data:image/png;base64,aGVsbG8=';
         const captured = await preparePrintMath(
             pages('3dmol', await captureMolecules(content, async () => image)),
-            {},
+            meta(),
             hooks(),
         );
         expect(captured.math.activities.activity.document.activity?.preRenderedBody).toContain(image);
         expect(captured.math.activities.activity.worksheet.activity?.preRenderedBody).toContain('<math');
-        const withoutCapture = await preparePrintMath(source, {}, hooks());
+        const withoutCapture = await preparePrintMath(source, meta(), hooks());
         expect(withoutCapture.math.molecules).toHaveLength(1);
         const original = JSON.stringify(withoutCapture.math);
         let captures = 0;
@@ -350,7 +348,7 @@ describe('prepared print math', () => {
             )}</div>`,
         );
         source[0].blocks[0].components.push({ ...pages()[0].blocks[0].components[0], id: 'fractions' });
-        const prepared = await preparePrintMath(source, {}, hooks());
+        const prepared = await preparePrintMath(source, meta(), hooks());
         const resolved = await resolvePreparedPrintMolecules(prepared.math, async () => null);
         expect(resolved?.activity.document.activity).toBeNull();
         expect(resolved?.activity.document.omissions).toEqual([['media-required', 1]]);
@@ -366,7 +364,7 @@ describe('prepared print math', () => {
                 }),
             )}</div>`,
         );
-        const prepared = await preparePrintMath(source, {}, hooks());
+        const prepared = await preparePrintMath(source, meta(), hooks());
         expect(prepared.math.activities.activity.document.activity).toBeNull();
         expect(prepared.math.activities.activity.document.omissions).toEqual([['media-required', 1]]);
     });
@@ -379,8 +377,8 @@ describe('prepared print math', () => {
         source[0].title = 'Page';
         source[0].properties = {};
         source[0].blocks[0].name = 'Exercise';
-        expect((await preparePrintMath(source, {})).math.activities).toEqual({});
-        expect((await preparePrintMath([{ ...source[0], blocks: [] }], {})).math.formulas).toEqual([]);
+        expect((await preparePrintMath(source, meta())).math.activities).toEqual({});
+        expect((await preparePrintMath([{ ...source[0], blocks: [] }], meta())).math.formulas).toEqual([]);
     });
 
     it('renders body, footer and nested rich text formulas, never plain values or literal fields', async () => {

@@ -289,7 +289,13 @@ describe('BaseExporter', () => {
                                 name: 'Diagram',
                                 order: 0,
                                 components: [
-                                    { id: 'c', type: 'text', order: 0, content: '<div class="mermaid">graph LR</div>' },
+                                    {
+                                        id: 'c',
+                                        type: 'text',
+                                        order: 0,
+                                        content: '<div class="mermaid">graph LR</div>',
+                                        properties: {},
+                                    },
                                 ],
                             },
                         ],
@@ -353,6 +359,7 @@ describe('BaseExporter', () => {
                         rendered.push(html);
                         return {
                             html: '<div class="exe-mermaid-rendered" data-mermaid="graph LR; A-->B"><svg></svg></div>',
+                            hasMermaid: true,
                             mermaidRendered: true,
                             count: 1,
                         };
@@ -387,7 +394,14 @@ describe('BaseExporter', () => {
                                 throw new Error('No layout');
                             },
                         },
-                        { preRenderMermaid: async (html: string) => ({ html, mermaidRendered: false, count: 0 }) },
+                        {
+                            preRenderMermaid: async (html: string) => ({
+                                html,
+                                hasMermaid: true,
+                                mermaidRendered: false,
+                                count: 0,
+                            }),
+                        },
                     ]) {
                         const files = await exporter.testPrintPackage({ addPrintButton: true }, pages, options);
                         expect(packageData(files).pages[0].blocks[0].components[0].content).toBe(
@@ -411,7 +425,7 @@ describe('BaseExporter', () => {
                 const snapshot = JSON.stringify(pages);
                 const svg = '<div class="exe-mermaid-rendered"><svg><text>Start</text></svg></div>';
                 const files = await exporter.testPrintPackage({ addPrintButton: true }, pages, {
-                    preRenderMermaid: async () => ({ html: svg, mermaidRendered: true, count: 1 }),
+                    preRenderMermaid: async () => ({ html: svg, hasMermaid: true, mermaidRendered: true, count: 1 }),
                 });
                 expect(packageData(files).pages[0].blocks[0].components[0].properties).toEqual({
                     history: svg,

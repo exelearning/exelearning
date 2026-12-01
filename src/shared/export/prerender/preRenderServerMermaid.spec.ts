@@ -27,7 +27,9 @@ describe('preRenderServerMermaid', () => {
     it('cleans up on failure and lets the next queued request render', async () => {
         const before = descriptors();
         const original = ServerMermaidPreRenderer.prototype.preRender;
-        const render = spyOn(ServerMermaidPreRenderer.prototype, 'preRender').mockImplementationOnce(async function () {
+        const render = spyOn(ServerMermaidPreRenderer.prototype, 'preRender').mockImplementationOnce(async function (
+            this: ServerMermaidPreRenderer,
+        ) {
             await this.initialize();
             throw new Error('Interrupted render');
         });

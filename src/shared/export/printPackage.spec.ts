@@ -29,6 +29,7 @@ describe('portable print package', () => {
                                 type: 'text',
                                 order: 0,
                                 content: 'secret',
+                                properties: {},
                                 structureProperties: { visibility: false },
                             },
                             {
@@ -36,6 +37,7 @@ describe('portable print package', () => {
                                 type: 'text',
                                 order: 1,
                                 content: 'teacher content',
+                                properties: {},
                                 structureProperties: { teacherOnly: true },
                             },
                         ],
@@ -53,7 +55,12 @@ describe('portable print package', () => {
 
     it('serializes script delimiters and line separators without losing content', () => {
         const data = {
-            metadata: { title: '</script><script>alert(1)</script>\u2028\u2029', author: '', theme: 'base' },
+            metadata: {
+                title: '</script><script>alert(1)</script>\u2028\u2029',
+                author: '',
+                language: 'en',
+                theme: 'base',
+            },
             pages: [],
             assetPaths: [],
             themeFiles: [],
@@ -151,7 +158,7 @@ describe('portable print package', () => {
     it.each(['animal photo.svg', 'animal%20photo.svg', 'niño.svg', 'ni%C3%B1o.svg', '100%.svg'])(
         'resolves complete filenames against blob archive keys: %s',
         name => {
-            let decoded = name;
+            let decoded: string = name;
             try {
                 decoded = decodeURIComponent(name);
             } catch {

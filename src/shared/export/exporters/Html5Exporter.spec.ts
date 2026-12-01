@@ -294,7 +294,9 @@ describe('Html5Exporter', () => {
             const pages = structuredClone(samplePages);
             const content =
                 '<div class="mathoperations-DataGame">{"mode":1,"number":2,"min":4,"max":4,"operations":"1000"}</div>';
-            pages[0].blocks[0].components = [{ id: 'fractions', type: 'mathematicaloperations', order: 0, content }];
+            pages[0].blocks[0].components = [
+                { id: 'fractions', type: 'mathematicaloperations', order: 0, content, properties: {} },
+            ];
             const source = JSON.stringify(pages);
             const renderer = new ServerLatexPreRenderer();
             const result = await new Html5Exporter(
@@ -323,7 +325,7 @@ describe('Html5Exporter', () => {
             const pages = structuredClone(samplePages);
             // The renderer leaves a formula with formatting inside it as source, on the pages too.
             const kept = String.raw`<p>\(x <strong>+</strong> y\)</p>`;
-            pages[0].blocks[0].components = [{ id: 'text', type: 'text', order: 0, content: kept }];
+            pages[0].blocks[0].components = [{ id: 'text', type: 'text', order: 0, content: kept, properties: {} }];
             const renderer = new ServerLatexPreRenderer();
             const warn = spyOn(console, 'warn').mockImplementation(() => {});
             try {

@@ -405,8 +405,8 @@ describe('Export Routes', () => {
         it('supplies a working server diagram renderer to downloadable exports', async () => {
             let rendered = '';
             mockDeps.exportSystem!.Html5Exporter = class extends createMockExporter() {
-                export = async (options: ExportOptions) => {
-                    const result = await options.preRenderMermaid!('<pre class="mermaid">graph LR; A-->B</pre>');
+                export = async (options?: ExportOptions) => {
+                    const result = await options!.preRenderMermaid!('<pre class="mermaid">graph LR; A-->B</pre>');
                     rendered = result.html;
                     return { success: true, data: new Uint8Array([0x50, 0x4b]), filename: 'test.zip' };
                 };
