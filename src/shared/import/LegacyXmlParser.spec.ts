@@ -4,7 +4,8 @@
  * Tests for parsing legacy .elp files (contentv3.xml Python pickle format)
  */
 
-import { describe, it, expect, beforeEach } from 'bun:test';
+import { DOMParser } from '@xmldom/xmldom';
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { LegacyXmlParser } from './LegacyXmlParser';
 import { FEEDBACK_TRANSLATIONS } from './interfaces';
 
@@ -2158,6 +2159,806 @@ describe('LegacyXmlParser', () => {
             expect(msgs.msgTrue).toBe('True');
             expect(msgs.msgFalse).toBe('False');
             expect(msgs.msgSuggestion).toBe('Suggestion');
+        });
+    });
+});
+
+describe('LegacyXmlParser edge cases', () => {
+    let logs: string[];
+    let parser: LegacyXmlParser;
+
+    beforeEach(() => {
+        logs = [];
+        parser = new LegacyXmlParser({
+            log: (...args: unknown[]) => logs.push(args.map(String).join(' ')),
+            warn: () => {},
+            error: () => {},
+        });
+    });
+
+    /** Encode HTML the way eXe 2.x stores it inside a `value="..."` attribute. */
+    const enc = (html: string): string =>
+        html.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+    const pkg = (rootNode: string, extraPkg = ''): string =>
+        `<?xml version="1.0" encoding="utf-8"?>
+<instance class="exe.engine.package.Package" reference="1">
+<dictionary>
+<string role="key" value="_title"/>
+<unicode value="Project"/>
+${extraPkg}
+<string role="key" value="_root"/>
+${rootNode}
+</dictionary>
+</instance>`;
+
+    const nodeXml = (
+        ref: string,
+        title: string,
+        opts: { parent?: string; idevices?: string; children?: string } = {},
+    ): string =>
+        `<instance class="exe.engine.node.Node" reference="${ref}">
+<dictionary>
+<string role="key" value="_title"/>
+<unicode value="${title}"/>
+<string role="key" value="parent"/>
+${opts.parent ? `<reference key="${opts.parent}"/>` : '<none/>'}
+${opts.children !== undefined ? `<string role="key" value="children"/>\n<list>${opts.children}</list>` : ''}
+<string role="key" value="idevices"/>
+<list>${opts.idevices ?? ''}</list>
+</dictionary>
+</instance>`;
+
+    const textArea = (ref: string, html: string, key = 'content_w_resourcePaths'): string =>
+        `<instance class="exe.engine.field.TextAreaField" reference="${ref}">
+<dictionary>
+<string role="key" value="${key}"/>
+<unicode value="${enc(html)}"/>
+</dictionary>
+</instance>`;
+
+    const freeText = (ref: string, html: string, title = 'Free Text'): string =>
+        `<instance class="exe.engine.freetextidevice.FreeTextIdevice" reference="${ref}">
+<dictionary>
+<string role="key" value="_title"/>
+<unicode value="${title}"/>
+<string role="key" value="content"/>
+${textArea(`${ref}0`, html)}
+</dictionary>
+</instance>`;
+
+    const singlePage = (idevices: string, extraPkg = ''): string => pkg(nodeXml('2', 'Home', { idevices }), extraPkg);
+
+    const firstIdevice = (xml: string) => {
+        const result = parser.parse(xml);
+        return result.pages[0].blocks[0].idevices[0];
+    };
+
+    describe('parse errors', () => {
+        it('rejects a document that contains a parsererror element', () => {
+            expect(() => parser.parse('<root><parsererror>broken content</parsererror></root>')).toThrow(
+                'XML parsing error: broken content',
+            );
+        });
+
+        it('wraps fatal xmldom errors in an XML parsing error', () => {
+            expect(() => parser.parse('<instance><dictionary></instance>')).toThrow(/^XML parsing error:/);
+        });
+    });
+
+    describe('page hierarchy', () => {
+        it('keeps nested descendants under their promoted parent when flattening the root', () => {
+            const grandGrandChild = nodeXml('5', 'Level 3', { parent: '4' });
+            const grandChild = nodeXml('4', 'Level 2', { parent: '3', children: grandGrandChild });
+            const child = nodeXml('3', 'Level 1', { parent: '2', children: grandChild });
+            const result = parser.parse(pkg(nodeXml('2', 'Home', { children: child })));
+
+            expect(result.pages.map(p => [p.id, p.title, p.parent_id, p.position])).toEqual([
+                ['page-2', 'Home', null, 0],
+                ['page-3', 'Level 1', null, 1],
+                ['page-4', 'Level 2', 'page-3', 2],
+                ['page-5', 'Level 3', 'page-4', 3],
+            ]);
+        });
+
+        it('filters whitespace-only phantom nodes inside parentNode fields but keeps ones with children', () => {
+            // A FreeTextIdevice pickles its parentNode inline. Lists that hold only whitespace text
+            // are still empty; a node whose children list has an element is real content.
+            const phantom = `<instance class="exe.engine.node.Node" reference="8">
+<dictionary>
+<string role="key" value="_title"/>
+<unicode value="Phantom"/>
+<string role="key" value="parent"/>
+<none/>
+<string role="key" value="idevices"/>
+<list>
+</list>
+<string role="key" value="children"/>
+<list>
+</list>
+</dictionary>
+</instance>`;
+            const realInline = `<instance class="exe.engine.node.Node" reference="9">
+<dictionary>
+<string role="key" value="_title"/>
+<unicode value="Inline section"/>
+<string role="key" value="parent"/>
+<reference key="2"/>
+<string role="key" value="idevices"/>
+<list>
+</list>
+<string role="key" value="children"/>
+<list>${nodeXml('12', 'Inline child', { parent: '9' })}</list>
+</dictionary>
+</instance>`;
+            const holder = (ref: string, node: string) =>
+                `<instance class="exe.engine.freetextidevice.FreeTextIdevice" reference="${ref}">
+<dictionary>
+<string role="key" value="parentNode"/>
+${node}
+</dictionary>
+</instance>`;
+            const result = parser.parse(
+                pkg(nodeXml('2', 'Home', { idevices: holder('20', phantom) + holder('21', realInline) })),
+            );
+
+            const titles = result.pages.map(p => p.title);
+            expect(titles).not.toContain('Phantom');
+            expect(titles).toEqual(['Home', 'Inline section', 'Inline child']);
+            expect(logs.some(l => l.includes('Skipping empty phantom node inside parentNode field, reference=8'))).toBe(
+                true,
+            );
+        });
+
+        it('keeps several parentless nodes as top-level pages in document order without flattening', () => {
+            const second = nodeXml('5', 'Orphan', { children: nodeXml('6', 'Orphan child', { parent: '5' }) });
+            const result = parser.parse(
+                pkg(
+                    nodeXml('2', 'Home', { children: nodeXml('3', 'Home child', { parent: '2' }) }),
+                    `<string role="key" value="_orphan"/>\n${second}`,
+                ),
+            );
+
+            expect(result.pages.map(p => [p.id, p.parent_id, p.position])).toEqual([
+                ['page-5', null, 0],
+                ['page-6', 'page-5', 1],
+                ['page-2', null, 2],
+                ['page-3', 'page-2', 3],
+            ]);
+            expect(logs.some(l => l.includes('Applied root node flattening'))).toBe(false);
+        });
+
+        it('reorders pages to follow a children list that references a node defined earlier', () => {
+            // Node 4 is serialized inline before the root (as eXe 2.x pickles do when a node is
+            // first reached through another field) and only referenced from the children list.
+            const early = nodeXml('4', 'Second child', { parent: '2' });
+            const root = nodeXml('2', 'Home', {
+                children: `${nodeXml('3', 'First child', { parent: '2' })}<reference key="4"/>`,
+            });
+            const result = parser.parse(pkg(root, `<string role="key" value="_extra"/>\n${early}`));
+
+            expect(result.pages.map(p => [p.title, p.position])).toEqual([
+                ['Home', 0],
+                ['First child', 1],
+                ['Second child', 2],
+            ]);
+            expect(logs.some(l => l.includes('Detected 1 nodes needing reordering'))).toBe(true);
+            expect(logs.some(l => l.includes('Reordered 1 nodes'))).toBe(true);
+        });
+    });
+
+    describe('internal links', () => {
+        const linkPage = (title: string, href: string): string =>
+            pkg(
+                nodeXml('2', 'Home', {
+                    children:
+                        nodeXml('3', title, { parent: '2' }) +
+                        nodeXml('4', 'Links', {
+                            parent: '2',
+                            idevices: freeText('40', `<p><a href="${href}">link</a></p>`),
+                        }),
+                }),
+            );
+
+        const linksHtml = (xml: string): string =>
+            parser.parse(xml).pages.find(p => p.title === 'Links')!.blocks[0].idevices[0].htmlView;
+
+        it('resolves a link to a page whose stored title is percent-encoded', () => {
+            expect(linksHtml(linkPage('My%20Page', 'exe-node:Home:My Page'))).toContain('href="exe-node:page-3"');
+        });
+
+        it('resolves a link whose path cannot be URI-decoded and drops the #auto_top anchor', () => {
+            const html = linksHtml(linkPage('100%', 'exe-node:Home:100%#auto_top'));
+            expect(html).toContain('href="exe-node:page-3"');
+            expect(html).not.toContain('auto_top');
+        });
+
+        it('keeps a non-auto_top anchor when converting a link', () => {
+            expect(linksHtml(linkPage('Target', 'exe-node:Home:Target#section'))).toContain(
+                'href="exe-node:page-3#section"',
+            );
+        });
+
+        it('leaves a link to an unknown page untouched and logs it', () => {
+            expect(linksHtml(linkPage('Target', 'exe-node:Home:Missing'))).toContain('href="exe-node:Home:Missing"');
+            expect(logs.some(l => l.includes('Link not found in path map: Home:Missing'))).toBe(true);
+        });
+
+        it('converts links in feedback HTML and in PBL task properties', () => {
+            const pblHtml =
+                '<div class="pbl-task-description"><p>Task</p></div>' +
+                '<div class="iDevice_buttons"><input type="button" class="feedbackbutton" value="Show"/></div>' +
+                '<div class="feedback"><a href="exe-node:Home:Target">see</a></div>';
+            const idevice = `<instance class="exe.engine.jsidevice.JsIdevice" reference="40">
+<dictionary>
+<string role="key" value="_title"/>
+<unicode value="Task"/>
+<string role="key" value="_iDeviceDir"/>
+<unicode value="pbl-tools"/>
+<string role="key" value="fields"/>
+<list>
+${textArea('41', pblHtml)}
+<instance class="exe.engine.field.FeedbackField" reference="42">
+<dictionary>
+<string role="key" value="feedback"/>
+<unicode value="${enc('<p><a href="exe-node:Home:Target">fb</a></p>')}"/>
+</dictionary>
+</instance>
+</list>
+</dictionary>
+</instance>`;
+            const result = parser.parse(
+                pkg(
+                    nodeXml('2', 'Home', {
+                        children:
+                            nodeXml('3', 'Target', { parent: '2' }) +
+                            nodeXml('4', 'Links', { parent: '2', idevices: idevice }),
+                    }),
+                ),
+            );
+            const dev = result.pages.find(p => p.title === 'Links')!.blocks[0].idevices[0];
+
+            expect(dev.feedbackHtml).toContain('href="exe-node:page-3"');
+            expect(dev.properties?.textFeedbackTextarea).toContain('href="exe-node:page-3"');
+        });
+
+        it('converts links nested in arrays and objects of iDevice properties', () => {
+            const map = new Map([['Target', 'page-9']]);
+            const props: Record<string, unknown> = {
+                list: ['<a href="exe-node:Target">a</a>', 'plain', 3, { inner: '<a href="exe-node:Target">b</a>' }],
+                nested: { deep: ['<a href="exe-node:Target">c</a>'] },
+            };
+            (
+                parser as unknown as { convertLinksInObject(o: unknown, m: Map<string, string>): void }
+            ).convertLinksInObject(props, map);
+
+            expect(props).toEqual({
+                list: ['<a href="exe-node:page-9">a</a>', 'plain', 3, { inner: '<a href="exe-node:page-9">b</a>' }],
+                nested: { deep: ['<a href="exe-node:page-9">c</a>'] },
+            });
+        });
+    });
+
+    describe('iDevice detection', () => {
+        it('skips list instances whose class is not an iDevice', () => {
+            const xml = singlePage(
+                `<instance class="exe.engine.resource.Resource" reference="30"><dictionary/></instance>${freeText('31', '<p>kept</p>')}`,
+            );
+            const blocks = parser.parse(xml).pages[0].blocks;
+
+            expect(blocks).toHaveLength(1);
+            expect(blocks[0].idevices[0].htmlView).toContain('kept');
+            expect(logs.some(l => l.includes('SKIPPING instance') && l.includes('exe.engine.resource.Resource'))).toBe(
+                true,
+            );
+        });
+
+        it('defaults an unknown JsIdevice directory to text', () => {
+            const dev = firstIdevice(
+                singlePage(`<instance class="exe.engine.jsidevice.JsIdevice" reference="30">
+<dictionary>
+<string role="key" value="_iDeviceDir"/>
+<unicode value="C:\\exe\\idevices\\mystery-activity"/>
+<string role="key" value="fields"/>
+<list>${textArea('31', '<p>mystery</p>')}</list>
+</dictionary>
+</instance>`),
+            );
+
+            expect(dev.type).toBe('text');
+            expect(dev.htmlView).toContain('mystery');
+            expect(logs.some(l => l.includes("Unknown JsIdevice type 'mystery-activity'"))).toBe(true);
+        });
+
+        it('treats a JsIdevice without an _iDeviceDir as text', () => {
+            const dev = firstIdevice(
+                singlePage(`<instance class="exe.engine.jsidevice.JsIdevice" reference="30">
+<dictionary>
+<string role="key" value="fields"/>
+<list>${textArea('31', '<p>no dir</p>')}</list>
+</dictionary>
+</instance>`),
+            );
+
+            expect(dev.type).toBe('text');
+            expect(dev.htmlView).toContain('no dir');
+        });
+
+        it('maps generic (non exe.engine) Idevice classes to text with or without __name__', () => {
+            const generic = (ref: string, name: string) => `<instance class="mymodule.Idevice" reference="${ref}">
+<dictionary>
+${name ? `<string role="key" value="__name__"/>\n<unicode value="${name}"/>` : ''}
+<string role="key" value="content"/>
+${textArea(`${ref}0`, `<p>generic ${ref}</p>`)}
+</dictionary>
+</instance>`;
+            const blocks = parser.parse(singlePage(generic('30', 'CustomThing') + generic('31', ''))).pages[0].blocks;
+
+            expect(blocks.map(b => b.idevices[0].type)).toEqual(['text', 'text']);
+            expect(blocks[0].idevices[0].htmlView).toContain('generic 30');
+            expect(blocks[1].idevices[0].htmlView).toContain('generic 31');
+            expect(logs.some(l => l.includes('Generic Idevice detected with type: CustomThing -> text'))).toBe(true);
+            expect(logs.some(l => l.includes("Generic Idevice without __name__, defaulting to 'text'"))).toBe(true);
+        });
+
+        it('replaces the "Translation" title of a solved exercise with the localized case-study title', () => {
+            const dev = firstIdevice(
+                singlePage(
+                    `<instance class="exe.engine.ejercicioresueltofpdidevice.EjercicioresueltofpdIdevice" reference="30">
+<dictionary>
+<string role="key" value="_title"/>
+<unicode value="Translation"/>
+</dictionary>
+</instance>`,
+                    '<string role="key" value="_lang"/>\n<unicode value="en"/>',
+                ),
+            );
+
+            expect(dev.title).toBe('Case Study');
+        });
+
+        it('stores handler block properties on the block (collapsed Nota iDevice)', () => {
+            const result = parser.parse(
+                singlePage(`<instance class="exe.engine.notaidevice.NotaIdevice" reference="30">
+<dictionary>
+<string role="key" value="_title"/>
+<unicode value="Note"/>
+<string role="key" value="commentTextArea"/>
+${textArea('31', '<p>teacher note</p>')}
+</dictionary>
+</instance>`),
+            );
+            const block = result.pages[0].blocks[0];
+
+            expect(block.blockProperties).toEqual({ visibility: 'false' });
+            expect(block.idevices[0].blockProperties).toEqual({ visibility: 'false' });
+        });
+
+        it.each([
+            ['<div class="exe-sortableList"><p>a</p></div>', 'scrambled-list'],
+            ['<div class="exe-interactive-video"><p>v</p></div>', 'interactive-video'],
+            ['<div class="auto-geogebra"><p>g</p></div>', 'geogebra-activity'],
+        ])('detects the modern type from content %s', (html, expectedType) => {
+            const dev = firstIdevice(singlePage(freeText('30', html, 'Custom')));
+            expect(dev.type).toBe(expectedType);
+        });
+
+        it('rewrites .elp download links to .elpx in download-package content', () => {
+            const html =
+                '<div class="exe-download-package-instructions"><p>Get <a href="pkg.elp">pkg.elp</a> or ' +
+                "<a href='b.elp'>b</a> pkg.elp now</p></div>";
+            const dev = firstIdevice(singlePage(freeText('30', html, 'Download')));
+
+            expect(dev.type).toBe('download-source-file');
+            expect(dev.htmlView).toContain('href="pkg.elpx"');
+            expect(dev.htmlView).toContain('>pkg.elpx<');
+            expect(dev.htmlView).toContain("href='b.elpx'");
+            expect(dev.htmlView).toContain('pkg.elpx now');
+            expect(dev.htmlView).not.toMatch(/\.elp[^x]/);
+        });
+    });
+
+    describe('PBL task metadata', () => {
+        it('extracts duration, participants and feedback and rebuilds the task HTML', () => {
+            const html =
+                '<dl><div class="inline"><dt class="pbl-task-duration">Duration</dt><dd class="pbl-task-duration">2 &amp; h</dd></div>' +
+                '<div class="inline"><dt class="pbl-task-participants">Who</dt><dd class="pbl-task-participants">Groups</dd></div></dl>' +
+                '<div class="pbl-task-description"><p>Do it</p></div>' +
+                '<div class="iDevice_buttons"><input type="button" class="feedbackbutton" value="Show answer"/></div>' +
+                '<div class="feedback"><p>Answer</p></div>';
+            const dev = firstIdevice(singlePage(freeText('30', html, 'Task')));
+
+            expect(dev.properties).toMatchObject({
+                textInfoDurationTextInput: 'Duration',
+                textInfoDurationInput: '2 & h',
+                textInfoParticipantsTextInput: 'Who',
+                textInfoParticipantsInput: 'Groups',
+                textFeedbackInput: 'Show answer',
+                textFeedbackTextarea: '<p>Answer</p>',
+            });
+            expect(dev.properties).not.toHaveProperty('rebuiltHtmlView');
+            expect(dev.htmlView.startsWith('<div class="exe-text-activity"><dl>')).toBe(true);
+            expect(dev.htmlView).toContain('<dd>2 &amp; h</dd>');
+            expect(dev.htmlView).toContain('<p>Do it</p>');
+            expect(dev.htmlView).toContain('value="Show answer" data-text-a="Show answer"');
+            expect(dev.htmlView).toContain(
+                '<div class="feedback js-feedback js-hidden" style="display: none;"><p>Answer</p></div>',
+            );
+        });
+
+        it('rebuilds only the description when there is no duration, participants or feedback', () => {
+            const dev = firstIdevice(
+                singlePage(freeText('30', '<div class="pbl-task-description"><p>Only</p></div>', 'Task')),
+            );
+
+            expect(dev.htmlView).toBe('<div class="exe-text-activity"><p>Only</p></div>');
+            expect(dev.properties).toMatchObject({ textFeedbackInput: '', textInfoDurationInput: '' });
+        });
+    });
+
+    describe('content and feedback extraction fallbacks', () => {
+        const custom = (ref: string, body: string): string =>
+            `<instance class="exe.engine.customidevice.CustomIdevice" reference="${ref}">
+<dictionary>
+<string role="key" value="_title"/>
+<unicode value="Custom"/>
+${body}
+</dictionary>
+</instance>`;
+
+        it('resolves a content key that is a reference to a TextAreaField defined elsewhere', () => {
+            const dev = firstIdevice(
+                singlePage(
+                    custom('30', '<string role="key" value="content"/>\n<reference key="50"/>'),
+                    `<string role="key" value="_shared"/>\n${textArea('50', '<p>shared field</p>')}`,
+                ),
+            );
+
+            expect(dev.htmlView).toBe('<p>shared field</p>');
+            expect(logs.some(l => l.includes('Resolved content reference key=50'))).toBe(true);
+        });
+
+        it('resolves a fields-list reference to a TextAreaField serialized elsewhere', () => {
+            const dev = firstIdevice(
+                singlePage(
+                    `<instance class="exe.engine.jsidevice.JsIdevice" reference="30">
+<dictionary>
+<string role="key" value="_iDeviceDir"/>
+<unicode value="mystery-activity"/>
+<string role="key" value="fields"/>
+<list><reference key="50"/></list>
+</dictionary>
+</instance>`,
+                    `<string role="key" value="_shared"/>\n${textArea('50', '<p>referenced field</p>')}`,
+                ),
+            );
+
+            expect(dev.htmlView).toBe('<p>referenced field</p>');
+        });
+
+        it('ignores a content reference that points to a non-text instance', () => {
+            const dev = firstIdevice(
+                singlePage(
+                    custom('30', '<string role="key" value="content"/>\n<reference key="50"/>'),
+                    '<string role="key" value="_shared"/>\n<instance class="exe.engine.resource.Resource" reference="50"><dictionary/></instance>',
+                ),
+            );
+
+            expect(dev.htmlView).toBe('');
+        });
+
+        it('falls back to _content when content_w_resourcePaths is empty in an inline TextField', () => {
+            const dev = firstIdevice(
+                singlePage(
+                    custom(
+                        '30',
+                        `<string role="key" value="content"/>
+<instance class="exe.engine.field.TextField" reference="31">
+<dictionary>
+<string role="key" value="content_w_resourcePaths"/>
+<unicode value=""/>
+<string role="key" value="_content"/>
+<unicode value="${enc('<p>from _content</p>')}"/>
+</dictionary>
+</instance>`,
+                    ),
+                ),
+            );
+
+            expect(dev.htmlView).toBe('<p>from _content</p>');
+        });
+
+        it('produces an empty htmlView when every text field is empty', () => {
+            const emptyField = `<instance class="exe.engine.field.TextField" reference="31">
+<dictionary>
+<string role="key" value="content_w_resourcePaths"/>
+<unicode value=""/>
+<string role="key" value="content"/>
+<unicode value=""/>
+</dictionary>
+</instance>`;
+            const dev = firstIdevice(singlePage(custom('30', `<string role="key" value="content"/>\n${emptyField}`)));
+
+            expect(dev.htmlView).toBe('');
+            expect(dev.feedbackHtml).toBe('');
+        });
+
+        it('decodes HTML entities, including decimal and hexadecimal character references', () => {
+            const dev = firstIdevice(
+                singlePage(
+                    custom(
+                        '30',
+                        `<string role="key" value="content"/>\n${textArea('31', '<p>caf&#233; &#x41;&#x62; &apos;q&#39; &quot;d&quot;</p>')}`,
+                    ),
+                ),
+            );
+
+            expect(dev.htmlView).toBe('<p>café Ab \'q\' "d"</p>');
+        });
+
+        it('takes content from a direct TextAreaField instance when no known key matches', () => {
+            const dev = firstIdevice(
+                singlePage(custom('30', `<string role="key" value="myArea"/>\n${textArea('31', '<p>any field</p>')}`)),
+            );
+
+            expect(dev.htmlView).toBe('<p>any field</p>');
+        });
+
+        it('ignores empty TextAreaFields in the fields list', () => {
+            const dev = firstIdevice(
+                singlePage(`<instance class="exe.engine.jsidevice.JsIdevice" reference="30">
+<dictionary>
+<string role="key" value="_iDeviceDir"/>
+<unicode value="text"/>
+<string role="key" value="fields"/>
+<list>
+<instance class="exe.engine.field.TextAreaField" reference="31">
+<dictionary>
+<string role="key" value="content_w_resourcePaths"/>
+<unicode value="   "/>
+</dictionary>
+</instance>
+</list>
+</dictionary>
+</instance>`),
+            );
+
+            expect(dev.htmlView).toBe('');
+        });
+
+        it('uses the FeedbackField _buttonCaption, or the localized default when absent', () => {
+            const jsWithFeedback = (ref: string, captionXml: string) =>
+                `<instance class="exe.engine.jsidevice.JsIdevice" reference="${ref}">
+<dictionary>
+<string role="key" value="_iDeviceDir"/>
+<unicode value="text"/>
+<string role="key" value="fields"/>
+<list>
+${textArea(`${ref}1`, `<p>body ${ref}</p>`)}
+<instance class="exe.engine.field.FeedbackField" reference="${ref}2">
+<dictionary>
+<string role="key" value="feedback"/>
+<unicode value="${enc(`<p>fb ${ref}</p>`)}"/>
+${captionXml}
+</dictionary>
+</instance>
+</list>
+</dictionary>
+</instance>`;
+            const blocks = parser.parse(
+                singlePage(
+                    jsWithFeedback('30', '<string role="key" value="_buttonCaption"/>\n<unicode value="Reveal"/>') +
+                        jsWithFeedback('40', ''),
+                    '<string role="key" value="_lang"/>\n<unicode value="en"/>',
+                ),
+            ).pages[0].blocks;
+
+            expect(blocks[0].idevices[0].feedbackHtml).toBe('<p>fb 30</p>');
+            expect(blocks[0].idevices[0].feedbackButton).toBe('Reveal');
+            expect(blocks[1].idevices[0].feedbackHtml).toBe('<p>fb 40</p>');
+            expect(blocks[1].idevices[0].feedbackButton).toBe('Show Feedback');
+        });
+
+        it('extracts reflection feedback from answerTextArea', () => {
+            const dev = firstIdevice(
+                singlePage(
+                    `<instance class="exe.engine.reflectionidevice.ReflectionIdevice" reference="30">
+<dictionary>
+<string role="key" value="_title"/>
+<unicode value="Think"/>
+<string role="key" value="activityTextArea"/>
+${textArea('31', '<p>What do you think?</p>')}
+<string role="key" value="answerTextArea"/>
+<instance class="exe.engine.field.TextAreaField" reference="32">
+<dictionary>
+<string role="key" value="buttonCaption"/>
+<unicode value="My answer"/>
+<string role="key" value="content_w_resourcePaths"/>
+<unicode value="${enc('<p>Model answer</p>')}"/>
+</dictionary>
+</instance>
+</dictionary>
+</instance>`,
+                    '<string role="key" value="_lang"/>\n<unicode value="en"/>',
+                ),
+            );
+
+            expect(dev.htmlView).toContain('What do you think?');
+            expect(dev.feedbackHtml).toContain('Model answer');
+            expect(dev.feedbackButton).toBe('My answer');
+        });
+
+        it('recovers FreeTextIdevice content from the TextAreaField that embeds it', () => {
+            const host = `<instance class="exe.engine.field.TextAreaField" reference="60">
+<dictionary>
+<string role="key" value="content_w_resourcePaths"/>
+<unicode value="${enc('<p>host content</p>')}"/>
+<string role="key" value="idevice"/>
+<instance class="exe.engine.freetextidevice.FreeTextIdevice" reference="61">
+<dictionary>
+<string role="key" value="_title"/>
+<unicode value="Free Text"/>
+</dictionary>
+</instance>
+</dictionary>
+</instance>`;
+            const dev = firstIdevice(
+                singlePage('<reference key="61"/>', `<string role="key" value="_shared"/>\n${host}`),
+            );
+
+            expect(dev.id).toBe('idevice-61');
+            expect(dev.htmlView).toBe('<p>host content</p>');
+            expect(logs.some(l => l.includes('FreeTextIdevice content from parent TextAreaField'))).toBe(true);
+        });
+
+        it('lets the handler override the mapped type (Cloze -> form)', () => {
+            const dev = firstIdevice(
+                singlePage(`<instance class="exe.engine.clozeidevice.ClozeIdevice" reference="30">
+<dictionary>
+<string role="key" value="_title"/>
+<unicode value="Cloze"/>
+</dictionary>
+</instance>`),
+            );
+
+            expect(dev.type).toBe('form');
+            expect(logs.some(l => l.includes('Handler updated type: complete -> form'))).toBe(true);
+        });
+    });
+
+    describe('legacy rubric normalization', () => {
+        const rubric = (html: string) =>
+            firstIdevice(
+                singlePage(`<instance class="exe.engine.jsidevice.JsIdevice" reference="30">
+<dictionary>
+<string role="key" value="_title"/>
+<unicode value="Rubric"/>
+<string role="key" value="_iDeviceDir"/>
+<unicode value="rubrics"/>
+<string role="key" value="fields"/>
+<list>${textArea('31', html)}</list>
+</dictionary>
+</instance>`),
+            );
+        const strings = '<ul class="exe-rubric-strings"><li class="activity">Task</li><li class="">skip</li></ul>';
+        const payload = (htmlView: string) => {
+            const match = htmlView.match(/<div class="exe-rubrics-DataGame js-hidden">([\s\S]*?)<\/div>/);
+            return JSON.parse(unescape(match![1]));
+        };
+
+        it('accepts an export table identified by class and keeps authorship markup', () => {
+            const dev = rubric(
+                '<table class="exe-rubrics-export-table"><caption>R</caption>' +
+                    '<thead><tr><th></th><th>High</th></tr></thead>' +
+                    '<tbody><tr><th>Crit</th><td><input type="checkbox"/>Good<br/><!-- note --> <span>(4)</span></td></tr></tbody></table>' +
+                    '<p class="exe-rubrics-authorship" lang="en">By <a href="https://example.org">me</a></p>' +
+                    strings,
+            );
+
+            expect(dev.type).toBe('rubric');
+            expect(dev.htmlView).toContain(
+                '<p class="exe-rubrics-authorship" lang="en">By <a href="https://example.org">me</a></p>',
+            );
+            expect(dev.htmlView).toContain('<li class="activity">Task</li>');
+            expect(dev.htmlView).not.toContain('skip');
+            expect(payload(dev.htmlView)).toEqual({
+                title: 'R',
+                categories: ['Crit'],
+                scores: ['High'],
+                descriptions: [[{ text: 'Good<br />', weight: '4' }]],
+                i18n: { activity: 'Task' },
+            });
+        });
+
+        it('accepts a table identified by data-rubric-table-type and fills empty scores when there is no header', () => {
+            const dev = rubric(
+                '<table data-rubric-table-type="legacy"><tr><th>Crit A</th><td>A1</td><td>A2</td></tr>' +
+                    '<tr><th>Crit B</th><td>B1</td></tr></table>' +
+                    strings,
+            );
+
+            const data = payload(dev.htmlView);
+            expect(data.title).toBe('Imported rubric');
+            expect(data.categories).toEqual(['Crit A', 'Crit B']);
+            expect(data.scores).toEqual(['', '']);
+            expect(data.descriptions).toEqual([
+                [
+                    { text: 'A1', weight: '' },
+                    { text: 'A2', weight: '' },
+                ],
+                [{ text: 'B1', weight: '' }],
+            ]);
+        });
+
+        it('uses rows outside the header when the table has a thead but no tbody', () => {
+            const dev = rubric(
+                '<table class="exe-table"><thead><tr><th></th><th>L1</th></tr></thead>' +
+                    '<tr><th>C1</th><td>D1</td></tr></table>' +
+                    strings,
+            );
+
+            const data = payload(dev.htmlView);
+            expect(data.scores).toEqual(['L1']);
+            expect(data.categories).toEqual(['C1']);
+        });
+
+        it('keeps the legacy markup (with renamed classes) when there is no rubric table', () => {
+            const dev = rubric(`<table><tr><td>x</td><td>y</td></tr></table>${strings}`);
+
+            expect(dev.type).toBe('rubric');
+            expect(dev.htmlView).toContain('exe-rubrics-strings');
+            expect(dev.htmlView).not.toContain('exe-rubrics-DataGame');
+        });
+
+        it('keeps the legacy markup when the rubric table has no usable rows', () => {
+            const dev = rubric(`<table class="exe-table"><tbody><tr><td>only</td></tr></tbody></table>${strings}`);
+
+            expect(dev.htmlView).toContain('<table class="exe-table">');
+            expect(dev.htmlView).not.toContain('exe-rubrics-DataGame');
+        });
+    });
+
+    describe('fault tolerance', () => {
+        afterEach(() => {
+            mock.restore();
+        });
+
+        it('stores the raw JSON payload when escape() fails', () => {
+            const escapeSpy = spyOn(globalThis, 'escape').mockImplementation(() => {
+                throw new Error('escape unavailable');
+            });
+            const dev = firstIdevice(
+                singlePage(`<instance class="exe.engine.jsidevice.JsIdevice" reference="30">
+<dictionary>
+<string role="key" value="_iDeviceDir"/>
+<unicode value="rubrics"/>
+<string role="key" value="fields"/>
+<list>${textArea('31', '<table class="exe-table"><tr><th>C</th><td>D</td></tr></table><ul class="exe-rubric-strings"></ul>')}</list>
+</dictionary>
+</instance>`),
+            );
+
+            expect(escapeSpy).toHaveBeenCalled();
+            expect(dev.htmlView).toContain('<div class="exe-rubrics-DataGame js-hidden">{"title":"Imported rubric"');
+        });
+
+        it('keeps the original PBL HTML and logs when metadata extraction throws', () => {
+            const original = DOMParser.prototype.parseFromString;
+            spyOn(DOMParser.prototype, 'parseFromString').mockImplementation(function (
+                this: DOMParser,
+                source: string,
+                mimeType: string,
+            ) {
+                if (mimeType === 'text/html') throw new Error('html parser down');
+                return original.call(this, source, mimeType as 'text/xml');
+            } as typeof original);
+
+            const html = '<div class="pbl-task-description"><p>Task</p></div>';
+            const dev = firstIdevice(singlePage(freeText('30', html, 'Task')));
+
+            expect(dev.htmlView).toBe(html);
+            expect(dev.properties?.textInfoDurationInput).toBeUndefined();
+            expect(logs.some(l => l.includes('Error extracting PBL Task metadata: html parser down'))).toBe(true);
         });
     });
 });
