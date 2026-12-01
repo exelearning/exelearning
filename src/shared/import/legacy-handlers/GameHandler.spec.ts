@@ -217,12 +217,7 @@ describe('GameHandler', () => {
     });
 
     describe('referenced fields', () => {
-        // TODO: extractProperties calls extractHtmlView(dict) without the handler context,
-        // so <reference key="N"> fields are never resolved there (the issue #2167 fix only
-        // reached extractHtmlView). LegacyXmlParser passes the context with resolveReference,
-        // but a game whose DataGame field was serialized earlier in contentv3.xml still gets
-        // no properties, and its type is not detected from the DataGame div.
-        it.skip('extracts properties from a referenced DataGame field', () => {
+        it('extracts properties from a referenced DataGame field', () => {
             const handler = new GameHandler();
             const referenced = createElement(
                 textAreaField(gameHtml('flipcards-DataGame', '{"typeGame":"FlipCards"}'), '33'),
@@ -241,13 +236,60 @@ describe('GameHandler', () => {
             };
 
             expect(handler.extractHtmlView(dict, context)).toContain('flipcards-DataGame');
+            expect(handler.extractProperties(dict, 'idevice-1', context)).toEqual({ typeGame: 'FlipCards' });
+        });
+
+        /** JsIdevice dictionary whose only field is a back-reference to key "33". */
+        function referencingDictionary(): Element {
+            return createElement(`
+                <dictionary>
+                    <string role="key" value="fields"/>
+                    <list><reference key="33"/></list>
+                </dictionary>
+            `);
+        }
+
+        function contextResolving(field: Element): IdeviceHandlerContext {
+            return {
+                language: 'en',
+                ideviceId: 'idevice-1',
+                className: 'exe.engine.jsidevice.JsIdevice',
+                resolveReference: key => (key === '33' ? field : undefined),
+            };
+        }
+
+        it('detects the game type from a referenced DataGame field', () => {
+            const handler = new GameHandler();
+            const referenced = createElement(textAreaField(gameHtml('mapa-DataGame', '{"typeGame":"Mapa"}'), '33'));
+
+            // className alone does not identify the game; the DataGame div must.
+            expect(handler.canHandle('exe.engine.jsidevice.JsIdevice')).toBe(false);
             expect(
-                (handler.extractProperties as (d: Element, id?: string, c?: IdeviceHandlerContext) => unknown)(
-                    dict,
-                    'idevice-1',
-                    context,
-                ),
-            ).toEqual({ typeGame: 'FlipCards' });
+                handler.extractProperties(referencingDictionary(), 'idevice-1', contextResolving(referenced)),
+            ).toEqual({
+                typeGame: 'Mapa',
+            });
+            expect(handler.getTargetType()).toBe('map');
+        });
+
+        it('decrypts an encrypted game stored in a referenced field', () => {
+            const handler = new GameHandler();
+            const encrypted = encryptDataGame('{"typeGame":"Rosco"}');
+            const referenced = createElement(textAreaField(gameHtml('rosco-DataGame', encrypted), '33'));
+
+            expect(
+                handler.extractProperties(referencingDictionary(), 'idevice-1', contextResolving(referenced)),
+            ).toEqual({
+                typeGame: 'Rosco',
+            });
+            expect(handler.getTargetType()).toBe('az-quiz-game');
+        });
+
+        it('returns no properties for a referenced field without a resolver', () => {
+            const handler = new GameHandler();
+
+            expect(handler.extractProperties(referencingDictionary())).toEqual({});
+            expect(handler.getTargetType()).toBe('text');
         });
     });
 });
