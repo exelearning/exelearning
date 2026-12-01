@@ -421,11 +421,7 @@ describe('Tmp Cleanup Command (isolated temp root)', () => {
             expect(await fs.pathExists(path.join(root, 'a'))).toBe(false);
         });
 
-        // TODO: the dry run counts a directory only if it is already empty or old, but the
-        // real run first deletes the old files inside and then removes the now-empty
-        // directory. A dry run therefore under-reports directories (and reports them as
-        // skipped) compared to the run it previews.
-        it.skip('should report the same counts in dry-run mode as the real run', async () => {
+        it('should report the same counts in dry-run mode as the real run', async () => {
             const nested = path.join(root, 'a', 'b');
             const oldFile = path.join(nested, 'old.txt');
             await fs.ensureDir(nested);
@@ -436,6 +432,60 @@ describe('Tmp Cleanup Command (isolated temp root)', () => {
             const real = await execute([], { 'max-age': '86400' }, deps);
 
             expect(preview.stats).toEqual(real.stats!);
+        });
+
+        it('should leave the tree untouched when previewing directories that would become empty', async () => {
+            const nested = path.join(root, 'a', 'b');
+            const oldFile = path.join(nested, 'old.txt');
+            await fs.ensureDir(nested);
+            await fs.writeFile(oldFile, 'x');
+            await age(oldFile, 48 * HOUR_MS);
+
+            const result = await execute([], { 'max-age': '86400', 'dry-run': true }, deps);
+
+            expect(result.stats).toEqual({ filesRemoved: 1, dirsRemoved: 2, skipped: 0, failures: [] });
+            expect(logs.some(l => l.includes(`Would remove directory: ${nested}`))).toBe(true);
+            expect(logs.some(l => l.includes(`Would remove directory: ${path.join(root, 'a')}`))).toBe(true);
+            expect(await fs.pathExists(oldFile)).toBe(true);
+        });
+
+        it('should keep a recent directory holding one old and one recent file in both modes', async () => {
+            const dir = path.join(root, 'mixed');
+            const oldFile = path.join(dir, 'old.txt');
+            const recentFile = path.join(dir, 'recent.txt');
+            await fs.ensureDir(dir);
+            await fs.writeFile(oldFile, 'x');
+            await fs.writeFile(recentFile, 'x');
+            await age(oldFile, 48 * HOUR_MS);
+
+            const preview = await execute([], { 'max-age': '86400', 'dry-run': true }, deps);
+            const real = await execute([], { 'max-age': '86400' }, deps);
+
+            const expected = { filesRemoved: 1, dirsRemoved: 0, skipped: 2, failures: [] };
+            expect(preview.stats).toEqual(expected);
+            expect(real.stats).toEqual(expected);
+            expect(await fs.pathExists(recentFile)).toBe(true);
+            expect(await fs.pathExists(oldFile)).toBe(false);
+        });
+
+        it('should report the same counts for nested old trees with a recent branch', async () => {
+            // a/ (recent) -> b/ (recent, only old file) and c/ (recent, one recent file)
+            const b = path.join(root, 'a', 'b');
+            const c = path.join(root, 'a', 'c');
+            await fs.ensureDir(b);
+            await fs.ensureDir(c);
+            await fs.writeFile(path.join(b, 'old.txt'), 'x');
+            await fs.writeFile(path.join(c, 'recent.txt'), 'x');
+            await age(path.join(b, 'old.txt'), 48 * HOUR_MS);
+
+            const preview = await execute([], { 'max-age': '86400', 'dry-run': true }, deps);
+            const real = await execute([], { 'max-age': '86400' }, deps);
+
+            const expected = { filesRemoved: 1, dirsRemoved: 1, skipped: 3, failures: [] };
+            expect(preview.stats).toEqual(expected);
+            expect(real.stats).toEqual(expected);
+            expect(await fs.pathExists(b)).toBe(false);
+            expect(await fs.pathExists(path.join(c, 'recent.txt'))).toBe(true);
         });
 
         it('should log every entry it would remove in dry-run mode and delete nothing', async () => {

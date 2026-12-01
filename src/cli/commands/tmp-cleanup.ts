@@ -42,19 +42,29 @@ interface CleanupStats {
     failures: string[];
 }
 
+interface CleanupOutcome {
+    stats: CleanupStats;
+    /**
+     * Whether every entry in the directory was (or, in dry-run mode, would be) removed.
+     * A dry run cannot read this back from the disk, so it tracks it instead.
+     */
+    allRemoved: boolean;
+}
+
 /**
  * Recursively clean a directory, removing old files and empty directories
  */
-async function cleanupDirectory(dirPath: string, thresholdMs: number, dryRun: boolean): Promise<CleanupStats> {
+async function cleanupDirectory(dirPath: string, thresholdMs: number, dryRun: boolean): Promise<CleanupOutcome> {
     const stats: CleanupStats = {
         filesRemoved: 0,
         dirsRemoved: 0,
         skipped: 0,
         failures: [],
     };
+    let allRemoved = true;
 
     if (!fs.existsSync(dirPath)) {
-        return stats;
+        return { stats, allRemoved };
     }
 
     const entries = fs.readdirSync(dirPath, { withFileTypes: true });
@@ -68,14 +78,18 @@ async function cleanupDirectory(dirPath: string, thresholdMs: number, dryRun: bo
 
             if (entry.isDirectory()) {
                 // Recursively clean subdirectory first
-                const subStats = await cleanupDirectory(fullPath, thresholdMs, dryRun);
+                const { stats: subStats, allRemoved: subAllRemoved } = await cleanupDirectory(
+                    fullPath,
+                    thresholdMs,
+                    dryRun,
+                );
                 stats.filesRemoved += subStats.filesRemoved;
                 stats.dirsRemoved += subStats.dirsRemoved;
                 stats.skipped += subStats.skipped;
                 stats.failures.push(...subStats.failures);
 
-                // Check if directory is now empty or old enough
-                const isEmpty = fs.readdirSync(fullPath).length === 0;
+                // Check if directory is now empty (or would be, in a dry run) or old enough
+                const isEmpty = dryRun ? subAllRemoved : fs.readdirSync(fullPath).length === 0;
                 const isOld = mtime < thresholdMs;
 
                 if (isEmpty || isOld) {
@@ -88,6 +102,7 @@ async function cleanupDirectory(dirPath: string, thresholdMs: number, dryRun: bo
                     }
                 } else {
                     stats.skipped++;
+                    allRemoved = false;
                 }
             } else {
                 // File: check age
@@ -101,15 +116,17 @@ async function cleanupDirectory(dirPath: string, thresholdMs: number, dryRun: bo
                     }
                 } else {
                     stats.skipped++;
+                    allRemoved = false;
                 }
             }
         } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
             stats.failures.push(`${fullPath}: ${message}`);
+            allRemoved = false;
         }
     }
 
-    return stats;
+    return { stats, allRemoved };
 }
 
 export async function execute(
@@ -151,7 +168,7 @@ export async function execute(
     }
 
     // Run cleanup
-    const stats = await cleanupDirectory(tmpDir, thresholdMs, dryRun);
+    const { stats } = await cleanupDirectory(tmpDir, thresholdMs, dryRun);
 
     // Build result message
     const prefix = dryRun ? 'Would remove' : 'Removed';
