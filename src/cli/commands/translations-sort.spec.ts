@@ -667,7 +667,7 @@ describe('Translations Sort Command', () => {
             expect(sorted.match(/<trans-unit /g)?.length).toBe(3);
         });
 
-        it.skip('should not drop a trans-unit that shares a line with <body>', async () => {
+        it('should not drop a trans-unit that shares a line with <body>', async () => {
             const sameLine =
                 `<?xml version="1.0" encoding="utf-8"?>\n<xliff version="1.2">\n  <file target-language="es">\n` +
                 `    <body><trans-unit id="id_B" resname="Key B"><source>Key B</source>` +
@@ -684,6 +684,53 @@ describe('Translations Sort Command', () => {
             const sorted = await fs.readFile(esPath(), 'utf-8');
             expect(result.success).toBe(true);
             expect(sorted).toContain('Clave B');
+        });
+
+        it('should refuse to sort and leave the file unchanged when two trans-units share an id', async () => {
+            const duplicated = makeXlf('es', [
+                { ...unitB, target: 'Clave B' },
+                { ...unitA, target: 'Clave A' },
+                { ...unitA, target: 'Clave A otra' },
+            ]);
+            await fs.writeFile(esPath(), duplicated);
+            const { execute, configure } = await import('./translations-sort');
+            configure({ extractKeys: keysABC, findUntrustedGenerated: () => [] });
+
+            const result = await execute([], { locale: 'es' });
+
+            expect(result.success).toBe(false);
+            expect(result.message).toContain('Refusing to sort messages.es.xlf (left unchanged)');
+            expect(result.message).toContain('found 3 trans-unit(s) but only 2 could be parsed');
+            expect(await fs.readFile(esPath(), 'utf-8')).toBe(duplicated);
+            expect(await fs.pathExists(tmpPath())).toBe(false);
+        });
+
+        it('should refuse to sort when a trans-unit has no id', async () => {
+            const original = makeXlf('es', [{ ...unitA, target: 'Clave A' }]).replace(
+                '</trans-unit>',
+                '</trans-unit>\n      <trans-unit resname="Key B">\n        <source>Key B</source>\n      </trans-unit>',
+            );
+            await fs.writeFile(esPath(), original);
+            const { execute, configure } = await import('./translations-sort');
+            configure({ extractKeys: keysABC, findUntrustedGenerated: () => [] });
+
+            const result = await execute([], { locale: 'es' });
+
+            expect(result.success).toBe(false);
+            expect(result.message).toContain('found 2 trans-unit(s) but only 1 could be parsed');
+            expect(await fs.readFile(esPath(), 'utf-8')).toBe(original);
+        });
+
+        it('should leave a locale file without a <body> element untouched', async () => {
+            const noBody = `<?xml version="1.0" encoding="utf-8"?>\n<xliff version="1.2">\n  <file target-language="es"/>\n</xliff>`;
+            await fs.writeFile(esPath(), noBody);
+            const { execute, configure } = await import('./translations-sort');
+            configure({ extractKeys: keysABC, findUntrustedGenerated: () => [] });
+
+            const result = await execute([], { locale: 'es' });
+
+            expect(result.success).toBe(true);
+            expect(await fs.readFile(esPath(), 'utf-8')).toBe(noBody);
         });
     });
 

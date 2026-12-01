@@ -90,15 +90,14 @@ function getResnames(content: string): Set<string> {
 }
 
 /**
- * Parse all trans-unit blocks from XLF content, indexed by ID.
- * Each block is the raw string including its surrounding indentation newline.
+ * Parse all trans-unit blocks from the content of a <body> element, indexed by ID.
+ * Units are found wherever they start, including on the same line as <body>.
  */
-function parseTransUnitBlocks(content: string): Map<string, string> {
+function parseTransUnitBlocks(body: string): Map<string, string> {
     const blocks = new Map<string, string>();
-    // Match each trans-unit block including the leading newline+spaces
-    const pattern = /\n[ \t]*<trans-unit\b[^>]*>[\s\S]*?<\/trans-unit>/g;
+    const pattern = /<trans-unit\b[^>]*>[\s\S]*?<\/trans-unit>/g;
     let match;
-    while ((match = pattern.exec(content)) !== null) {
+    while ((match = pattern.exec(body)) !== null) {
         const block = match[0];
         const idMatch = block.match(/\bid="([^"]+)"/);
         if (idMatch) {
@@ -139,9 +138,14 @@ function normalizeTransUnitBlock(rawBlock: string): string {
 /**
  * Rewrite an XLF file so its trans-units appear in the given order.
  * Trans-units not present in referenceOrder are appended at the end (should not happen if files are in sync).
+ * Throws instead of rewriting when any trans-unit in <body> could not be parsed (no id, a duplicate id
+ * or malformed markup), because the whole body is replaced and such a unit would be silently lost.
  */
 function sortXlfContent(content: string, referenceOrder: string[]): string {
-    const blocks = parseTransUnitBlocks(content);
+    const bodyMatch = content.match(/<body>([\s\S]*?)<\/body>/);
+    if (!bodyMatch) return content;
+    const body = bodyMatch[1];
+    const blocks = parseTransUnitBlocks(body);
 
     // Build ordered blocks
     const orderedBlocks: string[] = [];
@@ -159,6 +163,14 @@ function sortXlfContent(content: string, referenceOrder: string[]): string {
         if (!seen.has(id)) {
             orderedBlocks.push(normalizeTransUnitBlock(block));
         }
+    }
+
+    const unitCount = (body.match(/<trans-unit\b/g) ?? []).length;
+    if (orderedBlocks.length !== unitCount) {
+        throw new Error(
+            `found ${unitCount} trans-unit(s) but only ${orderedBlocks.length} could be parsed ` +
+                '(check for a missing or duplicate id, or malformed markup)',
+        );
     }
 
     // Replace the body content between <body> and </body>. The replacement is returned
@@ -236,7 +248,16 @@ export async function execute(
             continue;
         }
         const original = fs.readFileSync(xlfPath, 'utf-8');
-        const sorted = sortXlfContent(original, referenceOrder);
+        let sorted: string;
+        try {
+            sorted = sortXlfContent(original, referenceOrder);
+        } catch (err) {
+            fs.unlinkSync(TEMP_XLF);
+            return {
+                success: false,
+                message: `Refusing to sort messages.${locale}.xlf (left unchanged): ${(err as Error).message}`,
+            };
+        }
         fs.writeFileSync(xlfPath, sorted, 'utf-8');
         sortedCount++;
         info(`Sorted: messages.${locale}.xlf`);
