@@ -526,6 +526,19 @@ describe('ServerLatexPreRenderer', () => {
             expect(result.html).not.toContain('\\(x^2\\)');
         });
 
+        it('writes the "$" patterns of the JSON back as text', async () => {
+            const feedback = "It costs $$ here; $& and $' are text too, as is $`";
+            const html = buildIdevice('trueorfalse', {
+                questionsGame: [{ question: String.raw`<p>\(x^2\) costs \(5\$\)</p>`, feedback }],
+            });
+
+            const result = await renderer.preRender(html);
+
+            const [question] = decodeJsonAttr(result.html).questionsGame;
+            expect(question.feedback).toBe(feedback);
+            expect(question.question).toContain(String.raw`data-latex="\(5\$\)"`);
+        });
+
         it('takes a \\begin in code in an HTML field for a mention, not for TikZ code', async () => {
             const html = buildIdevice('trueorfalse', {
                 questionsGame: [{ question: String.raw`<code>\begin{circuitikz}</code> then \(x\)` }],
