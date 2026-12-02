@@ -165,8 +165,9 @@ test.describe('Block Icon Selection Modal', () => {
         await modalBody.waitFor({ state: 'visible', timeout: 10000 });
 
         // Pick a known Material icon ("lightbulb") deterministically by its id.
+        // click() scrolls the icon into view and retries when the list is rendered again;
+        // an explicit scrollIntoViewIfNeeded() first does not, and fails on that re-render.
         const lightbulb = modalBody.locator('.option-block-icon[icon-id="mi-lightbulb"]').first();
-        await lightbulb.scrollIntoViewIfNeeded();
         await lightbulb.click();
 
         // Confirm the selection (the confirm modal's primary button is "Save").

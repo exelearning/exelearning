@@ -34,7 +34,7 @@ test.describe('Tablet layout', () => {
         await authenticatedPage.setViewportSize(TABLET_PORTRAIT);
     });
 
-    test('fits the toolbar and the content, with the panels collapsed', async ({
+    test('fits the toolbar and the content, with the panels collapsed', { tag: '@smoke' }, async ({
         authenticatedPage,
         createProject,
     }) => {
@@ -57,7 +57,7 @@ test.describe('Tablet layout', () => {
         expect(metrics.navbarScrollWidth).toBeLessThanOrEqual(metrics.navbarClientWidth);
     });
 
-    test('keeps the panels open after reopening them by hand and rotating the tablet', async ({
+    test('keeps the panels open after reopening them by hand and rotating the tablet', { tag: '@smoke' }, async ({
         authenticatedPage,
         createProject,
     }) => {

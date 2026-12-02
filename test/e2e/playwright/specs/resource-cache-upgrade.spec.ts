@@ -7,7 +7,13 @@ import { zipSync, strToU8 } from 'fflate';
 // Use a real HTTP server: page.route() disables the browser cache and would
 // hide the upgrade regression in #2390. Each test owns its server and IndexedDB.
 for (const staticMode of [false, true]) {
-    test(`resource upgrade bypasses old HTTP responses (${staticMode ? 'static' : 'server'})`, async ({ page }) => {
+    test(`resource upgrade bypasses old HTTP responses (${staticMode ? 'static' : 'server'})`, async ({
+        page,
+        browserName,
+    }) => {
+        // The test needs the browser to answer a second fetch() from its HTTP cache. A WebKit
+        // context keeps none between fetches, so the stale response cannot be set up (#2804).
+        test.skip(browserName === 'webkit', 'WebKit keeps no HTTP cache for fetch() in a Playwright context');
         let release = 'old';
         const requests: string[] = [];
         const source = 'app/common/exe_export.js';

@@ -1,4 +1,5 @@
 import { test, expect } from '../fixtures/auth.fixture';
+import { expectFullyComposited } from '../helpers/composited-paint';
 import { changeTheme, waitForAppReady, gotoWorkarea, selectFirstPage } from '../helpers/workarea-helpers';
 
 /**
@@ -34,7 +35,36 @@ test.describe('Page Properties', () => {
         await expect(page.getByTestId('modal-properties')).toBeVisible();
     });
 
-    test('visibility property should hide page from navigation', async ({ authenticatedPage, createProject }) => {
+    // The menu is wider than what is left of the sidebar, and Safari painted only that part of it
+    // (#2801): a click and a screenshot both found it whole, so this looks at the composited frame.
+    test('paints the whole page options menu over the content area', { tag: '@smoke' }, async ({
+        authenticatedPage,
+        createProject,
+    }) => {
+        const page = authenticatedPage;
+        await gotoWorkarea(page, await createProject(page, 'Page Options Paint'));
+        await waitForAppReady(page);
+        await selectFirstPage(page);
+
+        const navNode = page.locator('.nav-element.selected:not([nav-id="root"])');
+        await navNode.locator(':scope > .nav-element-text').hover();
+        await navNode.locator('.page-settings-trigger').click();
+        const menu = navNode.locator('.dropdown-menu.show');
+        await expect(menu).toBeVisible();
+
+        const menuBox = (await menu.boundingBox())!;
+        const sidebarBox = (await page.locator('.asideleft').boundingBox())!;
+        expect(menuBox.x + menuBox.width, 'the menu no longer leaves the sidebar').toBeGreaterThan(
+            sidebarBox.x + sidebarBox.width,
+        );
+
+        await expectFullyComposited(menu);
+    });
+
+    test('visibility property should hide page from navigation', { tag: '@smoke' }, async ({
+        authenticatedPage,
+        createProject,
+    }) => {
         const page = authenticatedPage;
 
         // Create a new project

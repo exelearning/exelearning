@@ -1,4 +1,4 @@
-import { test as base, expect, Page, TestInfo } from '@playwright/test';
+import { test as base, expect, BrowserContext, Page, TestInfo } from '@playwright/test';
 import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
@@ -33,6 +33,41 @@ export function skipInStaticMode(testFn: typeof base, testInfo: TestInfo, reason
     }
 }
 
+/** True for a project that runs WebKit. A device preset names its browser in `defaultBrowserType`. */
+function isWebKitProject(project: TestInfo['project']): boolean {
+    return (project.use.browserName ?? project.use.defaultBrowserType) === 'webkit';
+}
+
+/** True when the browser withholds the E2E server's `Secure` cookies: WebKit on an http base URL. */
+function dropsSecureCookies(project: TestInfo['project']): boolean {
+    const baseURL = String(project.use.baseURL || process.env.E2E_BASE_URL || 'http://localhost:3001');
+    return isWebKitProject(project) && baseURL.startsWith('http://');
+}
+
+/**
+ * Skip a test whose session cookie is set on a response to the browser itself (a redirect, a
+ * `fetch` from the page). WebKit drops a `Secure` cookie that arrives over http and nothing can
+ * store it again before the next request leaves. Runs once the E2E server is on https (#2804).
+ */
+export function skipWithoutBrowserSetSecureCookies(testFn: typeof base, testInfo: TestInfo): void {
+    testFn.skip(
+        dropsSecureCookies(testInfo.project),
+        'WebKit drops the Secure session cookie the server sets over http://localhost (#2804)',
+    );
+}
+
+/**
+ * Skip a test that mocks a network response for the preview. The preview is served by a service
+ * worker, and in WebKit Playwright cannot intercept the requests of a frame a service worker
+ * controls; Chromium and Firefox can (#2804).
+ */
+export function skipWithoutPreviewRouting(testFn: typeof base, testInfo: TestInfo): void {
+    testFn.skip(
+        isWebKitProject(testInfo.project),
+        'Playwright cannot route requests from the service-worker preview in WebKit (#2804)',
+    );
+}
+
 /**
  * Authentication fixtures for E2E tests
  * Provides pre-authenticated pages for testing
@@ -52,7 +87,60 @@ interface AuthWorkerFixtures {
     guestStorageStatePath: string | null;
 }
 
-export const test = base.extend<AuthFixtures, AuthWorkerFixtures>({
+/**
+ * WebKit never sends a `Secure` cookie over plain http, not even to localhost. Chromium and
+ * Firefox make an exception for localhost, which is the only reason the session cookie of the
+ * E2E server (production mode, hence `Secure`) reaches it there. The server is left alone:
+ * cookies that enter a context through Playwright (storage state, `page.request`) are stored
+ * again without the attribute, so WebKit sends them.
+ *
+ * A cookie the server sets on a response to the browser itself is out of reach: WebKit drops
+ * it before anything here runs. See `skipWithoutBrowserSetSecureCookies`.
+ */
+async function keepSecureCookiesOverHttp(context: BrowserContext): Promise<void> {
+    const relax = async () => {
+        const secure = (await context.cookies()).filter(cookie => cookie.secure);
+        if (secure.length > 0) {
+            await context.addCookies(secure.map(cookie => ({ ...cookie, secure: false })));
+        }
+    };
+    // `page.request` is this same object. Any of its responses can set the session cookie.
+    const api = context.request as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    for (const method of ['fetch', 'get', 'post', 'put', 'patch', 'delete', 'head']) {
+        const send = api[method].bind(api);
+        api[method] = async (...args) => {
+            const response = await send(...args);
+            await relax();
+            return response;
+        };
+    }
+    await relax();
+}
+
+/**
+ * Playwright's `test` plus the WebKit cookie handling above. Specs that log in on their own,
+ * without the guest session of `test` below, take this instead of importing `@playwright/test`.
+ */
+export const baseTest = base.extend({
+    browser: [
+        async ({ browser }, use, workerInfo) => {
+            if (!dropsSecureCookies(workerInfo.project)) {
+                await use(browser);
+                return;
+            }
+            const newContext = browser.newContext.bind(browser);
+            browser.newContext = async options => {
+                const context = await newContext(options);
+                await keepSecureCookiesOverHttp(context);
+                return context;
+            };
+            await use(browser);
+        },
+        { scope: 'worker' },
+    ],
+});
+
+export const test = baseTest.extend<AuthFixtures, AuthWorkerFixtures>({
     /**
      * Build guest-authenticated storage state once per worker.
      * This avoids repeating /login/guest for every single test.

@@ -278,6 +278,74 @@ make test-e2e-ui
 bun x playwright test test/e2e/playwright/specs/login.spec.ts
 ```
 
+### Browsers
+
+`playwright.config.ts` defines four projects. The *E2E Tests* workflow runs them as follows:
+
+| Project | Engine | Pull requests and pushes | Nightly |
+|---------|--------|--------------------------|---------|
+| `chromium` | Chromium | whole suite | not run |
+| `firefox` | Firefox | whole suite | not run |
+| `static` | Chromium, against `dist/static` | whole suite | not run |
+| `webkit` | WebKit | tests tagged `@smoke` | whole suite |
+
+A manual run of the workflow has a `webkit` input: `smoke` (the default) or `full`.
+
+```bash
+bun x playwright install webkit   # once per Playwright version
+make test-e2e-webkit-smoke        # the tests tagged @smoke
+make test-e2e-webkit              # every spec of the dynamic app
+```
+
+#### The smoke subset
+
+The WebKit job of a pull request runs the tests tagged `@smoke`. They are ordinary tests of the suite, tagged where they are defined, so there is no second suite to keep in step:
+
+```typescript
+test('should add text iDevice and edit content', { tag: '@smoke' }, async ({ authenticatedPage }) => {
+```
+
+The subset covers one or two tests per journey: opening the editor, pages, iDevices, saving and reopening, the page options menu, importing an `.elpx`, the file manager, preview, export, collaboration and the tablet viewport. It is a pull request check, so tag another test only when it covers a journey the subset lacks. The nightly run is where the rest of the suite meets WebKit.
+
+#### What the WebKit project covers
+
+Playwright's WebKit is the engine, not the Safari application:
+
+| Environment | Covered |
+|-------------|---------|
+| Playwright WebKit on Linux (CI) | yes |
+| Playwright WebKit on macOS (local runs) | yes |
+| Safari on macOS | partly: same engine family, but another build, network stack and user interface |
+| Emulated iPad or iPhone | no project |
+| Safari on iOS and iPadOS | no |
+
+It catches what belongs to the engine: JavaScript and Web API support, layout, compositing, IndexedDB, service workers. It does not catch what belongs to Safari or to the device: Intelligent Tracking Prevention, the iPadOS file picker (#2455), real touch input. Those still need a check on the real thing.
+
+#### Session cookies over http
+
+The E2E server runs in production mode, so its session cookie is `Secure`. WebKit never sends a `Secure` cookie over plain http, not even to `localhost`; Chromium and Firefox make an exception for it. The server is not changed for this. `fixtures/auth.fixture.ts` stores the cookies again without the attribute for the `webkit` project, for every context it creates and after every `page.request` call.
+
+Two consequences for a spec:
+
+- Take `test` from `fixtures/auth.fixture.ts`, or `baseTest` from the same file when the spec logs in on its own. A spec that imports `test` from `@playwright/test` and logs in ends up on the login page in WebKit.
+- A cookie the server sets on a response to the browser itself, as when an administrator impersonates a user, cannot be recovered that way. Such a test calls `skipWithoutBrowserSetSecureCookies`.
+
+#### Other limits of the WebKit project
+
+What follows is true of Playwright's WebKit, and mostly of Safari as well. A test that runs into one says so where it skips or adapts.
+
+- **Mocked responses in the preview.** The preview is served by a service worker, and in WebKit Playwright cannot intercept the requests of a frame a service worker controls. `page.route()` works for the editor page and is silently bypassed inside the preview. A test that mocks a script for the preview calls `skipWithoutPreviewRouting`.
+- **Blobs in IndexedDB.** A Playwright context is a session that does not persist, like a private window, and WebKit refuses to store a `Blob` in IndexedDB there. The resource cache stores blobs, so in such a session it stays empty and the editor fetches themes and libraries again on every load. Store bytes (`ArrayBuffer`, `Uint8Array`) when a test needs IndexedDB to keep them.
+- **No HTTP cache between `fetch()` calls** in a context, so a stale cached response cannot be set up.
+- **Page errors are noisier.** Playwright reports WebKit's console errors as `pageerror`. That includes a `fetch()` cut short by a navigation ("… due to access control checks") and anything an embedded third-party frame logs. Filter by message or by the origin in the stack, not by ignoring the channel.
+- **Listeners in a frame without scripts.** WebKit runs no event listener on a sandboxed frame that lacks `allow-scripts`, even one added from the parent. html2canvas waits for such an event, so the project screenshot is not generated in WebKit (the editor detects this and goes without one).
+- **Clipboard, forced colours and printing.** Only Chromium lets a test grant clipboard permissions or emulate forced colours. Firefox and WebKit hold the page while their print dialog is open.
+- **macOS only.** As in Safari, Tab stops at text fields and Option+Tab reaches buttons and links. An inline PDF is shown by the system viewer, and Playwright never sees that frame finish loading. WebKit on Linux has neither behaviour.
+
+#### Checking what reaches the screen
+
+A click, `toBeVisible()` and `page.screenshot()` can all pass on an element the user cannot see. In WebKit a screenshot repaints the page without the compositor, so it shows an element whole even when the compositor clips it; that is how the page options menu reached Safari users cut off at the sidebar edge (#2801). `expectFullyComposited(locator)` from `helpers/composited-paint.ts` reads a screencast frame instead, which is what the compositor produced, and fails unless the whole box of the element is on it. It needs no baseline image. Use it for floating elements that leave their container: menus, popovers, tooltips.
+
 ### Structure
 
 ```
@@ -455,6 +523,7 @@ make test-frontend
 # E2E tests (Playwright)
 make test-e2e
 make test-e2e-ui  # With UI
+make test-e2e-webkit-smoke  # WebKit, tests tagged @smoke
 
 # Coverage report
 make test-coverage

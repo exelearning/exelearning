@@ -107,7 +107,7 @@ test.describe('prettyPhoto (exe_lightbox) content lightbox', () => {
         await expectClosed(scope);
     });
 
-    test('ships prettyPhoto in the Web Site export and works offline from file://', async ({
+    test('ships prettyPhoto in the Web Site export and works offline from file://', { tag: '@smoke' }, async ({
         authenticatedPage,
         createProject,
     }) => {
