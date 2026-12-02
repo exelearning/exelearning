@@ -976,6 +976,36 @@ test('flipcards keeps Create with AI cards as written, without decoding them as 
         .toEqual([['New%20York', '100%25 sure']]);
 });
 
+// The text file export of flipcards writes each side %-encoded, after writing its first "%" as &percnt;.
+const flipcardsExport = (cards: string[][]) =>
+    cards.map(sides => sides.map(text => encodeURIComponent(text.replace('%', '&percnt;'))).join('#')).join('\n');
+
+for (const [device, front, back] of [
+    ['relate', '#rclEText', '#rclETextBack'],
+    ['discover', '#descubreEText-0', '#descubreEText-1'],
+]) {
+    test(`${device} reads the text file export of flipcards into the cards it had`, async ({
+        authenticatedPage: page,
+        createProject,
+    }) => {
+        const uuid = await createProject(page, 'Flipcards text export');
+        await gotoWorkarea(page, uuid);
+        await waitForAppReady(page);
+        await selectFirstPage(page);
+        await addIdevice(page, device);
+        await importFile(page, '#eXeGameImportGame', {
+            name: 'flipcards.txt',
+            mimeType: 'text/plain',
+            body: flipcardsExport([
+                ['¿Qué es H2O?', 'Agua'],
+                ['New York', '50% off'],
+            ]),
+        });
+        await expect(page.locator(front)).toHaveValue('¿Qué es H2O?');
+        await expect(page.locator(back)).toHaveValue('Agua');
+    });
+}
+
 test('form keeps the comparison formulas of a Moodle question, of its answers and of a text line through saving and preview', async ({
     authenticatedPage: page,
     createProject,

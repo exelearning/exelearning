@@ -61,6 +61,64 @@ describe('relate iDevice', () => {
         });
     });
 
+    describe('text file import', () => {
+        // The text file export of flipcards writes each side as flipcards
+        // stores it, encoded as relate stores its cards.
+        const flipcardsExport = text => $exeDevice.encodeURIComponentSafe(text);
+        const texts = () =>
+            $exeDevice.cardsGame.map(card => [
+                $exeDevice.decodeURIComponentSafe(card.eText),
+                $exeDevice.decodeURIComponentSafe(card.eTextBk),
+            ]);
+
+        beforeEach(() => {
+            $exeDevice.cardsGame = [];
+            vi.spyOn($exeDevice, 'postImportProcessing').mockImplementation(() => {});
+        });
+
+        it('reads the text file export of flipcards into the cards it had', () => {
+            const cards = [
+                ['¿Qué es H2O?', 'Agua'],
+                ['New York', 'Nueva York'],
+                ['C#language', 'Programming'],
+                ['50% off', 'café, 100%'],
+                ['100%25', 'A literal percent sequence'],
+            ];
+
+            $exeDevice.importText(cards.map(sides => sides.map(flipcardsExport).join('#')).join('\n'));
+
+            expect(texts()).toEqual(cards);
+        });
+
+        it('reads text written by hand as written, a stray "%" included', () => {
+            $exeDevice.insertCards(['New York#Nueva York', '50% off#Half price', 'Vitamin%B12#100%']);
+
+            expect(texts()).toEqual([
+                ['New York', 'Nueva York'],
+                ['50% off', 'Half price'],
+                ['Vitamin%B12', '100%'],
+            ]);
+        });
+
+        it('reads the lines of Create with AI as written, without decoding them', () => {
+            $exeDevice.insertGeneratedCards(['New%20York#100%25', '50% off#Vitamin%B12']);
+
+            expect(texts()).toEqual([
+                ['New%20York', '100%25'],
+                ['50% off', 'Vitamin%B12'],
+            ]);
+        });
+
+        it('still reads a decoded tag as text', () => {
+            $exeDevice.insertCards([
+                `${encodeURIComponent('<img src="x" onerror="window.ran = true">')}#Back`,
+                `${encodeURIComponent('Paris<img src="x" onerror="window.ran = true">')}#Capital`,
+            ]);
+
+            expect(texts()).toEqual([['Paris', 'Capital']]);
+        });
+    });
+
     describe('formulas in the imports', () => {
         // happy-dom misreads CDATA; use Moodle's equivalent XML-escaped form here.
         const xml = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -242,6 +300,13 @@ describe('relate iDevice', () => {
                 expect(play).toHaveBeenCalledTimes(1);
                 play.mockRestore();
             });
+        });
+
+        it('hands Create with AI the reader that does not decode its lines', () => {
+            expect(global.$exeDevicesEdition.iDevice.gamification.share.addEvents).toHaveBeenCalledWith(
+                0,
+                $exeDevice.insertGeneratedCards,
+            );
         });
     });
 

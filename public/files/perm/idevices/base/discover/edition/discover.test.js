@@ -860,6 +860,41 @@ describe('discover imports and exports', () => {
             expect(texts()).toEqual([['C#', 'Sharp &num;', '', '']]);
         });
 
+        it('reads the text file export of flipcards, whose cards are %-encoded', () => {
+            // flipcards writes the first "%" of a text as &percnt;, then encodes it.
+            const flipcardsExport = text => encodeURIComponent(text.replace('%', '&percnt;'));
+            const pairs = [
+                ['¿Qué es H2O?', 'Agua'],
+                ['C#language', 'Programming'],
+                ['50% off', 'café, 100%'],
+            ];
+
+            device.importText(pairs.map(sides => sides.map(flipcardsExport).join('#')).join('\n'));
+
+            expect(texts()).toEqual(pairs.map(sides => [...sides, '', '']));
+        });
+
+        it('does not decode a text written by hand or by its own export', () => {
+            device.importText(
+                device.getLinesQuestions([question('Use %20 for a space', '50% off')], 0) +
+                    '\nH%2O#%E9\nC%23&num;#Sharp'
+            );
+
+            expect(texts()).toEqual([
+                ['Use %20 for a space', '50% off', '', ''],
+                // Not %-escapes, or not UTF-8 once decoded.
+                ['H%2O', '%E9', '', ''],
+                // A text with an &num; is this export's, not an encoded one.
+                ['C%23#', 'Sharp', '', ''],
+            ]);
+        });
+
+        it('still sanitizes a decoded text', () => {
+            device.importText(`${encodeURIComponent(`Paris${handler}`)}#Capital`);
+
+            expect(texts()).toEqual([['Paris', 'Capital', '', '']]);
+        });
+
         it('replaces the questions of the game, and a question copied or cut before', () => {
             device.wordsGame = [question('Old', 'Viejo'), question('Older', 'Más viejo')];
             device.typeEdit = 1;

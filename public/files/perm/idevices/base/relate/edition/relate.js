@@ -1343,7 +1343,7 @@ var $exeDevice = {
         $exeDevicesEdition.iDevice.gamification.itinerary.addEvents();
         $exeDevicesEdition.iDevice.gamification.share.addEvents(
             0,
-            $exeDevice.insertCards
+            $exeDevice.insertGeneratedCards
         );
 
         //eXe 3.0 Dismissible messages
@@ -1546,19 +1546,45 @@ var $exeDevice = {
         $exeDevice.insertCards(lines);
     },
 
-    insertCards: function (lines) {
+    /**
+     * The lines of a text file, or of Create with AI when `exported` is
+     * false: those are written as typed, not %-encoded as the text file
+     * export of flipcards writes them, so they are not decoded.
+     */
+    insertCards: function (lines, exported = true) {
         const lineFormat = /^([^#]+)#([^#]+)(#([^#]+))?(#([^#]+))?$/;
+        const read = exported ? $exeDevice.readExportedText : text => text;
         let cards = [];
         lines.forEach(function (line) {
             let p = $exeDevice.getDefaultCard();
             if (lineFormat.test(line)) {
                 const linarray = line.trim().split('#');
-                p.eText = linarray[0];
-                p.eTextBk = linarray[1];
+                p.eText = read(linarray[0]);
+                p.eTextBk = read(linarray[1]);
                 cards.push(p);
             }
         });
         $exeDevice.addCards(cards);
+    },
+
+    insertGeneratedCards: function (lines) {
+        $exeDevice.insertCards(lines, false);
+    },
+
+    /**
+     * A side of a text file is decoded, as the card preview decoded it before
+     * the import stored it encoded: the text file export of flipcards writes
+     * each side %-encoded ("New%20York"). Text written by hand decodes to
+     * itself unless it has a "%"; a side that cannot be decoded, such as
+     * "50% off", is kept as written instead of breaking the card. addCards
+     * reads the result as text, so a decoded tag goes no further than before.
+     */
+    readExportedText: function (text) {
+        try {
+            return $exeDevice.decodeURIComponentSafe(text);
+        } catch (error) {
+            return text;
+        }
     },
 
     addCards: function (cards) {

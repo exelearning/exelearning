@@ -1631,7 +1631,8 @@ var $exeDevice = {
     /**
      * Questions from a text file or Create with AI. Each line is a question,
      * the texts of its two to four cards: "text1#text2[#text3[#text4]]". A
-     * "#" in a text is written as &num;, as the export writes it. The game
+     * "#" in a text is written as &num;, as the export writes it, and the
+     * text file export of flipcards is read too (see readLineText). The game
      * shows each text as HTML: it is sanitized, keeping its formatting.
      *
      * @param {string[]} lines
@@ -1647,7 +1648,7 @@ var $exeDevice = {
                         .trim()
                         .split('#')
                         .map((text) =>
-                            sanitizeImportedHtml($exeDevice.readCardText(text))
+                            sanitizeImportedHtml($exeDevice.readLineText(text))
                         )
                 )
         );
@@ -2180,6 +2181,32 @@ var $exeDevice = {
         return text.replace(/&((?:amp;)*)num;/g, (written, amps) =>
             amps ? `&${amps.slice(4)}num;` : '#'
         );
+    },
+
+    /**
+     * A card's text from a line of an imported text file. The text file
+     * export of flipcards writes each side %-encoded ("New%20York"), after
+     * writing its first "%" as &percnt;, so a text made only of what
+     * encodeURIComponent writes, with at least one %-escape, is decoded.
+     * Any other is read by readCardText: this export writes the text as it
+     * is, so a text such as "50% off" or "Use %20 for a space" is never
+     * decoded, and neither is one that does not decode ("%E9").
+     *
+     * @param {string} text
+     * @returns {string}
+     */
+    readLineText: function (text) {
+        if (
+            /%[\dA-F]{2}/i.test(text) &&
+            /^(?:[\w.!~*'()-]|%[\dA-F]{2})+$/i.test(text)
+        ) {
+            try {
+                return decodeURIComponent(text).replace('&percnt;', '%');
+            } catch (error) {
+                // Not UTF-8 once decoded: read as written below.
+            }
+        }
+        return $exeDevice.readCardText(text);
     },
 
     importGame(content, filetype) {
