@@ -13,6 +13,7 @@ import { vi, expect, afterEach, describe, it, beforeEach, beforeAll, afterAll } 
 import { readFileSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { createRequire } from 'module';
 import EditionLifecycle, {
   setActiveEditionLifecycle,
 } from './app/workarea/project/idevices/content/editionLifecycle.js';
@@ -1419,29 +1420,24 @@ global.$exeDevices = {
 };
 
 /**
- * Imported-text helpers, read from common_edition.js
- * rather than copied: the iDevices strip, escape and sanitize imported text
- * through them when they import, validate or save, and their tests have to
- * check what the real ones leave. If they move, this throws.
+ * Imported-text helpers of common_edition.js, the real ones rather than copies:
+ * the iDevices strip, escape and sanitize imported text through them when they
+ * import, validate or save, and their tests have to check what the real ones
+ * leave. The file is loaded as common_edition.test.js loads it, so whatever its
+ * code holds (a "{" in a string or a regular expression included), and only
+ * these helpers go into the mock. If one is no longer there, this throws.
  */
 function readCommonEditionTextMethods() {
-  const file = 'app/common/common_edition.js';
-  const source = readFileSync(join(__vitest_setup_dirname, file), 'utf8');
-  const methods = ['removeTags', 'escapeTags', 'protectImportedLatex', 'sanitizeImportedHtml', 'readImportedXml'].map(name => {
-    const start = source.indexOf(`${name}: function (`);
-    if (start === -1) {
-      throw new Error(`vitest.setup: ${name} not found in ${file}`);
-    }
-    // The method ends at the brace that closes its body.
-    let depth = 0;
-    for (let i = source.indexOf('{', start); i < source.length; i++) {
-      if (source[i] === '{') depth++;
-      else if (source[i] === '}' && --depth === 0) return source.slice(start, i + 1);
-    }
-    throw new Error(`vitest.setup: the end of ${name} not found in ${file}`);
-  });
-  // eslint-disable-next-line no-new-func
-  return new Function(`return { ${methods.join(',\n')} };`)();
+  const { common } = createRequire(import.meta.url)('./app/common/common_edition.js').iDevice;
+  const names = ['removeTags', 'escapeTags', 'protectImportedLatex', 'sanitizeImportedHtml', 'readImportedXml'];
+  return Object.fromEntries(
+    names.map(name => {
+      if (typeof common[name] !== 'function') {
+        throw new Error(`vitest.setup: ${name} not found in app/common/common_edition.js`);
+      }
+      return [name, common[name]];
+    })
+  );
 }
 
 /** $exeDevicesEdition.iDevice.common of public/app/common/common_edition.js. */
