@@ -200,6 +200,7 @@ test.describe('Collaborator content cannot run in other editors', () => {
         createProject,
         getShareUrl,
         joinSharedProject,
+        browserName,
     }) => {
         const pageA = authenticatedPage;
         const pageB = secondAuthenticatedPage;
@@ -216,7 +217,13 @@ test.describe('Collaborator content cannot run in other editors', () => {
         });
 
         // The capture still works in the script-disabled frame...
-        expect(screenshot).toMatch(/^data:image\/png;base64,/);
+        if (browserName === 'webkit') {
+            // ...except in WebKit, which runs no listener there for html2canvas to hear its
+            // frame load: the capture is given up at once and the project goes without one.
+            expect(screenshot).toBeNull();
+        } else {
+            expect(screenshot).toMatch(/^data:image\/png;base64,/);
+        }
         // ...and nothing in the captured page ran.
         expect(await pageA.evaluate(() => (window as any).__xss)).toBeUndefined();
     });
