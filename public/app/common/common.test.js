@@ -5370,6 +5370,67 @@ describe('common.js $exeDevices', () => {
         expect(getMath().escapeHtmlButKeepRenderedMath(forged)).toBe(escaped(forged));
       });
 
+      // What real MathJax output carries, read off the browser and server
+      // pre-renderers: \tag and display alignments widen the SVG, \style and
+      // \bbox write the author's CSS on a group of the SVG and on the MathML,
+      // \class a class on both, and a table nests an SVG in a group.
+      it.each([
+        ['a width for a tag', '<svg style="vertical-align: -0.566ex; min-width: 10.697ex;"></svg>'],
+        ['no shift', '<svg style="vertical-align: 0px;"></svg>'],
+        ['\\style', '<svg><g style="color: red;"></g></svg><math><mi style="color:red;font-size:200%">x</mi></math>'],
+        ['\\bbox', '<svg><g style="border: 2px solid red;"></g></svg><math><mstyle style="border:2px solid red"></mstyle></math>'],
+        ['a colour function', '<svg><g style="color: rgb(255, 0, 0); background-color: hsla(0, 0%, 50%, .5)"></g></svg>'],
+        ['the box of a \\mathtip tip', `<svg><rect>${tipOf('<svg style="vertical-align: -0.025ex;"></svg>')}</rect></svg>`],
+        ['\\class', '<svg><g class="foo"><line class="mjx-solid"></line></g></svg><math><mi class="foo">x</mi></math>'],
+        [
+          'a table',
+          '<svg data-mjx-viewbox="0 0 10 10" aria-hidden="true"><g><svg data-table="true" preserveAspectRatio="xMidYMid" ' +
+            'viewBox="0 0 10 10" data-labels="true"></svg></g></svg>',
+        ],
+      ])('keeps a formula with what MathJax writes for %s', (_, inner) => {
+        expect(getMath().isRenderedMath(`<span class="exe-math-rendered" data-latex="x">${inner}</span>`)).toBe(true);
+      });
+
+      it.each([
+        [
+          'an SVG laid over the whole page around a link',
+          '<svg style="position:fixed;top:0;left:0;width:100vw;height:100vh;z-index:9999;opacity:0">' +
+            '<a href="https://example.com"><rect width="10" height="10"></rect></a></svg>',
+          'style',
+        ],
+        ['an SVG with a size', '<svg style="width: 100vw"></svg>', 'style'],
+        ['an SVG placed with a length that is not one', '<svg style="vertical-align: calc(100vh)"></svg>', 'style'],
+        ['a background image that loads', '<svg><g style="background:url(https://example.com/t.png)"></g></svg>', 'style'],
+        ['a cursor that loads', '<svg><g style="cursor: url(https://example.com/c.png), auto"></g></svg>', 'style'],
+        ['a url() hidden by a CSS escape', '<svg><g style="background-color: \\75 rl(https://example.com/t.png)"></g></svg>', 'style'],
+        ['MathML laid over the page', '<svg></svg><math><mi style="position: fixed; inset: 0">x</mi></math>', 'style'],
+        ['a \\mathtip box that is shown', `<svg><rect>${tipOf('<svg></svg>').replace('display: none;', 'display: block;')}</rect></svg>`, 'style'],
+        ['a style on the tip', '<svg><rect><foreignObject style="display: none;"><mjx-tool style="position: fixed"><mjx-tip></mjx-tip></mjx-tool></foreignObject></rect></svg>', 'style'],
+        ['a declaration without a value', '<svg><g style="color"></g></svg>', 'style'],
+        [
+          'an SVG laid over the page by a class of the page',
+          '<svg class="position-fixed top-0 start-0 w-100 h-100 opacity-0">' +
+            '<a href="https://example.com"><rect width="10" height="10"></rect></a></svg>',
+          'class',
+        ],
+        ['an SVG moved by a transform', '<svg transform="translate(-500 -500) scale(50)"></svg>', 'transform'],
+        ['a \\mathtip SVG placed by a class', `<svg><rect>${tipOf('<svg class="fixed-top"></svg>')}</rect></svg>`, 'class'],
+      ])('rejects a formula with %s, which it keeps without that attribute', (_, inner, attribute) => {
+        const span = html => `<span class="exe-math-rendered" data-latex="x">${html}</span>`;
+        expect(getMath().isRenderedMath(span(inner))).toBe(false);
+        expect(getMath().isRenderedMath(span(inner.replace(new RegExp(` ${attribute}="[^"]*"`, 'g'), '')))).toBe(true);
+      });
+
+      it('escapes a formula laid over the page by form, scrambled-list and adaptative-quiz', () => {
+        const overlay = formula(
+          '<svg style="position:fixed;top:0;left:0;width:100vw;height:100vh;opacity:0" xmlns="http://www.w3.org/2000/svg">' +
+            '<a href="https://example.com"><rect width="10" height="10"></rect></a></svg>'
+        );
+        expect(getMath().escapeHtmlButKeepRenderedMath(`Read ${overlay}`)).toBe(`Read ${escaped(overlay)}`);
+        const placed = overlay.replace(/style="[^"]*"/, 'style="vertical-align: -0.025ex;"');
+        expect(getMath().escapeHtmlButKeepRenderedMath(`Read ${placed}`)).toBe(`Read ${placed}`);
+      });
+
       it('reads the fragment inert, without loading or running anything', () => {
         const forged = '<span class="exe-math-rendered" data-latex="x"><svg><image href="x" onerror="window.ran = true"></image></svg></span>';
         delete window.ran;

@@ -3079,8 +3079,10 @@ var $exeDevices = {
                  * It is read in a template, where nothing loads or runs, and
                  * accepted only as one span.exe-math-rendered holding an SVG and,
                  * at most, a MathML element, with every element inside one that
-                 * MathJax 4 writes for TeX, \mathtip's hidden tip included, and
-                 * no event handler. A link from \href may be a
+                 * MathJax 4 writes for TeX, \mathtip's hidden tip included, no
+                 * event handler, and no style, nor attribute on the SVG the page
+                 * lays out, but those MathJax writes, so that nothing covers the
+                 * page. A link from \href may be a
                  * relative path or a web, mail or project address, but never a
                  * javascript: or data: one; any other link points to a part of
                  * the formula ("#…").
@@ -3154,15 +3156,60 @@ var $exeDevices = {
                         }
                         return false;
                     };
+                    // The styles MathJax writes: where an SVG sits and how wide
+                    // it is, the hidden box of a \mathtip tip and, on a part of
+                    // the formula, what \style and \bbox ask for, read through
+                    // the list MathJax's own safe extension keeps, without
+                    // cursor. None of them can lay the formula over the page or
+                    // load anything: no position or size, and no url() or other
+                    // function but a colour.
+                    var length = /^-?(?:\d+\.?\d*|\.\d+)(?:ex|em|px)?$/;
+                    var partStyle = new RegExp('^(?:color|background-color|opacity|text-shadow|' +
+                        'font-(?:family|size|style|weight)|' +
+                        '(?:border|margin|padding|outline)(?:-(?:top|right|bottom|left))?(?:-(?:width|style|color))?)$');
+                    var colour = /(?:rgba?|hsla?)\([\d\s.,%\/+-]*\)/gi;
+                    var isMathJaxStyle = function (element, style) {
+                        var name = element.localName.toLowerCase();
+                        if (element.namespaceURI !== SVG && mathml.indexOf(name) === -1) return false;
+                        var declarations = style.split(';');
+                        for (var d = 0; d < declarations.length; d++) {
+                            var declaration = declarations[d].trim();
+                            if (!declaration) continue;
+                            var colon = declaration.indexOf(':');
+                            if (colon < 1) return false;
+                            var property = declaration.slice(0, colon).trim().toLowerCase();
+                            var value = declaration.slice(colon + 1).trim();
+                            if (name === 'svg') {
+                                if ((property !== 'vertical-align' && property !== 'min-width') || !length.test(value)) {
+                                    return false;
+                                }
+                            } else if (name === 'foreignobject') {
+                                if (property !== 'display' || value !== 'none') return false;
+                            } else if (!partStyle.test(property) || /[(\\]/.test(value.replace(colour, ''))) {
+                                return false;
+                            }
+                        }
+                        return true;
+                    };
+                    // An SVG the page lays out, the formula's own and the one in
+                    // a \mathtip tip, has only the attributes MathJax writes on
+                    // it: a class or a transform would let the page's own CSS
+                    // place it over the rest. An SVG inside one is not a box.
+                    var boxAttributes = ['xmlns', 'xmlns:xlink', 'width', 'height', 'viewbox', 'role', 'focusable',
+                        'aria-hidden', 'aria-label', 'aria-labelledby', 'style', 'data-mjx-viewbox'];
                     var elements = span.querySelectorAll('*');
                     for (i = 0; i < elements.length; i++) {
                         var element = elements[i];
                         var names = allowed[element.namespaceURI];
                         var known = names && names.indexOf(element.localName) !== -1;
                         if (!known && !isTipPart(element)) return false;
+                        var box = element.localName === 'svg' && (element.parentNode.namespaceURI !== SVG ||
+                            element.parentNode.localName.toLowerCase() === 'mjx-tip');
                         for (var j = 0; j < element.attributes.length; j++) {
                             var name = element.attributes[j].name.toLowerCase();
                             if (name.indexOf('on') === 0) return false;
+                            if (box && boxAttributes.indexOf(name) === -1) return false;
+                            if (name === 'style' && !isMathJaxStyle(element, element.attributes[j].value)) return false;
                             if (/(^|:)href$/.test(name) || name === 'src') {
                                 // Browsers drop these characters from a URL, so
                                 // "java&#9;script:" still names javascript:.
