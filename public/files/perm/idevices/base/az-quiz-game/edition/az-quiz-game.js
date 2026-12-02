@@ -262,12 +262,16 @@ var $exeDevice = {
     // text, so "A&amp;E" is the word "A&E", which has no M.
     insertWords: function (content) {
         const lineFormat = /^([^#]+)#([^#]+)(#(0|1)(#[A-Za-zÑñ])?)?$/;
-        const { removeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
+        // A "#" in the word or definition is written as &num; (see
+        // writeTextFileField), so that it separates no fields.
+        const { removeTags, protectImportedLatex, readTextFileField } = $exeDevicesEdition.iDevice.common;
         const words = content
             .map((line) => line.trim())
             .filter((line) => lineFormat.test(line))
             .map((line) => {
-                const [word, definition, type, letter] = line.split('#');
+                const [fileWord, fileDefinition, type, letter] = line.split('#');
+                const word = readTextFileField(fileWord),
+                    definition = readTextFileField(fileDefinition);
                 return { word, definition, type, letter, text: removeTags(protectImportedLatex(word)).trim() };
             });
 
@@ -1697,11 +1701,19 @@ var $exeDevice = {
         );
     },
 
+    /**
+     * A line for each word, "word#definition", each written by
+     * writeTextFileField so that a "#" in it separates no fields.
+     *
+     * @param {Object[]} words
+     * @returns {string[]}
+     */
     getLinesQuestions: function (words) {
+        const { writeTextFileField } = $exeDevicesEdition.iDevice.common;
         let lineswords = [];
         for (let i = 0; i < words.length; i++) {
             if (words[i].word && words[i].definition) {
-                let word = `${words[i].word}#${words[i].definition}`;
+                let word = `${writeTextFileField(words[i].word)}#${writeTextFileField(words[i].definition)}`;
                 lineswords.push(word);
             }
         }

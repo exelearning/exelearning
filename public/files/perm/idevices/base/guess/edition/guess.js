@@ -2087,10 +2087,18 @@ var $exeDevice = {
         );
     },
 
+    /**
+     * A line for each word, "word#definition", each written by
+     * writeTextFileField so that a "#" in it separates no fields.
+     *
+     * @param {Object[]} words
+     * @returns {string[]}
+     */
     getLinesQuestions: function (words) {
+        const { writeTextFileField } = $exeDevicesEdition.iDevice.common;
         let lineswords = [];
         for (let i = 0; i < words.length; i++) {
-            let word = `${words[i].word}#${words[i].definition}`;
+            let word = `${writeTextFileField(words[i].word)}#${writeTextFileField(words[i].definition)}`;
             lineswords.push(word);
         }
         return lineswords;
@@ -2508,12 +2516,13 @@ var $exeDevice = {
         let words = [];
         // A line comes from a text file or from Create with AI, and the game
         // shows the definition as HTML: it is sanitized. The word is drawn
-        // letter by letter, as text.
-        const { sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
+        // letter by letter, as text. A "#" in either is written as &num; (see
+        // writeTextFileField).
+        const { sanitizeImportedHtml, readTextFileField } = $exeDevicesEdition.iDevice.common;
         lines.forEach((line) => {
             if (lineFormat.test(line)) {
                 const p = $exeDevice.getCuestionDefault();
-                const parts = line.split('#');
+                const parts = line.split('#').map(readTextFileField);
                 p.word = parts[0];
                 p.definition = sanitizeImportedHtml(parts[1]);
                 if (p.word && p.definition) {

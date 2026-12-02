@@ -2383,20 +2383,29 @@ var $exeDevice = {
         );
     },
 
+    /**
+     * A line for each question: "solution#question#option1#option2...", or
+     * "word#question" for a written answer. The texts are written by
+     * writeTextFileField so that a "#" in them separates no fields.
+     *
+     * @param {Object[]} questions
+     * @returns {string[]}
+     */
     getLinesQuestions: function (questions) {
+        const { writeTextFileField } = $exeDevicesEdition.iDevice.common;
         let linequestions = [];
         for (let i = 0; i < questions.length; i++) {
             let q = questions[i];
             let question = '';
             if (q.typeSelect !== 2) {
-                question = `${q.solution}#${q.quextion}`;
+                question = `${q.solution}#${writeTextFileField(q.quextion)}`;
                 for (let j = 0; j < q.options.length; j++) {
                     if (q.options[j]) {
-                        question += `#${q.options[j]}`;
+                        question += `#${writeTextFileField(q.options[j])}`;
                     }
                 }
             } else {
-                question = `${q.solutionQuestion}#${q.quextion}`;
+                question = `${writeTextFileField(q.solutionQuestion)}#${writeTextFileField(q.quextion)}`;
             }
 
             linequestions.push(question);
@@ -3454,13 +3463,14 @@ var $exeDevice = {
         let questions = [];
         // A line comes from a text file or from Create with AI, and the game
         // shows its question and options as HTML: they are sanitized. The
-        // word of a written answer is drawn letter by letter, as text.
-        const { sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
+        // word of a written answer is drawn letter by letter, as text. A "#"
+        // in a text is written as &num; (see writeTextFileField).
+        const { sanitizeImportedHtml, readTextFileField } = $exeDevicesEdition.iDevice.common;
 
         lines.forEach((line) => {
             const p = $exeDevice.getCuestionDefault();
             if (lineFormat.test(line)) {
-                const linarray = line.trim().split('#'),
+                const linarray = line.trim().split('#').map(readTextFileField),
                     solution = linarray[0];
                 let solutionChar = solution;
                 if (!isNaN(solution)) {
@@ -3479,7 +3489,7 @@ var $exeDevice = {
                 p.numberOptions = linarray.length - 2;
                 questions.push(p);
             } else if (lineFormat1.test(line)) {
-                const linarray1 = line.trim().split('#');
+                const linarray1 = line.trim().split('#').map(readTextFileField);
                 p.typeSelect = 2;
                 p.solutionQuestion = linarray1[0];
                 p.quextion = sanitizeImportedHtml(linarray1[1]);

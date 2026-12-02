@@ -1412,10 +1412,18 @@ var $exeDevice = {
         );
     },
 
+    /**
+     * A line for each word, "word#definition", each written by
+     * writeTextFileField so that a "#" in it separates no fields.
+     *
+     * @param {Object[]} words
+     * @returns {string[]}
+     */
     getLinesQuestions: function (words) {
+        const { writeTextFileField } = $exeDevicesEdition.iDevice.common;
         let lineswords = [];
         for (let i = 0; i < words.length; i++) {
-            let word = `${words[i].word}#${words[i].definition}`;
+            let word = `${writeTextFileField(words[i].word)}#${writeTextFileField(words[i].definition)}`;
             lineswords.push(word);
         }
         return lineswords;
@@ -1456,12 +1464,14 @@ var $exeDevice = {
         let words = [];
         // The definition is HTML. The word stays plain text for the grid and
         // scoring; the runtime escapes it when building the definitions list.
-        // A "<" that opens no tag, as in "a<b", is part of the word.
-        const { removeTags, protectImportedLatex, sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
+        // A "<" that opens no tag, as in "a<b", is part of the word. A "#" in
+        // either is written as &num; (see writeTextFileField).
+        const { removeTags, protectImportedLatex, sanitizeImportedHtml, readTextFileField } =
+            $exeDevicesEdition.iDevice.common;
         lines.forEach((line) => {
             if (lineFormat.test(line)) {
                 const p = $exeDevice.getCuestionDefault();
-                const parts = line.split('#');
+                const parts = line.split('#').map(readTextFileField);
                 p.word = removeTags(protectImportedLatex(parts[0]));
                 p.definition = sanitizeImportedHtml(parts[1]);
                 if (

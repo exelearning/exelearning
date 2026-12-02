@@ -568,6 +568,20 @@ describe('trueorfalse iDevice', () => {
       expect(added.map(({ question, solution, suggestion, feedback }) => ({ question, solution, suggestion, feedback })))
         .toEqual(questions);
     });
+
+    it('writes a "#" of a text as &num; in the text file and reads it back', () => {
+      const questions = [
+        { question: String.raw`Is \(\#A = 3\)?`, solution: true, suggestion: 'Count the C# files.', feedback: 'Yes: #1.' },
+      ];
+      const lines = $exeDevice.getLinesQuestions(questions);
+
+      expect(lines).toEqual([String.raw`v-f#Is \(\&num;A = 3\)?#1#Count the C&num; files.#Yes: &num;1.`]);
+
+      $exeDevice.insertQuestions(lines);
+
+      expect(added.map(({ question, solution, suggestion, feedback }) => ({ question, solution, suggestion, feedback })))
+        .toEqual(questions);
+    });
   });
 
   /**

@@ -386,6 +386,20 @@ describe('word-search text and glossary imports', () => {
     expect(added.map(item => item.word)).toEqual(['A<B', 'A&lt;B', 'A<B']);
   });
 
+  it('writes a "#" of a word or definition as &num; in the text file and reads it back', () => {
+    const words = [
+      { word: 'CSHARP', definition: String.raw`Uses C# and \(\#\)` },
+      { word: 'C#', definition: 'A language' },
+    ];
+    const lines = device.getLinesQuestions(words);
+
+    expect(lines).toEqual([String.raw`CSHARP#Uses C&num; and \(\&num;\)`, 'C&num;#A language']);
+
+    device.insertWords(lines);
+
+    expect(added.map(({ word, definition }) => ({ word, definition }))).toEqual(words);
+  });
+
   it('keeps a "<" that opens no tag in a word from any import', () => {
     device.insertWords(['a<b#Less than']);
     device.importGlosary(`<GLOSSARY><INFO><ENTRIES><ENTRY>

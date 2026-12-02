@@ -1146,6 +1146,31 @@ describe('az-quiz-game save', () => {
       expect(document.querySelectorAll('.roscoDefinitionEdition')[0].value).toBe('Fruit');
     });
 
+    it('writes a "#" of a definition as &num; in the text file and reads it back', () => {
+      device.letters = 'CF';
+      document.body.innerHTML = [...device.letters]
+        .map(letter => `<div class="roscoWordMutimediaEdition">
+          <h3 class="roscoLetterEdition">${letter}</h3>
+          <input class="roscoWordEdition">
+          <input class="roscoDefinitionEdition">
+          <img class="roscoStartEdition" src="roscoStart.png">
+        </div>`)
+        .join('');
+      const lines = device.getLinesQuestions([
+        { word: 'CSHARP', definition: String.raw`Uses C# and \(\#\)` },
+        { word: 'FSHARP', definition: 'F#' },
+      ]);
+
+      expect(lines).toEqual([String.raw`CSHARP#Uses C&num; and \(\&num;\)`, 'FSHARP#F&num;']);
+
+      device.importText(lines.join('\n'));
+
+      expect([...document.querySelectorAll('.roscoDefinitionEdition')].map(input => input.value)).toEqual([
+        String.raw`Uses C# and \(\#\)`,
+        'F#',
+      ]);
+    });
+
     it.each([
       [
         'a Moodle question',

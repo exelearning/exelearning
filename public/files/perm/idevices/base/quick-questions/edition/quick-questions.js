@@ -1904,14 +1904,23 @@ var $exeDevice = {
         );
     },
 
+    /**
+     * A line for each question, "solution#question#option1#option2...", with
+     * the question and options written by writeTextFileField so that a "#"
+     * in them separates no fields.
+     *
+     * @param {Object[]} questions
+     * @returns {string[]}
+     */
     getLinesQuestions: function (questions) {
+        const { writeTextFileField } = $exeDevicesEdition.iDevice.common;
         let linequestions = [];
         for (let i = 0; i < questions.length; i++) {
             let q = questions[i];
-            let question = `${q.solution}#${q.quextion}`;
+            let question = `${q.solution}#${writeTextFileField(q.quextion)}`;
             for (let j = 0; j < q.options.length; j++) {
                 if (q.options[j]) {
-                    question += `#${q.options[j]}`;
+                    question += `#${writeTextFileField(q.options[j])}`;
                 }
             }
             linequestions.push(question);
@@ -1924,12 +1933,13 @@ var $exeDevice = {
             /^(0|1|2|3)#([^#]+)#([^#]+)#([^#]+)(#([^#]+))?(#([^#]+))?$/;
         let questions = [];
         // A line comes from a text file or from Create with AI, and the game
-        // shows its question and options as HTML: they are sanitized.
-        const { sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
+        // shows its question and options as HTML: they are sanitized. A "#"
+        // in them is written as &num; (see writeTextFileField).
+        const { sanitizeImportedHtml, readTextFileField } = $exeDevicesEdition.iDevice.common;
 
         lines.forEach(function (line) {
             if (lineFormat.test(line)) {
-                const linarray = line.trim().split('#'),
+                const linarray = line.trim().split('#').map(readTextFileField),
                     solution = parseInt(linarray[0], 10);
 
                 let p = $exeDevice.getCuestionDefault();

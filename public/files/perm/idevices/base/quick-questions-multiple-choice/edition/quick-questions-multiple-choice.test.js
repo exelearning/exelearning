@@ -688,4 +688,17 @@ describe('quick-questions-multiple-choice text import', () => {
     expect(added[0].options.slice(0, 2)).toEqual(['R&D', 'Q&A']);
     expect(added[0].solution).toBe('B');
   });
+
+  it('writes a "#" of a question, an option or a written answer as &num; in the text file and reads it back', () => {
+    const choice = { typeSelect: 0, solution: 'B', quextion: 'Which one is C#?', options: ['F#', 'C#', '', ''] };
+    const written = { typeSelect: 2, solutionQuestion: 'C#', quextion: String.raw`Name \(\#A\)` };
+    const lines = device.getLinesQuestions([choice, written]);
+
+    expect(lines).toEqual(['B#Which one is C&num;?#F&num;#C&num;', String.raw`C&num;#Name \(\&num;A\)`]);
+
+    device.insertQuestions(lines);
+
+    expect(added[0]).toMatchObject({ solution: 'B', quextion: choice.quextion, options: choice.options });
+    expect(added[1]).toMatchObject(written);
+  });
 });

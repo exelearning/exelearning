@@ -496,4 +496,15 @@ describe('quick-questions text import', () => {
     expect(added[0].options.slice(0, 2)).toEqual(['R&D', 'Q&A']);
     expect(added[0].solution).toBe(1);
   });
+
+  it('writes a "#" of the question or an option as &num; in the text file and reads it back', () => {
+    const question = { solution: 1, quextion: String.raw`Which one is \(\#A\)?`, options: ['F#', 'C#', '', ''] };
+    const lines = device.getLinesQuestions([question]);
+
+    expect(lines).toEqual([String.raw`1#Which one is \(\&num;A\)?#F&num;#C&num;`]);
+
+    device.insertQuestions(lines);
+
+    expect(added[0]).toMatchObject(question);
+  });
 });

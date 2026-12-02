@@ -739,3 +739,23 @@ describe('guess text and glossary imports', () => {
     expect(template.content.querySelector('*')).toBeNull();
   });
 });
+
+describe('guess text file', () => {
+  it('writes a "#" of a word or definition as &num; and reads it back', () => {
+    global.$exeDevice = undefined;
+    const device = global.loadIdevice(join(__dirname, 'guess.js'));
+    const addWords = vi.spyOn(device, 'addWords').mockImplementation(() => {});
+    const words = [
+      { word: 'CSHARP', definition: String.raw`Uses C# and \(\#\)` },
+      { word: 'C#', definition: 'A language' },
+    ];
+    const lines = device.getLinesQuestions(words);
+
+    expect(lines).toEqual([String.raw`CSHARP#Uses C&num; and \(\&num;\)`, 'C&num;#A language']);
+
+    device.insertWords(lines);
+    const [[added]] = addWords.mock.calls;
+
+    expect(added.map(({ word, definition }) => ({ word, definition }))).toEqual(words);
+  });
+});

@@ -757,7 +757,8 @@ var $exeDevice = {
     insertQuestions: function (lines) {
         const lineFormat =
             /^vof#[^\s#].*?#(0|1)#.*?#.*?|[^\s#].*?#(0|1)#.*?#.*?|[01]#[^#]+$/;
-        const { sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
+        // A "#" in a text is written as &num; (see writeTextFileField).
+        const { sanitizeImportedHtml, readTextFileField } = $exeDevicesEdition.iDevice.common;
         let questions = [];
         lines.forEach((line) => {
             if (lineFormat.test(line)) {
@@ -769,9 +770,9 @@ var $exeDevice = {
                 let feedback = '';
                 const simplePattern = /^[01]#[^#]+$/;
                 if (simplePattern.test(lineContent)) {
-                    [solutionRaw, question] = lineContent.split('#');
+                    [solutionRaw, question] = lineContent.split('#').map(readTextFileField);
                 } else {
-                    const parts = lineContent.split('#');
+                    const parts = lineContent.split('#').map(readTextFileField);
                     [
                         question = '',
                         solutionRaw = '',
@@ -961,20 +962,23 @@ var $exeDevice = {
 
     /**
      * A line for each question, in the order insertQuestions and Create with
-     * AI read: "v-f#question#solution#suggestion#feedback".
+     * AI read: "v-f#question#solution#suggestion#feedback". The texts are
+     * written by writeTextFileField so that a "#" in them separates no fields.
      *
      * @param {Object[]} questionsGame
      * @returns {string[]}
      */
     getLinesQuestions: function (questionsGame) {
+        const { writeTextFileField: write } = $exeDevicesEdition.iDevice.common;
         let lineswords = [];
         for (let i = 0; i < questionsGame.length; i++) {
+            const { question: text, suggestion, feedback } = questionsGame[i];
             const solution =
                 questionsGame[i].solution &&
                 questionsGame[i].solution !== 'false'
                     ? 1
                     : 0;
-            let question = `v-f#${questionsGame[i].question}#${solution}#${questionsGame[i].suggestion}#${questionsGame[i].feedback}`;
+            let question = `v-f#${write(text)}#${solution}#${write(suggestion)}#${write(feedback)}`;
             lineswords.push(question);
         }
         return lineswords;
