@@ -356,7 +356,7 @@ describe('word-search text and glossary imports', () => {
   });
 
   it('sanitizes the definition of a line, from a file or from Create with AI, and keeps the word as text', () => {
-    window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+    window.SanitizeHtml = { sanitizeImportedHtml: vi.fn(html => `sanitized:${html}`) };
 
     device.insertWords([`WATER#H<sub>2</sub>O${handler}`, 'R&D#Research']);
 

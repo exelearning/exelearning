@@ -481,7 +481,7 @@ describe('quick-questions text import', () => {
   });
 
   it('sanitizes the question and options of each line, which also carries Create with AI output', () => {
-    window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+    window.SanitizeHtml = { sanitizeImportedHtml: vi.fn(html => `sanitized:${html}`) };
 
     device.insertQuestions([`0#Is H<sub>2</sub>O water?${handler}#Yes${handler}#No`]);
 

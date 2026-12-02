@@ -477,7 +477,7 @@ describe('identify text import', () => {
   });
 
   it('sanitizes the question and clues of a line, from a file or from Create with AI', () => {
-    window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+    window.SanitizeHtml = { sanitizeImportedHtml: vi.fn(html => `sanitized:${html}`) };
 
     device.insertQuestions([`Water#What is H<sub>2</sub>O?${handler}#A liquid${handler}#R&D#Wet`]);
 

@@ -1501,7 +1501,7 @@ describe('electrical-circuits text import', () => {
     });
 
     it('sanitizes the question and options of a line, from a file or from Create with AI', () => {
-        window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+        window.SanitizeHtml = { sanitizeImportedHtml: vi.fn(html => `sanitized:${html}`) };
 
         const { questions } = device.parseAIQuestions([
             `A <b>series</b> circuit#\draw (0,0) to[R] (2,0);#A#Which <b>type</b>?${handler}#Series${handler}#Parallel`,

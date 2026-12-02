@@ -439,26 +439,28 @@ describe('common_edition.js', () => {
         delete window.SanitizeHtml;
       });
 
-      it('sanitizes imported HTML as collaborative content is', () => {
-        window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+      it("sanitizes imported HTML with the sanitizer's profile for it, not the collaborative one", () => {
+        const sanitizeCollaborativeHtml = vi.fn(html => `collaborative:${html}`);
+        window.SanitizeHtml = { sanitizeImportedHtml: vi.fn(html => `sanitized:${html}`), sanitizeCollaborativeHtml };
 
         expect(sanitizeImportedHtml(`<b>H</b><sub>2</sub>O${handler}`)).toBe(`sanitized:<b>H</b><sub>2</sub>O${handler}`);
+        expect(sanitizeCollaborativeHtml).not.toHaveBeenCalled();
       });
 
       it('keeps text in which nothing opens a tag as it is', () => {
-        const sanitizeCollaborativeHtml = vi.fn(html => `sanitized:${html}`);
-        window.SanitizeHtml = { sanitizeCollaborativeHtml };
+        const sanitizer = vi.fn(html => `sanitized:${html}`);
+        window.SanitizeHtml = { sanitizeImportedHtml: sanitizer };
 
         for (const text of ['R&D, Tom & Jerry', '3 < 5', 'Use &lt;br&gt; here', '']) {
           expect(sanitizeImportedHtml(text)).toBe(text);
         }
         expect(sanitizeImportedHtml(null)).toBe('');
-        expect(sanitizeCollaborativeHtml).not.toHaveBeenCalled();
+        expect(sanitizer).not.toHaveBeenCalled();
       });
 
       it('writes as text a "<" of a formula, a ">" after it included', () => {
-        const sanitizeCollaborativeHtml = vi.fn(html => `sanitized:${html}`);
-        window.SanitizeHtml = { sanitizeCollaborativeHtml };
+        const sanitizer = vi.fn(html => `sanitized:${html}`);
+        window.SanitizeHtml = { sanitizeImportedHtml: sanitizer };
 
         expect(sanitizeImportedHtml(String.raw`If \(x<y\), then \(y>x\) and the text goes on`)).toBe(
           String.raw`If \(x&lt;y\), then \(y>x\) and the text goes on`
@@ -474,11 +476,11 @@ describe('common_edition.js', () => {
         expect(sanitizeImportedHtml(String.raw`\(${handler}\)`)).toBe(
           String.raw`\(&lt;img src="x" onerror="window.ran = true">\)`
         );
-        expect(sanitizeCollaborativeHtml).not.toHaveBeenCalled();
+        expect(sanitizer).not.toHaveBeenCalled();
       });
 
       it('leaves the markup an editor leaves in a formula, and the text around it, to the sanitizer', () => {
-        window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+        window.SanitizeHtml = { sanitizeImportedHtml: vi.fn(html => `sanitized:${html}`) };
 
         expect(
           sanitizeImportedHtml(
@@ -489,7 +491,7 @@ describe('common_edition.js', () => {
         );
         // A "<" the text ends a tag inside is text, so nothing is left to sanitize.
         expect(sanitizeImportedHtml('x<y with no formula')).toBe('x&lt;y with no formula');
-        expect(window.SanitizeHtml.sanitizeCollaborativeHtml).toHaveBeenCalledTimes(1);
+        expect(window.SanitizeHtml.sanitizeImportedHtml).toHaveBeenCalledTimes(1);
       });
 
       // With the editor's sanitizer itself, it is checked in trueorfalse.test.js: an await

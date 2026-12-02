@@ -584,7 +584,7 @@ describe('trivial text import', () => {
   });
 
   it('sanitizes the question and options of each line', () => {
-    window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+    window.SanitizeHtml = { sanitizeImportedHtml: vi.fn(html => `sanitized:${html}`) };
 
     const [choice, written] = device.importText(
       `A#Is H<sub>2</sub>O water?${handler}#Yes${handler}#No\nwater#What is H<sub>2</sub>O?${handler}`

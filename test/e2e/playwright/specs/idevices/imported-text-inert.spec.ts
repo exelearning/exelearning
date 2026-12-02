@@ -921,6 +921,41 @@ test('quick-questions keeps the comparison formulas of a Moodle question and its
     await expect(preview.locator('#quextOptionsDiv-0 .exe-math-rendered')).toHaveAttribute('data-latex', '\\(a<b\\)');
 });
 
+test('quick-questions keeps a question of a text file in its place: no styles for the page, frames, forms or overlays', async ({
+    authenticatedPage: page,
+    createProject,
+}) => {
+    const uuid = await createProject(page, 'Imported question in its place');
+    await gotoWorkarea(page, uuid);
+    await waitForAppReady(page);
+    await selectFirstPage(page);
+    await addIdevice(page, 'quick-questions');
+    await importFile(page, '#eXeGameImportGame', {
+        name: 'questions.txt',
+        mimeType: 'text/plain',
+        body:
+            '0#Which is <b>right</b>? <a class="position-fixed top-0 start-0 w-100 h-100" ' +
+            'style="position: fixed; inset: 0; color: blue" href="https://example.com/">Help</a>' +
+            '<style>*{display:none}</style><iframe src="https://example.com/"></iframe>' +
+            '<form action="https://example.com/"><input name="password"></form>#This one#Not this one',
+    });
+    await expect(page.locator('#quextEQuestion')).toHaveValue(/^Which is <b>right<\/b>\?/);
+    await savedAndStarted('#quextStartGame-0')(page);
+
+    const question = page.locator('#quextQuestion-0');
+    await expect(question).toContainText('Which is right? Help');
+    // A style block would have hidden the whole page as soon as the question showed.
+    await expect(page.locator('#node-content')).toBeVisible();
+    await expect(question).not.toContainText('display');
+    await expect(question.locator('b')).toHaveText('right');
+    expect(await question.locator('style, iframe, form, input').count()).toBe(0);
+    const help = question.locator('a');
+    await expect(help).toHaveAttribute('href', 'https://example.com/');
+    await expect(help).not.toHaveAttribute('class', /./);
+    const placed = await help.evaluate(link => [getComputedStyle(link).position, link.style.color]);
+    expect(placed).toEqual(['static', 'blue']);
+});
+
 test('flipcards keeps the comparison formulas of a text file and of a glossary on its cards', async ({
     authenticatedPage: page,
     createProject,

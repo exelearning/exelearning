@@ -467,7 +467,7 @@ describe('trueorfalse iDevice', () => {
     });
 
     const markSanitized = () => {
-      window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+      window.SanitizeHtml = { sanitizeImportedHtml: vi.fn(html => `sanitized:${html}`) };
     };
 
     it('sanitizes the question and feedback of a Moodle question', () => {
@@ -517,8 +517,8 @@ describe('trueorfalse iDevice', () => {
     });
 
     it('keeps formatting and drops event handlers with the editor sanitizer', async () => {
-      const { sanitizeCollaborativeHtml } = await import('../../../../../../app/utils/sanitizeHtml.js');
-      window.SanitizeHtml = { sanitizeCollaborativeHtml };
+      const { sanitizeImportedHtml } = await import('../../../../../../app/utils/sanitizeHtml.js');
+      window.SanitizeHtml = { sanitizeImportedHtml };
       vi.spyOn(console, 'warn').mockImplementation(() => {});
 
       $exeDevice.importCuestionaryXML(moodleXml(`<p>Is it <b>true</b>?${handler}</p>`, 'Yes'));
@@ -529,8 +529,8 @@ describe('trueorfalse iDevice', () => {
     });
 
     it('keeps formula formatting and text contexts through the real sanitizer', async () => {
-      const { sanitizeCollaborativeHtml } = await import('../../../../../../app/utils/sanitizeHtml.js');
-      window.SanitizeHtml = { sanitizeCollaborativeHtml };
+      const { sanitizeImportedHtml } = await import('../../../../../../app/utils/sanitizeHtml.js');
+      window.SanitizeHtml = { sanitizeImportedHtml };
       vi.spyOn(console, 'warn').mockImplementation(() => {});
       const question = '<a href="/help" title="\\(">help</a> ' +
         '\\[a+b=<BR><SPAN style=color:red onclick=alert(1)>c</SPAN>\\] ' +

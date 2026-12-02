@@ -403,9 +403,12 @@ var $exeDevicesEdition = {
             },
             /**
              * HTML from an imported file or Create with AI, for an HTML field.
-             * Keep formatting and TeX while removing active content. Without
-             * the sanitizer, return only escaped text. Text that opens no tag
-             * is kept as it is, including its existing entities and bare "&".
+             * Keep formatting and TeX while removing active content, with the
+             * sanitizer's profile for imported HTML: no frames, forms, styles
+             * for the whole page or classes, and nothing taken out of the page
+             * flow. Without the sanitizer, return only escaped text. Text that
+             * opens no tag is kept as it is, including its existing entities
+             * and bare "&".
              *
              * @param {*} html
              * @returns {string}
@@ -414,7 +417,7 @@ var $exeDevicesEdition = {
                 const text = $exeDevicesEdition.iDevice.common.protectImportedLatex(html);
                 if (!/<[A-Za-z\/!?]/.test(text)) return text;
                 const common = $exeDevicesEdition.iDevice.common;
-                const sanitizer = window.SanitizeHtml && window.SanitizeHtml.sanitizeCollaborativeHtml;
+                const sanitizer = window.SanitizeHtml && window.SanitizeHtml.sanitizeImportedHtml;
                 if (typeof sanitizer === 'function') return sanitizer(text);
                 return common.escapeTags(common.removeTags(text));
             },

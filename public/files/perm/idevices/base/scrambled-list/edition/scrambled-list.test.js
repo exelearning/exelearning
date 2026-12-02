@@ -452,7 +452,7 @@ describe('scrambled-list text import', () => {
   });
 
   it('sanitizes each element of a line, from a file or from Create with AI', () => {
-    window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+    window.SanitizeHtml = { sanitizeImportedHtml: vi.fn(html => `sanitized:${html}`) };
 
     device.insertWords([`H<sub>2</sub>O${handler}#R&D#Third`]);
 

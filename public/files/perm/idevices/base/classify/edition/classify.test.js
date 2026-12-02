@@ -636,7 +636,7 @@ describe('classify text import', () => {
   });
 
   it('sanitizes the text of each card, from a file or from Create with AI', () => {
-    window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+    window.SanitizeHtml = { sanitizeImportedHtml: vi.fn(html => `sanitized:${html}`) };
 
     device.insertWords([`0#H<sub>2</sub>O${handler}`, '1#R&D']);
 

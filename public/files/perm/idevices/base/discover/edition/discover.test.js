@@ -847,7 +847,7 @@ describe('discover imports and exports', () => {
         });
 
         it('sanitizes the text of each card, keeping plain text as it is', () => {
-            window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+            window.SanitizeHtml = { sanitizeImportedHtml: vi.fn(html => `sanitized:${html}`) };
 
             device.insertCards([`H<sub>2</sub>O${handler}#R&D`]);
 
@@ -1041,7 +1041,7 @@ describe('discover imports and exports', () => {
 
         it('reads an exported file back into the same questions', () => {
             // The sanitizer keeps harmless formatting, as DOMPurify does.
-            window.SanitizeHtml = { sanitizeCollaborativeHtml: html => html };
+            window.SanitizeHtml = { sanitizeImportedHtml: html => html };
             const questions = [
                 question('Sol', 'Sun', 'Soleil'),
                 question('H<sub>2</sub>O', 'Water', 'Agua'),

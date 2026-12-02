@@ -10,7 +10,7 @@
 
 import { JSDOM } from 'jsdom';
 import createDOMPurify from '../../libs/dompurify/purify.min.js';
-import { COLLABORATIVE_HTML_CONFIG, sanitizeCollaborativeHtml } from './sanitizeHtml.js';
+import { COLLABORATIVE_HTML_CONFIG, sanitizeCollaborativeHtml, sanitizeImportedHtml } from './sanitizeHtml.js';
 
 describe('sanitizeHtml', () => {
     describe('with real DOMPurify (primary path)', () => {
@@ -643,6 +643,113 @@ describe('sanitizeHtml script and embed handling', () => {
 
             it('does not touch a fragment without scripts', () => {
                 expect(sanitize('<p>plain <em>text</em></p>')).toBe('<p>plain <em>text</em></p>');
+            });
+        });
+    }
+});
+
+/**
+ * HTML read from an imported file keeps its formatting, links and images, but
+ * not what the collaborative profile keeps for an author's own content, nor
+ * anything that could lay an element over the whole page.
+ */
+describe('sanitizeImportedHtml', () => {
+    for (const [label, usePurify] of [
+        ['with DOMPurify', true],
+        ['with the DOM fallback', false],
+    ]) {
+        describe(label, () => {
+            let sanitize;
+            let warnSpy;
+
+            beforeEach(async () => {
+                warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+                if (usePurify) {
+                    const { window: purifyWindow } = new JSDOM('<!doctype html><html><body></body></html>');
+                    window.DOMPurify = createDOMPurify(purifyWindow);
+                    sanitize = sanitizeImportedHtml;
+                } else {
+                    delete window.DOMPurify;
+                    sanitize = (await import('./sanitizeHtml.js?imported-fallback')).sanitizeImportedHtml;
+                }
+            });
+
+            afterEach(() => {
+                delete window.DOMPurify;
+                warnSpy.mockRestore();
+            });
+
+            const parse = (html) => {
+                const probe = document.implementation.createHTMLDocument('');
+                probe.body.innerHTML = html;
+                return probe.body;
+            };
+
+            it('keeps the formatting, links and images of the text', () => {
+                const body = parse(
+                    sanitize(
+                        '<p><b>H</b><sub>2</sub>O, <span style="color: red; position: relative">red</span> ' +
+                            '<a href="https://example.com" target="_blank">a link</a> ' +
+                            '<img src="https://example.com/i.png" alt="An image"></p>',
+                    ),
+                );
+                expect(body.querySelector('b').textContent).toBe('H');
+                expect(body.querySelector('sub').textContent).toBe('2');
+                expect(body.querySelector('span').getAttribute('style')).toMatch(/color: red/);
+                expect(body.querySelector('span').style.position).toBe('relative');
+                expect(body.querySelector('a').getAttribute('href')).toBe('https://example.com');
+                expect(body.querySelector('a').getAttribute('target')).toBe('_blank');
+                expect(body.querySelector('img').getAttribute('alt')).toBe('An image');
+            });
+
+            it('drops a style block, which would restyle the whole page', () => {
+                const body = parse(sanitize('Q <style>*{display:none}</style> <svg><style>*{display:none}</style></svg>'));
+                expect(body.querySelector('style')).toBeNull();
+                expect(body.textContent).not.toContain('display');
+            });
+
+            it('drops frames, plugins, forms and their controls, dialogs, stylesheets and scripts', () => {
+                const body = parse(
+                    sanitize(
+                        '<iframe src="https://example.com/"></iframe><embed src="https://example.com/a.pdf">' +
+                            '<object data="https://example.com/a.pdf"></object><link rel="stylesheet" href="https://example.com/s.css">' +
+                            '<form action="https://example.com/"><input name="password"><select><option>A</option></select>' +
+                            '<textarea>Text</textarea><button>Send</button></form><dialog open>Over the page</dialog>' +
+                            '<script>window.ran = true</script>',
+                    ),
+                );
+                const left = 'iframe, embed, object, link, form, input, select, option, textarea, button, dialog, script';
+                expect(Array.from(body.querySelectorAll(left)).map((element) => element.localName)).toEqual([]);
+            });
+
+            it('drops the classes, which the page could use to lay an element over it', () => {
+                const body = parse(
+                    sanitize('<a class="position-fixed top-0 start-0 w-100 h-100 opacity-0" href="https://example.com">x</a>'),
+                );
+                expect(body.querySelector('a').hasAttribute('class')).toBe(false);
+                expect(body.querySelector('a').getAttribute('href')).toBe('https://example.com');
+            });
+
+            it.each(['fixed', 'absolute', 'sticky', 'FIXED !important'])(
+                'drops a position: %s, and keeps the rest of the style',
+                (position) => {
+                    const body = parse(
+                        sanitize(
+                            `<a href="https://example.com" style="position: ${position}; inset: 0; color: blue">x</a>` +
+                                `<svg style="position: ${position}"><circle r="1"></circle></svg>`,
+                        ),
+                    );
+                    const link = body.querySelector('a');
+                    expect(link.style.position).toBe('');
+                    expect(link.style.color).toBe('blue');
+                    expect(body.querySelector('svg').hasAttribute('style')).toBe(false);
+                },
+            );
+
+            it('leaves text and HTML with nothing to drop as the sanitizer leaves it', () => {
+                expect(sanitize('<p>plain <em>text</em></p>')).toBe('<p>plain <em>text</em></p>');
+                expect(sanitize('R&amp;D')).toBe('R&amp;D');
+                expect(sanitize(null)).toBe('');
             });
         });
     }
