@@ -553,6 +553,21 @@ describe('trueorfalse iDevice', () => {
 
       expect(added[0].question).toBe('Is it true? &lt;p>');
     });
+
+    it('writes the suggestion before the feedback, as the import and Create with AI read them', () => {
+      const questions = [
+        { question: 'The Moon is a star.', solution: false, suggestion: 'Think of the Sun.', feedback: 'It is a satellite.' },
+        { question: 'Water boils at 100 °C.', solution: true, suggestion: 'At sea level.', feedback: 'Right.' },
+      ];
+      const lines = $exeDevice.getLinesQuestions(questions);
+
+      expect(lines[0]).toBe('v-f#The Moon is a star.#0#Think of the Sun.#It is a satellite.');
+
+      $exeDevice.insertQuestions(lines);
+
+      expect(added.map(({ question, solution, suggestion, feedback }) => ({ question, solution, suggestion, feedback })))
+        .toEqual(questions);
+    });
   });
 
   /**

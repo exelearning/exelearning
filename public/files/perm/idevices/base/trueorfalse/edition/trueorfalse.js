@@ -959,6 +959,13 @@ var $exeDevice = {
         );
     },
 
+    /**
+     * A line for each question, in the order insertQuestions and Create with
+     * AI read: "v-f#question#solution#suggestion#feedback".
+     *
+     * @param {Object[]} questionsGame
+     * @returns {string[]}
+     */
     getLinesQuestions: function (questionsGame) {
         let lineswords = [];
         for (let i = 0; i < questionsGame.length; i++) {
@@ -967,7 +974,7 @@ var $exeDevice = {
                 questionsGame[i].solution !== 'false'
                     ? 1
                     : 0;
-            let question = `v-f#${questionsGame[i].question}#${solution}#${questionsGame[i].feedback}#${questionsGame[i].suggestion}`;
+            let question = `v-f#${questionsGame[i].question}#${solution}#${questionsGame[i].suggestion}#${questionsGame[i].feedback}`;
             lineswords.push(question);
         }
         return lineswords;
