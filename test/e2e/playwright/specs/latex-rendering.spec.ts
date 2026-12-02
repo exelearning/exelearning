@@ -441,6 +441,41 @@ test.describe('LaTeX Rendering', () => {
             expect(rendered[2].glyphs).toBe('𝑃(𝐴∣𝐵)=1');
         });
 
+        test('does not widen the page with the hidden MathML of a formula', async ({
+            authenticatedPage,
+            createProject,
+        }) => {
+            const page = authenticatedPage;
+
+            const projectUuid = await createProject(page, 'LaTeX Hidden MathML Test');
+            await gotoWorkarea(page, projectUuid);
+            await waitForAppReady(page);
+
+            // The MathML kept for screen readers sits after the SVG, out of sight. WebKit sizes a
+            // <math> element by its content whatever `width` says, so at the end of a line the
+            // formula's whole width hung past the right edge and the page scrolled sideways.
+            await addTextIdeviceWithContent(
+                page,
+                '<p style="text-align: right">Ends the line: \\(a^2 + b^2 + c^2 + d^2 = x^2 + y^2 + z^2\\)</p>',
+            );
+
+            await waitForPreviewContent(page);
+            const iframe = getPreviewFrame(page);
+            await iframe.locator('.exe-math-rendered math').first().waitFor({ state: 'attached', timeout: 15000 });
+
+            const overflow = await iframe.locator('body').evaluate(() => {
+                const scroller = document.scrollingElement!;
+                const math = document.querySelector('.exe-math-rendered math')!;
+                return {
+                    sideways: scroller.scrollWidth - scroller.clientWidth,
+                    pastTheEdge: Math.round(math.getBoundingClientRect().right) - scroller.clientWidth,
+                };
+            });
+
+            expect(overflow.sideways).toBeLessThanOrEqual(0);
+            expect(overflow.pastTheEdge).toBeLessThanOrEqual(0);
+        });
+
         test('should not have rendering errors in preview', async ({ authenticatedPage, createProject }) => {
             const page = authenticatedPage;
 
