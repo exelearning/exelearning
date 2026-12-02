@@ -1632,14 +1632,16 @@ var $exeDevice = {
      * Questions from a text file or Create with AI. Each line is a question,
      * the texts of its two to four cards: "text1#text2[#text3[#text4]]". A
      * "#" in a text is written as &num;, as the export writes it, and the
-     * text file export of flipcards is read too (see readLineText). The game
-     * shows each text as HTML: it is sanitized, keeping its formatting.
+     * earlier, %-encoded text file export of flipcards is read too (see
+     * readTextFileField). The game shows each text as HTML: it is sanitized,
+     * keeping its formatting.
      *
      * @param {string[]} lines
      */
     insertCards: function (lines) {
         const lineFormat = /^([^#]+)#([^#]+)(#([^#]+))?(#([^#]+))?$/,
-            { sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
+            { sanitizeImportedHtml, readTextFileField } =
+                $exeDevicesEdition.iDevice.common;
         $exeDevice.addCards(
             lines
                 .filter((line) => lineFormat.test(line))
@@ -1648,7 +1650,7 @@ var $exeDevice = {
                         .trim()
                         .split('#')
                         .map((text) =>
-                            sanitizeImportedHtml($exeDevice.readLineText(text))
+                            sanitizeImportedHtml(readTextFileField(text))
                         )
                 )
         );
@@ -2134,14 +2136,15 @@ var $exeDevice = {
     /**
      * A line for each question, as the text file import reads it: the texts
      * of the cards the game mode uses, joined by "#", each written by
-     * writeCardText. A question with a card that has no text, only an image
-     * or a sound, has no line: the line could not be read back.
+     * writeTextFileField. A question with a card that has no text, only an
+     * image or a sound, has no line: the line could not be read back.
      *
      * @param {Object[]} questions
      * @param {number} gameMode 0 for pairs, 1 for trios, 2 for quartets.
      * @returns {string[]}
      */
     getLinesQuestions: function (questions, gameMode) {
+        const { writeTextFileField } = $exeDevicesEdition.iDevice.common;
         return questions
             .map((q) =>
                 q.data
@@ -2149,64 +2152,7 @@ var $exeDevice = {
                     .map((card) => String(card.eText || '').trim())
             )
             .filter((texts) => texts.every((text) => text.length > 0))
-            .map((texts) =>
-                texts.map((text) => $exeDevice.writeCardText(text)).join('#')
-            );
-    },
-
-    /**
-     * A card's text for a line of the text file, where "#" separates the
-     * cards. A "#" is written as &num;, and an &num; that the text already
-     * has (or &amp;num;, &amp;amp;num;...) with one more "amp;", so that
-     * readCardText gives back the text exactly as it was: a reference such
-     * as &#8322; and a formula such as \(\#\) stay as they are.
-     *
-     * @param {string} text
-     * @returns {string}
-     */
-    writeCardText: function (text) {
-        return text.replace(/&((?:amp;)*)num;|#/g, (written, amps) =>
-            written === '#' ? '&num;' : `&amp;${amps}num;`
-        );
-    },
-
-    /**
-     * A card's text from a line of the text file, read as writeCardText
-     * writes it: &num; is a "#", and &amp;num; is &num;.
-     *
-     * @param {string} text
-     * @returns {string}
-     */
-    readCardText: function (text) {
-        return text.replace(/&((?:amp;)*)num;/g, (written, amps) =>
-            amps ? `&${amps.slice(4)}num;` : '#'
-        );
-    },
-
-    /**
-     * A card's text from a line of an imported text file. The text file
-     * export of flipcards writes each side %-encoded ("New%20York"), after
-     * writing its first "%" as &percnt;, so a text made only of what
-     * encodeURIComponent writes, with at least one %-escape, is decoded.
-     * Any other is read by readCardText: this export writes the text as it
-     * is, so a text such as "50% off" or "Use %20 for a space" is never
-     * decoded, and neither is one that does not decode ("%E9").
-     *
-     * @param {string} text
-     * @returns {string}
-     */
-    readLineText: function (text) {
-        if (
-            /%[\dA-F]{2}/i.test(text) &&
-            /^(?:[\w.!~*'()-]|%[\dA-F]{2})+$/i.test(text)
-        ) {
-            try {
-                return decodeURIComponent(text).replace('&percnt;', '%');
-            } catch (error) {
-                // Not UTF-8 once decoded: read as written below.
-            }
-        }
-        return $exeDevice.readCardText(text);
+            .map((texts) => texts.map(writeTextFileField).join('#'));
     },
 
     importGame(content, filetype) {

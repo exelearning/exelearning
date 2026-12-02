@@ -1470,17 +1470,19 @@ var $exeDevice = {
         );
     },
 
+    /**
+     * A line for each card, "front#back", with the text of each side as the
+     * author wrote it, not %-encoded as the card stores it, and its "#"
+     * written by writeTextFileField so that it separates no sides.
+     *
+     * @param {Object[]} cards
+     * @returns {string[]}
+     */
     getLinesQuestions: function (cards) {
-        let linequestions = [];
-        for (let i = 0; i < cards.length; i++) {
-            let c = cards[i];
-            // Each side is written as the card stores it, %-encoded, as every
-            // version has written it: a "#" in the text cannot be taken for
-            // the separator, and readExportedText reads it back exactly.
-            let card = `${c.eText}#${c.eTextBk}`;
-            linequestions.push(card);
-        }
-        return linequestions;
+        const { writeTextFileField } = $exeDevicesEdition.iDevice.common;
+        const write = (text) =>
+            writeTextFileField($exeDevice.decodeURIComponentSafe(text));
+        return cards.map((card) => `${write(card.eText)}#${write(card.eTextBk)}`);
     },
 
     swapProperties: function (card) {
@@ -1632,13 +1634,15 @@ var $exeDevice = {
     },
 
     /**
-     * The lines of a text file, or of Create with AI when `exported` is
-     * false: those are written as typed, not %-encoded as the text file
-     * export writes them, so they are not decoded.
+     * The lines of a text file, read by readTextFileField, which also reads
+     * the %-encoded files that earlier versions exported; or those of Create
+     * with AI when `exported` is false, which are taken as written.
      */
     insertCards: function (lines, exported = true) {
         const lineFormat = /^([^#]+)#([^#]+)(#([^#]+))?(#([^#]+))?$/;
-        const read = exported ? $exeDevice.readExportedText : text => text;
+        const read = exported
+            ? $exeDevicesEdition.iDevice.common.readTextFileField
+            : (text) => text;
         let cards = [];
         lines.forEach(function (line) {
             let p = $exeDevice.getCardDefault();
@@ -1654,22 +1658,6 @@ var $exeDevice = {
 
     insertGeneratedCards: function (lines) {
         $exeDevice.insertCards(lines, false);
-    },
-
-    /**
-     * A side of a text file holds the card's text as the export writes it,
-     * %-encoded ("New%20York"), and is decoded as the card preview always
-     * decoded it. Text written by hand decodes to itself unless it has a "%";
-     * a side that cannot be decoded, such as "50% off", is kept as written
-     * instead of breaking the card. addCards reads the result as text, so a
-     * decoded tag goes no further than before.
-     */
-    readExportedText: function (text) {
-        try {
-            return $exeDevice.decodeURIComponentSafe(text);
-        } catch (error) {
-            return text;
-        }
     },
 
     importMoodle(xmlString) {

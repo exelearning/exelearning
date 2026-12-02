@@ -436,6 +436,54 @@ var $exeDevicesEdition = {
                     return null;
                 }
                 return doc;
+            },
+            /**
+             * A text for one field of a line of an exported text file, where
+             * "#" separates the fields ("front#back"). The text is written as
+             * it is, for a file that can be read and edited by hand, except
+             * that a "#" is written as &num;, and an &num; that the text
+             * already has (or &amp;num;, &amp;amp;num;...) with one more
+             * "amp;". readTextFileField gives back the text exactly as it was:
+             * a reference such as &#8322; and a formula such as \(\#\) stay as
+             * they are.
+             *
+             * @param {*} text
+             * @returns {string}
+             */
+            writeTextFileField: function (text) {
+                return (text == null ? '' : String(text)).replace(/&((?:amp;)*)num;|#/g, function (written, amps) {
+                    return written === '#' ? '&num;' : '&amp;' + amps + 'num;';
+                });
+            },
+            /**
+             * A field of a line of an imported text file, read as
+             * writeTextFileField writes it: &num; is a "#", and &amp;num; is
+             * &num;.
+             *
+             * The text file export of flipcards wrote each side %-encoded
+             * instead ("New%20York"), after writing its first "%" as &percnt;,
+             * and those files still import: a field made only of what
+             * encodeURIComponent writes, with at least one %-escape, is
+             * decoded. A text written by hand such as "50% off" or "Use %20
+             * for a space" is never decoded, and neither is one that does not
+             * decode ("%E9"); only a text that is itself such a sequence, as
+             * "100%25", reads as encoded.
+             *
+             * @param {*} text
+             * @returns {string}
+             */
+            readTextFileField: function (text) {
+                const field = text == null ? '' : String(text);
+                if (/%[\dA-F]{2}/i.test(field) && /^(?:[\w.!~*'()-]|%[\dA-F]{2})+$/i.test(field)) {
+                    try {
+                        return decodeURIComponent(field).replace('&percnt;', '%');
+                    } catch (error) {
+                        // Not UTF-8 once decoded: read as written below.
+                    }
+                }
+                return field.replace(/&((?:amp;)*)num;/g, function (written, amps) {
+                    return amps ? '&' + amps.slice(4) + 'num;' : '#';
+                });
             }
         },
         // Gamification

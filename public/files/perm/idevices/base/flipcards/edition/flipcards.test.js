@@ -131,27 +131,48 @@ describe('flipcards iDevice', () => {
       vi.spyOn($exeDevice, 'postImportProcessing').mockImplementation(() => {});
     });
 
-    it('writes each card as it stores it, so a "#" in its text is not a separator', () => {
+    it('writes the text of each side as written, not as the card stores it, with a "#" as &num;', () => {
       const lines = $exeDevice.getLinesQuestions([
+        { eText: stored('Nueva York'), eTextBk: stored('50% off, café') },
         { eText: stored('C#language'), eTextBk: stored('Programming') },
       ]);
 
-      expect(lines).toEqual([`${stored('C#language')}#${stored('Programming')}`]);
-      expect(lines[0].split('#')).toHaveLength(2);
+      expect(lines).toEqual(['Nueva York#50% off, café', 'C&num;language#Programming']);
+      expect(lines[1].split('#')).toHaveLength(2);
     });
 
     it('reads an exported file back into the same cards', () => {
       const cards = [
         ['New York', 'Nueva York'],
         ['C#language', 'Programming'],
-        ['100%25', 'A literal percent sequence'],
         ['50% off', 'café, 100%'],
+        ['Use %20 for a space', 'H&#8322;O and &num;'],
         ['What does &lt;p> do?', 'It starts a paragraph'],
       ];
 
       $exeDevice.insertCards(
         $exeDevice.getLinesQuestions(cards.map(([front, back]) => ({ eText: stored(front), eTextBk: stored(back) })))
       );
+
+      expect(texts()).toEqual([
+        ['New York', 'Nueva York'],
+        ['C#language', 'Programming'],
+        ['50% off', 'café, 100%'],
+        // Read as text, as every import is: a reference gives its character.
+        ['Use %20 for a space', 'H₂O and #'],
+        ['What does &lt;p> do?', 'It starts a paragraph'],
+      ]);
+    });
+
+    it('still reads the %-encoded text files of earlier versions', () => {
+      const cards = [
+        ['New York', 'Nueva York'],
+        ['C#language', 'Programming'],
+        ['100%25', 'A literal percent sequence'],
+        ['50% off', 'café, 100%'],
+      ];
+
+      $exeDevice.importText(cards.map((sides) => sides.map(stored).join('#')).join('\n'));
 
       expect(texts()).toEqual(cards);
     });

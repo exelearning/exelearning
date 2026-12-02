@@ -61,10 +61,11 @@ describe('relate iDevice', () => {
         });
     });
 
-    describe('text file import', () => {
-        // The text file export of flipcards writes each side as flipcards
-        // stores it, encoded as relate stores its cards.
+    describe('text file export and import', () => {
+        // The text file export of earlier flipcards versions wrote each side
+        // as flipcards stores it, encoded as relate stores its cards.
         const flipcardsExport = text => $exeDevice.encodeURIComponentSafe(text);
+        const stored = text => $exeDevice.encodeURIComponentSafe(text);
         const texts = () =>
             $exeDevice.cardsGame.map(card => [
                 $exeDevice.decodeURIComponentSafe(card.eText),
@@ -76,7 +77,40 @@ describe('relate iDevice', () => {
             vi.spyOn($exeDevice, 'postImportProcessing').mockImplementation(() => {});
         });
 
-        it('reads the text file export of flipcards into the cards it had', () => {
+        it('writes the text of each side as written, with a "#" as &num; so that it separates no sides', () => {
+            const lines = $exeDevice.getLinesQuestions([
+                { eText: stored('Nueva York'), eTextBk: stored('50% off, café') },
+                { eText: stored('C#language'), eTextBk: stored('Programming') },
+            ]);
+
+            expect(lines).toEqual(['Nueva York#50% off, café', 'C&num;language#Programming']);
+            expect(lines[1].split('#')).toHaveLength(2);
+        });
+
+        it('reads an exported file back into the same cards', () => {
+            const cards = [
+                ['New York', 'Nueva York'],
+                ['C#language', 'Programming'],
+                ['50% off', 'café, 100%'],
+                ['Use %20 for a space', '&num; and &amp;num;'],
+            ];
+
+            $exeDevice.importText(
+                $exeDevice
+                    .getLinesQuestions(cards.map(([front, back]) => ({ eText: stored(front), eTextBk: stored(back) })))
+                    .join('\n')
+            );
+
+            expect(texts()).toEqual([
+                ['New York', 'Nueva York'],
+                ['C#language', 'Programming'],
+                ['50% off', 'café, 100%'],
+                // Read as text, as every import is: a reference gives its character.
+                ['Use %20 for a space', '# and &amp;num;'],
+            ]);
+        });
+
+        it('reads the earlier, %-encoded text file export of flipcards into the cards it had', () => {
             const cards = [
                 ['¿Qué es H2O?', 'Agua'],
                 ['New York', 'Nueva York'],

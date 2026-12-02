@@ -1429,7 +1429,15 @@ global.$exeDevices = {
  */
 function readCommonEditionTextMethods() {
   const { common } = createRequire(import.meta.url)('./app/common/common_edition.js').iDevice;
-  const names = ['removeTags', 'escapeTags', 'protectImportedLatex', 'sanitizeImportedHtml', 'readImportedXml'];
+  const names = [
+    'removeTags',
+    'escapeTags',
+    'protectImportedLatex',
+    'sanitizeImportedHtml',
+    'readImportedXml',
+    'writeTextFileField',
+    'readTextFileField',
+  ];
   return Object.fromEntries(
     names.map(name => {
       if (typeof common[name] !== 'function') {

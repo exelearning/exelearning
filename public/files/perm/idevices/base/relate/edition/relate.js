@@ -1367,13 +1367,18 @@ var $exeDevice = {
         );
     },
 
+    /**
+     * A line for each pair, "front#back", with the text of each side as the
+     * author wrote it and its "#" written by writeTextFileField, so that it
+     * separates no sides.
+     *
+     * @param {Object[]} cards
+     * @returns {string[]}
+     */
     getLinesQuestions: function (cards) {
-        let lineswords = [];
-        for (let i = 0; i < cards.length; i++) {
-            let card = `${$exeDevice.decodeURIComponentSafe(cards[i].eText)}#${$exeDevice.decodeURIComponentSafe(cards[i].eTextBk)}`;
-            lineswords.push(card);
-        }
-        return lineswords;
+        const { writeTextFileField } = $exeDevicesEdition.iDevice.common;
+        const write = text => writeTextFileField($exeDevice.decodeURIComponentSafe(text));
+        return cards.map(card => `${write(card.eText)}#${write(card.eTextBk)}`);
     },
 
     reverseFaces: function () {
@@ -1547,13 +1552,14 @@ var $exeDevice = {
     },
 
     /**
-     * The lines of a text file, or of Create with AI when `exported` is
-     * false: those are written as typed, not %-encoded as the text file
-     * export of flipcards writes them, so they are not decoded.
+     * The lines of a text file, read by readTextFileField, which also reads
+     * the %-encoded files that earlier versions of flipcards exported; or
+     * those of Create with AI when `exported` is false, which are taken as
+     * written.
      */
     insertCards: function (lines, exported = true) {
         const lineFormat = /^([^#]+)#([^#]+)(#([^#]+))?(#([^#]+))?$/;
-        const read = exported ? $exeDevice.readExportedText : text => text;
+        const read = exported ? $exeDevicesEdition.iDevice.common.readTextFileField : text => text;
         let cards = [];
         lines.forEach(function (line) {
             let p = $exeDevice.getDefaultCard();
@@ -1569,22 +1575,6 @@ var $exeDevice = {
 
     insertGeneratedCards: function (lines) {
         $exeDevice.insertCards(lines, false);
-    },
-
-    /**
-     * A side of a text file is decoded, as the card preview decoded it before
-     * the import stored it encoded: the text file export of flipcards writes
-     * each side %-encoded ("New%20York"). Text written by hand decodes to
-     * itself unless it has a "%"; a side that cannot be decoded, such as
-     * "50% off", is kept as written instead of breaking the card. addCards
-     * reads the result as text, so a decoded tag goes no further than before.
-     */
-    readExportedText: function (text) {
-        try {
-            return $exeDevice.decodeURIComponentSafe(text);
-        } catch (error) {
-            return text;
-        }
     },
 
     addCards: function (cards) {

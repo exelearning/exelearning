@@ -1011,7 +1011,8 @@ test('flipcards keeps Create with AI cards as written, without decoding them as 
         .toEqual([['New%20York', '100%25 sure']]);
 });
 
-// The text file export of flipcards writes each side %-encoded, after writing its first "%" as &percnt;.
+// The text file export of earlier flipcards versions wrote each side %-encoded, after writing its first "%"
+// as &percnt;.
 const flipcardsExport = (cards: string[][]) =>
     cards.map(sides => sides.map(text => encodeURIComponent(text.replace('%', '&percnt;'))).join('#')).join('\n');
 
@@ -1019,7 +1020,7 @@ for (const [device, front, back] of [
     ['relate', '#rclEText', '#rclETextBack'],
     ['discover', '#descubreEText-0', '#descubreEText-1'],
 ]) {
-    test(`${device} reads the text file export of flipcards into the cards it had`, async ({
+    test(`${device} reads the earlier, %-encoded text file export of flipcards into the cards it had`, async ({
         authenticatedPage: page,
         createProject,
     }) => {

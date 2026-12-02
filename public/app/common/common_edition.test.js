@@ -532,6 +532,54 @@ describe('common_edition.js', () => {
         expect(alert).toHaveBeenCalledWith('Sorry, wrong file format');
       });
     });
+
+    describe('writeTextFileField and readTextFileField', () => {
+      const { writeTextFileField, readTextFileField } = globalThis.$exeDevicesEdition.iDevice.common;
+      // A side as the text file export of flipcards wrote it before.
+      const earlierFlipcards = (text) => encodeURIComponent(text.replace('%', '&percnt;'));
+
+      it('writes the text as it is, for a file that can be read and edited by hand', () => {
+        expect(writeTextFileField('¿Qué es H2O? 50% off, <b>café</b>')).toBe('¿Qué es H2O? 50% off, <b>café</b>');
+      });
+
+      it('writes a "#" as &num;, so that it separates no fields, and an &num; with one more "amp;"', () => {
+        const field = writeTextFileField('C# &num; &amp;num;');
+
+        expect(field).toBe('C&num; &amp;num; &amp;amp;num;');
+        expect(`${field}#Programming`.split('#')).toHaveLength(2);
+      });
+
+      it('writes and reads no text for a missing value', () => {
+        expect(writeTextFileField(undefined)).toBe('');
+        expect(readTextFileField(null)).toBe('');
+      });
+
+      it.each([
+        'C#language',
+        'H&#8322;O',
+        String.raw`\(\#\)`,
+        '&num; and &amp;num;',
+        '50% off, café, 100%',
+        'Use %20 for a space',
+        'Vitamin%B12',
+        '%E9',
+        '<b>Paris</b>',
+      ])('reads back exactly the text it wrote: %s', (text) => {
+        expect(readTextFileField(writeTextFileField(text))).toBe(text);
+      });
+
+      it.each(['New York', 'C#language', '¿Qué es H2O?', '50% off', '100%25', '&num;', "l'eau (H2O)"])(
+        'reads the %%-encoded side of a file flipcards exported before: %s',
+        (text) => {
+          expect(readTextFileField(earlierFlipcards(text))).toBe(text);
+        }
+      );
+
+      it('reads as %-encoded only a text that is itself such a sequence, as "100%25"', () => {
+        expect(readTextFileField('100%25')).toBe('100%');
+        expect(readTextFileField('New%20York')).toBe('New York');
+      });
+    });
   });
 
   describe('gamification', () => {

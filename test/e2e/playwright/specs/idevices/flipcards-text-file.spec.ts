@@ -3,11 +3,12 @@ import { expect, test } from '../../fixtures/auth.fixture';
 import { addIdevice, gotoWorkarea, selectFirstPage, waitForAppReady } from '../../helpers/workarea-helpers';
 
 /**
- * Memory cards store the text of each side %-encoded, and their text file
- * holds it in that form, as every version has written it. Read back, a "#" in
- * the text is not taken for the separator and a literal "%25" is not decoded.
+ * Memory cards store the text of each side %-encoded. Earlier versions wrote
+ * their text file in that form too, and those files still import; the export
+ * now writes the text as the author wrote it, with a "#" as &num; so that it
+ * is not taken for the separator.
  */
-test('flipcards reads its text file and exports the cards the same way', async ({
+test('flipcards reads the %-encoded text file of earlier versions and exports the cards as plain text', async ({
     authenticatedPage: page,
     createProject,
 }) => {
@@ -22,19 +23,17 @@ test('flipcards reads its text file and exports the cards the same way', async (
         return !!input && !!(window as any).jQuery?._data(input, 'events')?.change;
     });
 
-    // Each side as the card stores it, which is how the export writes it.
+    // Each side as the card stores it, which is how earlier versions exported it.
     const stored = (text: string) => encodeURIComponent(text.replace('%', '&percnt;'));
-    const file = [
+    const cards = [
         ['C#language', 'Programming'],
         ['100%25', 'A literal percent sequence'],
-        ['New York', 'Nueva York'],
-    ]
-        .map(([front, back]) => `${stored(front)}#${stored(back)}`)
-        .join('\n');
+        ['¿Qué es H2O?', '50% off'],
+    ];
     await page.locator('#eXeGameImportGame').setInputFiles({
         name: 'cards.txt',
         mimeType: 'text/plain',
-        buffer: Buffer.from(file),
+        buffer: Buffer.from(cards.map(sides => sides.map(stored).join('#')).join('\n')),
     });
     await expect(page.locator('#flipcardsEText')).toHaveValue('C#language');
     await expect(page.locator('#flipcardsETextBack')).toHaveValue('Programming');
@@ -47,5 +46,7 @@ test('flipcards reads its text file and exports the cards the same way', async (
     await page.locator('#eXeGameExportQuestions').click();
     const download = await downloadPromise;
 
-    expect(readFileSync(await download.path(), 'utf8')).toBe(file);
+    expect(readFileSync(await download.path(), 'utf8')).toBe(
+        ['C&num;language#Programming', '100%25#A literal percent sequence', '¿Qué es H2O?#50% off'].join('\n'),
+    );
 });
