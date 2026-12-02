@@ -454,26 +454,32 @@ test.describe('LaTeX Rendering', () => {
             // The MathML kept for screen readers sits after the SVG, out of sight. WebKit sizes a
             // <math> element by its content whatever `width` says, so at the end of a line the
             // formula's whole width hung past the right edge and the page scrolled sideways.
-            await addTextIdeviceWithContent(
-                page,
-                '<p style="text-align: right">Ends the line: \\(a^2 + b^2 + c^2 + d^2 = x^2 + y^2 + z^2\\)</p>',
-            );
+            // Written straight into the document: the text editor has a second field, hidden in
+            // the page, and a formula that lands there would prove nothing.
+            await page.evaluate(() => {
+                const binding = (window as any).eXeLearning.app.project._yjsBridge.structureBinding;
+                const parent = binding.getPages()[0];
+                binding.createComponent(parent.id, binding.createBlock(parent.id, 'Text'), 'text', {
+                    htmlContent:
+                        '<div class="exe-text"><p style="text-align: right">Ends the line: ' +
+                        '\\(a^2 + b^2 + c^2 + d^2 = x^2 + y^2 + z^2\\)</p></div>',
+                });
+            });
 
             await waitForPreviewContent(page);
-            const iframe = getPreviewFrame(page);
-            await iframe.locator('.exe-math-rendered math').first().waitFor({ state: 'attached', timeout: 15000 });
+            const formula = getPreviewFrame(page).locator('.exe-math-rendered').first();
+            await expect(formula.locator('svg')).toBeVisible({ timeout: 15000 });
 
-            const overflow = await iframe.locator('body').evaluate(() => {
+            const layout = await formula.evaluate(span => {
                 const scroller = document.scrollingElement!;
-                const math = document.querySelector('.exe-math-rendered math')!;
                 return {
+                    gapToTheEdge: Math.round(scroller.clientWidth - span.getBoundingClientRect().right),
                     sideways: scroller.scrollWidth - scroller.clientWidth,
-                    pastTheEdge: Math.round(math.getBoundingClientRect().right) - scroller.clientWidth,
                 };
             });
 
-            expect(overflow.sideways).toBeLessThanOrEqual(0);
-            expect(overflow.pastTheEdge).toBeLessThanOrEqual(0);
+            expect(layout.gapToTheEdge, 'the formula no longer ends the line').toBeLessThan(120);
+            expect(layout.sideways).toBeLessThanOrEqual(0);
         });
 
         test('should not have rendering errors in preview', async ({ authenticatedPage, createProject }) => {
