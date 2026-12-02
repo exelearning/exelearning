@@ -6,6 +6,23 @@
  * - Static mode detection with multiple fallbacks
  */
 
+import { readFileSync } from 'node:fs';
+
+describe('codemagic plugin - registration', () => {
+    it('registers as soon as its script is evaluated', () => {
+        // TinyMCE looks the plugin up once its script has loaded. jQuery runs a ready
+        // callback later, even on a document that is ready, so a registration left in
+        // one may not have happened by then, and the editor starts without the plugin.
+        const source = readFileSync('public/libs/tinymce_5/js/tinymce/plugins/codemagic/plugin.min.js', 'utf8');
+        const add = vi.fn();
+        const jQuery = () => ({ ready: () => {} });
+
+        new Function('tinymce', 'jQuery', source)({ PluginManager: { add } }, jQuery);
+
+        expect(add).toHaveBeenCalledWith('codemagic', expect.any(Function));
+    });
+});
+
 describe('codemagic plugin - Path Handling', () => {
     describe('Dialog URL selection', () => {
         // Mirror plugin.min.js: in server mode, route through composeUrl() so that
