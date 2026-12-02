@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Unreleased
+
+### Removed
+
+- Game iDevices: the `.json` game files of eXeLearning versions before 3.0 can no longer be imported into the 22 games that read them (Crossword, Flipcards, Relate, Trivial, Word search and others); text (`.txt`) and Moodle XML (`.xml`) files still import, and so do projects (`.elp`) from those versions. No version since 3.0 creates these files, and they loaded the stored game as it was, HTML included, without the checks other imported content goes through
+
 ## v4.0.6 – 2026-10-29
 
 ### Added
