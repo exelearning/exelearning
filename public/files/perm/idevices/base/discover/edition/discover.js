@@ -1308,14 +1308,14 @@ var $exeDevice = {
         ) {
             $('#eXeGameExportImport .exe-field-instructions')
                 .eq(0)
-                .text(_('Supported formats') + ': txt');
+                .text(_('Supported formats') + ': txt, xml(Moodle)');
             $('#eXeGameExportImport').show();
             $('#eXeGameImportGame').attr('accept', '.txt, .xml');
 
             $('#eXeGameImportGame').on('change', e => {
                 const file = e.target.files[0];
                 if (!file) {
-                    eXe.app.alert(_('Select a file') + ' (txt)');
+                    eXe.app.alert(_('Select a file') + ' (txt, xml)');
                     return;
                 }
                 if (
@@ -1326,7 +1326,7 @@ var $exeDevice = {
                         file.type.match('text/xml')
                     )
                 ) {
-                    eXe.app.alert(_('Select a file') + ' (txt)');
+                    eXe.app.alert(_('Select a file') + ' (txt, xml)');
                     return;
                 }
                 const reader = new FileReader();

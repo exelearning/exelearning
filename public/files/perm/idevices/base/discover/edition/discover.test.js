@@ -556,12 +556,27 @@ describe('Discover Edition Functions', () => {
                         <input id="tgl" class="toggle-input" type="checkbox" data-target="#tgt">
                     </span>
                     <div id="tgt"></div>
+                    <div id="eXeGameExportImport"><p class="exe-field-instructions"></p></div>
                     <input id="eXeGameImportGame" type="file">
                 </div>
             `;
 
             device = global.loadIdevice(join(__dirname, 'discover.js'));
             device.addEvents();
+        });
+
+        it('names the formats it imports, Moodle XML included', () => {
+            expect(jq('#eXeGameExportImport .exe-field-instructions').text()).toBe(
+                'Supported formats: txt, xml(Moodle)'
+            );
+            expect(jq('#eXeGameImportGame').attr('accept')).toBe('.txt, .xml');
+
+            const input = document.getElementById('eXeGameImportGame');
+            for (const files of [[], [new File(['%PDF'], 'game.pdf', { type: 'application/pdf' })]]) {
+                Object.defineProperty(input, 'files', { configurable: true, value: files });
+                jq(input).trigger('change');
+                expect(eXe.app.getLastAlert()).toBe('Select a file (txt, xml)');
+            }
         });
 
         afterEach(() => {
