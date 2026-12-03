@@ -27,7 +27,7 @@ const cases: { device: string; lines: string[]; exported?: (line: string) => str
     },
 ];
 
-for (const { device, lines, exported = line => line } of cases) {
+for (const { device, lines, exported = (line: string) => line } of cases) {
     test(`${device} reads a "#" written as &num; in its text file and writes it back the same way`, async ({
         authenticatedPage: page,
         createProject,
