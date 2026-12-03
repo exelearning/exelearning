@@ -219,9 +219,8 @@ var $exeDevice = {
     // Add JavaScript events to the block elements
     addBlockEvents: function (i) {
         var block = $('#udlContentFormBlock-' + i);
-        $('header', block)
-            .eq(0)
-            .attr('title', _('Hide') + '/' + _('Show') + ' #' + (i + 1));
+        var header = block.children('.udlContentFormBlockHeader');
+        header.attr('title', _('Hide') + '/' + _('Show') + ' #' + (i + 1));
         var e = $('.udlContentFormBlockDeleter', block);
         if (e.length != 1) return;
         $("input[name='udlContentCharacter-" + i + "']").change(function () {
@@ -290,15 +289,17 @@ var $exeDevice = {
             return false;
         });
         // Button text field
-        e = $("input[type='text']", block);
-        e.unbind('keyup')
-            .unbind('blur')
-            .keyup(function () {
-                $exeDevice.toggleBtnOptions(this);
-            })
-            .on('blur', function () {
-                $exeDevice.toggleBtnOptions(this);
-            });
+        var buttonText = $('#udlContentFormBlockButtonTxt-' + i, block);
+        var headingLabel = header.find('.udlContentFormBlockLabel');
+        function updateHeading() {
+            var text = buttonText.val().trim();
+            headingLabel.text(text ? ' — ' + text : '');
+        }
+        updateHeading();
+        buttonText.off('.udlButtonText').on('input.udlButtonText keyup.udlButtonText blur.udlButtonText', function () {
+            $exeDevice.toggleBtnOptions(this);
+            updateHeading();
+        });
         // Enable TinyMCE
         $exeTinyMCE.init('multiple-visible', '#udlContentFormTxt-' + i);
         // Enable the content type selector
@@ -602,7 +603,7 @@ var $exeDevice = {
 				<header class="udlContentFormBlockHeader">\
 					<h2><strong>' +
             _('Block') +
-            '</strong> <span class="udlContentFormBlockCounter"></span></h2> \
+            '</strong> <span class="udlContentFormBlockCounter"></span><span class="udlContentFormBlockLabel"></span></h2> \
 					<span class="udlContentFormBlockHeaderLinks">\
 						<a href="#" class="udlContentFormBlockDeleter" title="' +
             _('Delete') +
