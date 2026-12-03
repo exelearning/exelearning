@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Game iDevices: Flipcards now exports its text file (`.txt`) as plain text instead of percent-encoded. In the text files of Flipcards, Relate, Discover, A-Z Quiz, Crossword, Guess, Word search, Quick Questions, Multiple choice quiz and True or false, a `#` is written as `&num;`, a line break as `&NewLine;` and a `%` followed by two hexadecimal digits as `&percnt;`, so each text comes back unchanged when the file is imported again. The percent-encoded files of earlier Flipcards versions still import into Flipcards, Relate and Discover
+
 ### Removed
 
 - Game iDevices: the `.json` game files of eXeLearning versions before 3.0 can no longer be imported into the 22 games that read them (Crossword, Flipcards, Relate, Trivial, Word search and others); text (`.txt`) and Moodle XML (`.xml`) files still import, and so do projects (`.elp`) from those versions. No version since 3.0 creates these files, and they loaded the stored game as it was, HTML included, without the checks other imported content goes through
