@@ -141,6 +141,14 @@ describe('flipcards iDevice', () => {
       expect(lines[1].split('#')).toHaveLength(2);
     });
 
+    it('writes a line break as &NewLine; and a %-escape as &percnt;, so that the line reads back as written', () => {
+      const lines = $exeDevice.getLinesQuestions([
+        { eText: stored('100%25'), eTextBk: stored('line one\nline two') },
+      ]);
+
+      expect(lines).toEqual(['100&percnt;25#line one&NewLine;line two']);
+    });
+
     it('reads an exported file back into the same cards', () => {
       const cards = [
         ['New York', 'Nueva York'],
@@ -148,10 +156,14 @@ describe('flipcards iDevice', () => {
         ['50% off', 'café, 100%'],
         ['Use %20 for a space', 'H&#8322;O and &num;'],
         ['What does &lt;p> do?', 'It starts a paragraph'],
+        ['100%25', 'New%20York'],
+        ['%3Cb%3E', 'line one\nline two'],
       ];
 
-      $exeDevice.insertCards(
-        $exeDevice.getLinesQuestions(cards.map(([front, back]) => ({ eText: stored(front), eTextBk: stored(back) })))
+      $exeDevice.importText(
+        $exeDevice
+          .getLinesQuestions(cards.map(([front, back]) => ({ eText: stored(front), eTextBk: stored(back) })))
+          .join('\n')
       );
 
       expect(texts()).toEqual([
@@ -161,7 +173,22 @@ describe('flipcards iDevice', () => {
         // Read as text, as every import is: a reference gives its character.
         ['Use %20 for a space', 'H₂O and #'],
         ['What does &lt;p> do?', 'It starts a paragraph'],
+        ['100%25', 'New%20York'],
+        ['%3Cb%3E', 'line one\nline two'],
       ]);
+    });
+
+    it('keeps the line breaks of a card imported from Moodle through an exported file', () => {
+      $exeDevice.importMoodle(
+        '<quiz><question type="shortanswer"><questiontext format="html"><text>line one\nline two</text>' +
+          '</questiontext><answer fraction="100"><text>Front</text></answer></question></quiz>'
+      );
+      const file = $exeDevice.getLinesQuestions($exeDevice.cardsGame).join('\n');
+      $exeDevice.cardsGame = [];
+
+      $exeDevice.importText(file);
+
+      expect(texts()).toEqual([['Front', 'line one\nline two']]);
     });
 
     it('still reads the %-encoded text files of earlier versions', () => {

@@ -1437,6 +1437,7 @@ function readCommonEditionTextMethods() {
     'readImportedXml',
     'writeTextFileField',
     'readTextFileField',
+    'readCardTextFileField',
   ];
   return Object.fromEntries(
     names.map(name => {

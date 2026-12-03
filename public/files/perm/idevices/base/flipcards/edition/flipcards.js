@@ -1472,8 +1472,9 @@ var $exeDevice = {
 
     /**
      * A line for each card, "front#back", with the text of each side as the
-     * author wrote it, not %-encoded as the card stores it, and its "#"
-     * written by writeTextFileField so that it separates no sides.
+     * author wrote it, not %-encoded as the card stores it. writeTextFileField
+     * writes its "#" and its line breaks so that they separate no sides and no
+     * cards.
      *
      * @param {Object[]} cards
      * @returns {string[]}
@@ -1634,14 +1635,14 @@ var $exeDevice = {
     },
 
     /**
-     * The lines of a text file, read by readTextFileField, which also reads
-     * the %-encoded files that earlier versions exported; or those of Create
-     * with AI when `exported` is false, which are taken as written.
+     * The lines of a text file, read by readCardTextFileField, which also
+     * reads the %-encoded files that earlier versions exported; or those of
+     * Create with AI when `exported` is false, which are taken as written.
      */
     insertCards: function (lines, exported = true) {
         const lineFormat = /^([^#]+)#([^#]+)(#([^#]+))?(#([^#]+))?$/;
         const read = exported
-            ? $exeDevicesEdition.iDevice.common.readTextFileField
+            ? $exeDevicesEdition.iDevice.common.readCardTextFileField
             : (text) => text;
         let cards = [];
         lines.forEach(function (line) {

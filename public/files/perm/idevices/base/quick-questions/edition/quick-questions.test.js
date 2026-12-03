@@ -507,4 +507,22 @@ describe('quick-questions text import', () => {
 
     expect(added[0]).toMatchObject(question);
   });
+
+  it('reads a %-escape in a text file as written, even a whole field made of them', () => {
+    device.insertQuestions(['0#100%25#New%20York#%3Cb%3E']);
+
+    expect(added[0].quextion).toBe('100%25');
+    expect(added[0].options.slice(0, 2)).toEqual(['New%20York', '%3Cb%3E']);
+  });
+
+  it('writes a line break and a %-escape so that the text file reads back as written', () => {
+    const question = { solution: 0, quextion: 'Line one\nline two: New%20York', options: ['Yes', 'No', '', ''] };
+    const lines = device.getLinesQuestions([question]);
+
+    expect(lines).toEqual(['0#Line one&NewLine;line two: New&percnt;20York#Yes#No']);
+
+    device.insertQuestions(lines);
+
+    expect(added[0]).toMatchObject(question);
+  });
 });

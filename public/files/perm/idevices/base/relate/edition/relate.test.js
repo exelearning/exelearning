@@ -93,6 +93,8 @@ describe('relate iDevice', () => {
                 ['C#language', 'Programming'],
                 ['50% off', 'café, 100%'],
                 ['Use %20 for a space', '&num; and &amp;num;'],
+                ['100%25', 'New%20York'],
+                ['%3Cb%3E', 'line one\nline two'],
             ];
 
             $exeDevice.importText(
@@ -107,6 +109,8 @@ describe('relate iDevice', () => {
                 ['50% off', 'café, 100%'],
                 // Read as text, as every import is: a reference gives its character.
                 ['Use %20 for a space', '# and &amp;num;'],
+                ['100%25', 'New%20York'],
+                ['%3Cb%3E', 'line one\nline two'],
             ]);
         });
 

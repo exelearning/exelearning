@@ -1631,16 +1631,16 @@ var $exeDevice = {
     /**
      * Questions from a text file or Create with AI. Each line is a question,
      * the texts of its two to four cards: "text1#text2[#text3[#text4]]". A
-     * "#" in a text is written as &num;, as the export writes it, and the
-     * earlier, %-encoded text file export of flipcards is read too (see
-     * readTextFileField). The game shows each text as HTML: it is sanitized,
-     * keeping its formatting.
+     * text is read as the export writes it (a "#" as &num;, a line break as
+     * &NewLine;), and the earlier, %-encoded text file export of flipcards is
+     * read too (see readCardTextFileField). The game shows each text as HTML:
+     * it is sanitized, keeping its formatting.
      *
      * @param {string[]} lines
      */
     insertCards: function (lines) {
         const lineFormat = /^([^#]+)#([^#]+)(#([^#]+))?(#([^#]+))?$/,
-            { sanitizeImportedHtml, readTextFileField } =
+            { sanitizeImportedHtml, readCardTextFileField } =
                 $exeDevicesEdition.iDevice.common;
         $exeDevice.addCards(
             lines
@@ -1650,7 +1650,7 @@ var $exeDevice = {
                         .trim()
                         .split('#')
                         .map((text) =>
-                            sanitizeImportedHtml(readTextFileField(text))
+                            sanitizeImportedHtml(readCardTextFileField(text))
                         )
                 )
         );

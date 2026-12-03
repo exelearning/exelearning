@@ -3,32 +3,53 @@ import { expect, test } from '../../fixtures/auth.fixture';
 import { addIdevice, gotoWorkarea, selectFirstPage, waitForAppReady } from '../../helpers/workarea-helpers';
 
 /**
- * In a line of these text files "#" separates the fields, so a "#" in a text
- * is written as &num; (writeTextFileField). Imported, it is a "#" again; the
- * export writes it back as &num;, so the file comes out as it went in.
+ * In these text files "#" separates the fields and a line break the lines, so
+ * writeTextFileField writes a "#" of a text as &num;, a line break as &NewLine;
+ * and a "%" before two hexadecimal digits as &percnt;. Imported, each is the
+ * character again; the export writes it back the same way, so the file comes
+ * out as it went in.
  */
 const cases: { device: string; lines: string[]; exported?: (line: string) => string }[] = [
-    { device: 'az-quiz-game', lines: ['CSHARP#Uses C&num; and \\(\\&num;\\)', 'FSHARP#F&num; is one too'] },
-    { device: 'crossword', lines: ['CSHARP#Uses C&num; and \\(\\&num;\\)', 'FSHARP#F&num; is one too'] },
-    { device: 'guess', lines: ['CSHARP#Uses C&num; and \\(\\&num;\\)', 'FSHARP#F&num; is one too'] },
-    { device: 'word-search', lines: ['CSHARP#Uses C&num; and \\(\\&num;\\)', 'FSHARP#F&num; is one too'] },
+    // Its definition is a one-line field, which keeps no line break.
+    {
+        device: 'az-quiz-game',
+        lines: ['CSHARP#Uses C&num; and \\(\\&num;\\)', 'FSHARP#F&num; is one too: New&percnt;20York'],
+    },
+    {
+        device: 'crossword',
+        lines: ['CSHARP#Uses C&num; and \\(\\&num;\\)', 'FSHARP#F&num; is one too&NewLine;New&percnt;20York'],
+    },
+    {
+        device: 'guess',
+        lines: ['CSHARP#Uses C&num; and \\(\\&num;\\)', 'FSHARP#F&num; is one too&NewLine;New&percnt;20York'],
+    },
+    {
+        device: 'word-search',
+        lines: ['CSHARP#Uses C&num; and \\(\\&num;\\)', 'FSHARP#F&num; is one too&NewLine;New&percnt;20York'],
+    },
     {
         device: 'quick-questions',
-        lines: ['1#Which one is C&num;?#F&num;#C&num;', '0#Is \\(\\&num;A\\) a number?#Yes#No'],
+        lines: [
+            '1#Which one is C&num;?#F&num;#C&num;',
+            '0#Is \\(\\&num;A\\) a number?&NewLine;New&percnt;20York#Yes#No',
+        ],
     },
     {
         device: 'quick-questions-multiple-choice',
-        lines: ['B#Which one is C&num;?#F&num;#C&num;', 'CSHARP#Which language is C&num;?'],
+        lines: ['B#Which one is C&num;?#F&num;#C&num;', 'CSHARP#Which language is C&num;?&NewLine;New&percnt;20York'],
     },
     {
         device: 'trueorfalse',
-        lines: ['Is C&num; a language?#1#Think of .NET.#Yes: C&num;.', 'Is \\(\\&num;A\\) a letter?#0#Count.#No.'],
+        lines: [
+            'Is C&num; a language?#1#Think of .NET.#Yes: C&num;.',
+            'Is \\(\\&num;A\\) a letter?#0#Count.&NewLine;New&percnt;20York#No.',
+        ],
         exported: line => `v-f#${line}`,
     },
 ];
 
 for (const { device, lines, exported = (line: string) => line } of cases) {
-    test(`${device} reads a "#" written as &num; in its text file and writes it back the same way`, async ({
+    test(`${device} reads the &num;, &NewLine; and &percnt; of its text file and writes them back the same way`, async ({
         authenticatedPage: page,
         createProject,
     }) => {
@@ -48,13 +69,18 @@ for (const { device, lines, exported = (line: string) => line } of cases) {
             mimeType: 'text/plain',
             buffer: Buffer.from(lines.join('\n')),
         });
-        // Imported, the "#" is in the editor again: in its data or in a field of the form.
-        await page.waitForFunction(() => {
-            const device = (window as any).$exeDevice;
-            const data = JSON.stringify(device?.wordsGame ?? []) + JSON.stringify(device?.questionsGame ?? []);
-            const fields = [...document.querySelectorAll<HTMLInputElement>('input[type="text"]')];
-            return data.includes('C#') || fields.some(field => field.value.includes('C#'));
-        });
+        // What the editor holds: its data and the fields of its form.
+        const editorText = () =>
+            page.evaluate(() => {
+                const device = (window as any).$exeDevice;
+                const fields = [...document.querySelectorAll<HTMLInputElement>('input[type="text"]')];
+                const data = [device?.wordsGame, device?.questionsGame, device?.selectsGame];
+                return JSON.stringify([...data, fields.map(field => field.value)]);
+            });
+        // Imported, each reference is its character again.
+        await expect.poll(editorText).toContain('C#');
+        await expect.poll(editorText).toContain('New%20York');
+        expect(await editorText()).not.toContain('&NewLine;');
 
         await page
             .locator('.exe-form-tabs a')

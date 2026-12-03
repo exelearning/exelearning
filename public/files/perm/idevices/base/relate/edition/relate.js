@@ -1369,8 +1369,8 @@ var $exeDevice = {
 
     /**
      * A line for each pair, "front#back", with the text of each side as the
-     * author wrote it and its "#" written by writeTextFileField, so that it
-     * separates no sides.
+     * author wrote it. writeTextFileField writes its "#" and its line breaks
+     * so that they separate no sides and no pairs.
      *
      * @param {Object[]} cards
      * @returns {string[]}
@@ -1552,14 +1552,14 @@ var $exeDevice = {
     },
 
     /**
-     * The lines of a text file, read by readTextFileField, which also reads
-     * the %-encoded files that earlier versions of flipcards exported; or
-     * those of Create with AI when `exported` is false, which are taken as
+     * The lines of a text file, read by readCardTextFileField, which also
+     * reads the %-encoded files that earlier versions of flipcards exported;
+     * or those of Create with AI when `exported` is false, which are taken as
      * written.
      */
     insertCards: function (lines, exported = true) {
         const lineFormat = /^([^#]+)#([^#]+)(#([^#]+))?(#([^#]+))?$/;
-        const read = exported ? $exeDevicesEdition.iDevice.common.readTextFileField : text => text;
+        const read = exported ? $exeDevicesEdition.iDevice.common.readCardTextFileField : text => text;
         let cards = [];
         lines.forEach(function (line) {
             let p = $exeDevice.getDefaultCard();

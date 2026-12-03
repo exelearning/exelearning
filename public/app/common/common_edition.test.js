@@ -533,10 +533,29 @@ describe('common_edition.js', () => {
       });
     });
 
-    describe('writeTextFileField and readTextFileField', () => {
-      const { writeTextFileField, readTextFileField } = globalThis.$exeDevicesEdition.iDevice.common;
+    describe('writeTextFileField, readTextFileField and readCardTextFileField', () => {
+      const { writeTextFileField, readTextFileField, readCardTextFileField } = globalThis.$exeDevicesEdition.iDevice.common;
       // A side as the text file export of flipcards wrote it before.
       const earlierFlipcards = (text) => encodeURIComponent(text.replace('%', '&percnt;'));
+      // Texts that a field may hold, including what the format writes as a reference.
+      const texts = [
+        'C#language',
+        'H&#8322;O',
+        String.raw`\(\#\)`,
+        '&num; and &amp;num;',
+        '50% off, café, 100%',
+        'Use %20 for a space',
+        'Vitamin%B12',
+        '%E9',
+        '<b>Paris</b>',
+        '100%25',
+        'New%20York',
+        '%3Cb%3E',
+        'line one\nline two',
+        '\nstarts and ends with a line break\n',
+        '&NewLine; and &percnt; and &amp;NewLine; and &amp;amp;percnt;',
+        'C#\n100%25 &num;',
+      ];
 
       it('writes the text as it is, for a file that can be read and edited by hand', () => {
         expect(writeTextFileField('¿Qué es H2O? 50% off, <b>café</b>')).toBe('¿Qué es H2O? 50% off, <b>café</b>');
@@ -549,35 +568,57 @@ describe('common_edition.js', () => {
         expect(`${field}#Programming`.split('#')).toHaveLength(2);
       });
 
+      it('writes a line break as &NewLine;, so that it separates no lines', () => {
+        const field = writeTextFileField('line one\nline two\r\nline three\rline four');
+
+        expect(field).toBe('line one&NewLine;line two&NewLine;line three&NewLine;line four');
+        expect(`${field}#back`.split('\n')).toHaveLength(1);
+      });
+
+      it('writes a "%" before two hexadecimal digits as &percnt;, and leaves any other "%" as it is', () => {
+        expect(writeTextFileField('100%25, New%20York, %3cb%3e')).toBe(
+          '100&percnt;25, New&percnt;20York, &percnt;3cb&percnt;3e'
+        );
+        expect(writeTextFileField('50% off, 100%, %G1')).toBe('50% off, 100%, %G1');
+      });
+
+      it('writes an &NewLine; or &percnt; the text already has with one more "amp;"', () => {
+        expect(writeTextFileField('&NewLine; &percnt; &amp;percnt;')).toBe('&amp;NewLine; &amp;percnt; &amp;amp;percnt;');
+      });
+
       it('writes and reads no text for a missing value', () => {
         expect(writeTextFileField(undefined)).toBe('');
         expect(readTextFileField(null)).toBe('');
+        expect(readCardTextFileField(undefined)).toBe('');
       });
 
-      it.each([
-        'C#language',
-        'H&#8322;O',
-        String.raw`\(\#\)`,
-        '&num; and &amp;num;',
-        '50% off, café, 100%',
-        'Use %20 for a space',
-        'Vitamin%B12',
-        '%E9',
-        '<b>Paris</b>',
-      ])('reads back exactly the text it wrote: %s', (text) => {
+      it.each(texts)('reads back exactly the text it wrote: %s', (text) => {
         expect(readTextFileField(writeTextFileField(text))).toBe(text);
+        expect(readCardTextFileField(writeTextFileField(text))).toBe(text);
       });
 
-      it.each(['New York', 'C#language', '¿Qué es H2O?', '50% off', '100%25', '&num;', "l'eau (H2O)"])(
-        'reads the %%-encoded side of a file flipcards exported before: %s',
+      it('reads a carriage return back as a line feed, as a browser reads a form field', () => {
+        expect(readTextFileField(writeTextFileField('a\r\nb\rc'))).toBe('a\nb\nc');
+      });
+
+      it('reads a %-escape as it is written: no game but the card games decodes one', () => {
+        expect(readTextFileField('New%20York')).toBe('New%20York');
+        expect(readTextFileField('100%25')).toBe('100%25');
+        expect(readTextFileField(earlierFlipcards('New York'))).toBe('New%20York');
+      });
+
+      it.each(['New York', 'C#language', '¿Qué es H2O?', '50% off', '100%25', '&num;', "l'eau (H2O)", 'a\nb'])(
+        'reads the %%-encoded side of a file flipcards exported before, for the card games: %s',
         (text) => {
-          expect(readTextFileField(earlierFlipcards(text))).toBe(text);
+          expect(readCardTextFileField(earlierFlipcards(text))).toBe(text);
         }
       );
 
-      it('reads as %-encoded only a text that is itself such a sequence, as "100%25"', () => {
-        expect(readTextFileField('100%25')).toBe('100%');
-        expect(readTextFileField('New%20York')).toBe('New York');
+      it('reads as %-encoded, for the card games, only a side typed by hand that is itself such a sequence', () => {
+        expect(readCardTextFileField('100%25')).toBe('100%');
+        expect(readCardTextFileField('New%20York')).toBe('New York');
+        expect(readCardTextFileField('Use %20 for a space')).toBe('Use %20 for a space');
+        expect(readCardTextFileField('%E9')).toBe('%E9');
       });
     });
   });

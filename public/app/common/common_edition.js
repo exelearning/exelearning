@@ -439,40 +439,76 @@ var $exeDevicesEdition = {
             },
             /**
              * A text for one field of a line of an exported text file, where
-             * "#" separates the fields ("front#back"). The text is written as
-             * it is, for a file that can be read and edited by hand, except
-             * that a "#" is written as &num;, and an &num; that the text
-             * already has (or &amp;num;, &amp;amp;num;...) with one more
-             * "amp;". readTextFileField gives back the text exactly as it was:
-             * a reference such as &#8322; and a formula such as \(\#\) stay as
-             * they are.
+             * "#" separates the fields ("front#back") and a line break the
+             * lines. The text is written as it is, for a file that can be read
+             * and edited by hand, except for what would break the line or be
+             * read as something else:
+             * - a "#" is written as &num;;
+             * - a line break as &NewLine; (a carriage return, with or without
+             *   a line feed after it, is a line break too);
+             * - a "%" followed by two hexadecimal digits, as in "100%25", as
+             *   &percnt;, so that no field of a file written now looks like
+             *   the %-encoded sides that readCardTextFileField decodes ("50%
+             *   off" stays as it is);
+             * - an &num;, &NewLine; or &percnt; that the text already has (or
+             *   &amp;num;, &amp;amp;num;...) with one more "amp;".
+             * readTextFileField gives back the text exactly as it was, but for
+             * a carriage return, which comes back as a line feed, as a browser
+             * reads one in a form field or an XML file. A reference such as
+             * &#8322; and a formula such as \(\#\) stay as they are.
              *
              * @param {*} text
              * @returns {string}
              */
             writeTextFileField: function (text) {
-                return (text == null ? '' : String(text)).replace(/&((?:amp;)*)num;|#/g, function (written, amps) {
-                    return written === '#' ? '&num;' : '&amp;' + amps + 'num;';
-                });
+                return (text == null ? '' : String(text)).replace(
+                    /&((?:amp;)*)(num|NewLine|percnt);|#|\r\n?|\n|%(?=[\dA-Fa-f]{2})/g,
+                    function (written, amps, name) {
+                        if (name) return '&amp;' + amps + name + ';';
+                        if (written === '#') return '&num;';
+                        if (written === '%') return '&percnt;';
+                        return '&NewLine;';
+                    }
+                );
             },
             /**
              * A field of a line of an imported text file, read as
-             * writeTextFileField writes it: &num; is a "#", and &amp;num; is
-             * &num;.
-             *
-             * The text file export of flipcards wrote each side %-encoded
-             * instead ("New%20York"), after writing its first "%" as &percnt;,
-             * and those files still import: a field made only of what
-             * encodeURIComponent writes, with at least one %-escape, is
-             * decoded. A text written by hand such as "50% off" or "Use %20
-             * for a space" is never decoded, and neither is one that does not
-             * decode ("%E9"); only a text that is itself such a sequence, as
-             * "100%25", reads as encoded.
+             * writeTextFileField writes it: &num; is a "#", &NewLine; a line
+             * break and &percnt; a "%", and &amp;num; is &num;. Nothing else
+             * is decoded: "New%20York" is read as written.
              *
              * @param {*} text
              * @returns {string}
              */
             readTextFileField: function (text) {
+                const field = text == null ? '' : String(text);
+                return field.replace(/&((?:amp;)*)(num|NewLine|percnt);/g, function (written, amps, name) {
+                    if (amps) return '&' + amps.slice(4) + name + ';';
+                    if (name === 'num') return '#';
+                    if (name === 'percnt') return '%';
+                    return '\n';
+                });
+            },
+            /**
+             * A side of a card in an imported text file, for the games that
+             * import the text files of flipcards (flipcards, relate and
+             * discover). It is read as readTextFileField reads it, but the
+             * text file export of flipcards wrote each side %-encoded before
+             * ("New%20York"), after writing its first "%" as &percnt;, and
+             * those files still import.
+             *
+             * A side made only of what encodeURIComponent writes, with at least
+             * one %-escape, is decoded. writeTextFileField writes no such
+             * escape, so a file exported now reads exactly as it was written;
+             * so does a side written by hand such as "50% off", "Use %20 for a
+             * space" or one that does not decode ("%E9"). Only a side typed by
+             * hand that is itself such a sequence, as "100%25", reads as
+             * encoded.
+             *
+             * @param {*} text
+             * @returns {string}
+             */
+            readCardTextFileField: function (text) {
                 const field = text == null ? '' : String(text);
                 if (/%[\dA-F]{2}/i.test(field) && /^(?:[\w.!~*'()-]|%[\dA-F]{2})+$/i.test(field)) {
                     try {
@@ -481,9 +517,7 @@ var $exeDevicesEdition = {
                         // Not UTF-8 once decoded: read as written below.
                     }
                 }
-                return field.replace(/&((?:amp;)*)num;/g, function (written, amps) {
-                    return amps ? '&' + amps.slice(4) + 'num;' : '#';
-                });
+                return $exeDevicesEdition.iDevice.common.readTextFileField(field);
             }
         },
         // Gamification
