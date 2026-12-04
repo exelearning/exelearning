@@ -8,7 +8,7 @@ An eXeLearning iDevice that lets educators tag an educational resource (REA) wit
 2. **Browse the curriculum tree** — Etapa → Nivel → Materia, then two branches:
    - **Saberes Básicos**: browsable by block, individual checkboxes.
    - **Competencias Específicas**: expandable competencia cards with criterio checkboxes.
-3. **Tag each selected element** with a coverage level (*Introducido / Practicado / Evaluado*) and optional notes.
+3. **Mark a selected criterio as partial** when the resource only covers part of it.
 4. **Preview / export** a summary table listing all tagged elements.
 
 ## Files
@@ -621,7 +621,7 @@ The iDevice stores a JSON object in the Yjs document:
   lomloeSelectedEtapa:   "Educación Primaria",
   lomloeSelectedNivel:   "1º Primaria",
   lomloeSelectedMateria: { codArea: "MAT", denominacion: "Matemáticas" },
-  lomloeSelections: [    // array of selection objects
+  lomloeSelections: [    // array of selection objects (older `coverage` and `notes` fields are removed on load)
     {
       id:              "saber\x1fEducación Primaria\x1f1º Primaria\x1fMAT\x1fBloque I\x1fPC9N01SBI.1.1",
       type:            "saber",
@@ -634,9 +634,7 @@ The iDevice stores a JSON object in the Yjs document:
       nombre:          "PC9N01SBI.1.1",
       subtitulo1:      "1. Iniciación en la actividad científica",
       subtitulo2:      "1.1. Iniciación a los procedimientos...",
-      subtitulo3:      "",                     // third level, when the saber has one
-      coverage:        "introduced",  // '' | 'introduced' | 'practiced' | 'assessed'
-      notes:           "Worked in unit 2"
+      subtitulo3:      ""                      // third level, when the saber has one
     },
     {
       id:              "criterio\x1fEducación Primaria\x1f1º Primaria\x1fMAT\x1fPC9NC1\x1fPC9N01CE1.1",
@@ -651,8 +649,7 @@ The iDevice stores a JSON object in the Yjs document:
       codigoCriterio:  "PC9N01CE1.1",
       descripcionCriterio: "Utilizar dispositivos y recursos digitales...",
       competenciasClave: ["CCL3", "STEM4", "CD1", "CD3", "CD4"],
-      coverage:        "practiced",
-      notes:           ""
+      partial:         false               // the resource covers only part of the criterio
     }
   ],
   lomloeSummaryHtml: "<table class=\"lomloe-export-table\">...</table>"
@@ -666,9 +663,9 @@ The iDevice stores a JSON object in the Yjs document:
 1. Add the iDevice to a page.
 2. Keep the default dataset **LOMLOE — Estado (España)**, or pick a concretion under *Autonomous Communities* / *Ministry-managed territory (MEFPD)*.
 3. Click **Educación Primaria** → **1º Primaria** → **Matemáticas**.
-4. In **Saberes Básicos** tab: check two items, set coverage to *Practicado*.
+4. In **Saberes Básicos** tab: check two items.
 5. Switch to **Competencias Específicas** tab: expand one competencia, check one criterio.
-6. In the right panel, set *Evaluado* and add a note.
+6. In the right panel, mark the criterio as partial.
 7. Click **Vista previa del resumen** — verify the table shows all three selections.
 8. Save the project → reload → reopen the iDevice → verify all selections are restored.
 
