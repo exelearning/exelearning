@@ -1049,6 +1049,9 @@ export class ElpxImporter {
         metadata.set('language', legacyMeta.language || 'en');
         metadata.set('description', legacyMeta.description);
         metadata.set('license', legacyMeta.license);
+        metadata.set('keywords', '');
+        metadata.set('category', '');
+        metadata.set('customStyles', '');
         metadata.set('theme', 'base');
 
         // Export settings from legacy format (pp_ prefixed in meta)
@@ -1276,6 +1279,9 @@ export class ElpxImporter {
             language: this.getMetadataProperty(odeProperties, 'pp_lang', 'en'),
             description: this.getMetadataProperty(odeProperties, 'pp_description'),
             license: this.getMetadataProperty(odeProperties, 'pp_license'),
+            keywords: this.getMetadataProperty(odeProperties, 'pp_keywords'),
+            category: this.getMetadataProperty(odeProperties, 'pp_category'),
+            customStyles: this.getMetadataProperty(odeProperties, 'pp_customStyles'),
             theme: themeFromXml,
             addPagination: this.getBooleanMetadataProperty(odeProperties, 'pp_addPagination', false),
             addSearchBox: this.getBooleanMetadataProperty(odeProperties, 'pp_addSearchBox', false),
@@ -1307,6 +1313,9 @@ export class ElpxImporter {
         metadata.set('language', values.language);
         metadata.set('description', values.description);
         metadata.set('license', values.license);
+        metadata.set('keywords', values.keywords);
+        metadata.set('category', values.category);
+        metadata.set('customStyles', values.customStyles);
         metadata.set('theme', values.theme || 'base');
         this.logger.log('[ElpxImporter] Theme set:', values.theme || 'base');
         // Export settings
