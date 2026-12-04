@@ -65,7 +65,8 @@ All dataset JSON files share the same schema:
               {
                 "nombre": "PC9N01SBI.1.1",        // unique code
                 "subtitulo_nivel_1": "Topic",
-                "subtitulo_nivel_2": "Sub-topic"  // optional
+                "subtitulo_nivel_2": "Sub-topic",  // optional
+                "subtitulo_nivel_3": "Sub-sub-topic"  // optional
               }
             ]
           }
@@ -464,15 +465,23 @@ A Python generator (`generate_lomloe_navarra_valencia.py`, requires `beautifulso
 
 ## Data source (Canary Islands)
 
-The Canary Islands dataset (`lomloe-canarias.json`) is derived from the official LOMLOE concretion published by the Canary Islands Department of Education. It contains:
+`lomloe-ES-CN.json` is generated from release **v1.1.5** of [Currículo LOMLOE Canarias](https://github.com/ateeducacion/curriculo_lomloe_canarias/releases/tag/v1.1.5) (`curriculo.json`, SHA-256 `7ee3b1330a3e3feb52b3ec02c3a169a60ba82f9372efb76358687c2a7176aa27`, data under CC BY 4.0; the decree texts themselves are not subject to copyright, art. 13 TRLPI). That corpus starts from the same ProIDEAC export the first version of this dataset used and applies documented corrections against the BOC decrees (Decreto 196/2022, 211/2022 and 30/2023): truncated texts, texts copied from another subject or course, missing subjects, malformed saber codes, spacing and the published wording of block titles. Its codes are the official notations, so they match the earlier dataset one to one.
 
-| Stage | Levels | Subjects | Competencias | Saberes |
-|-------|--------|----------|--------------|---------|
-| Educación Infantil | 6 | 24 | 102 | — |
-| Educación Primaria | 6 | 58 | 252 | — |
-| ESO | 4 | 66 | 406 | — |
-| Bachillerato | 2 | 92 | 508 | — |
-| **Total** | **18** | **240** | **1,268** | **7,884+** |
+| Stage | Levels | Subjects | Competencia cards | Criterios | Saberes |
+|-------|--------|----------|-------------------|-----------|---------|
+| Educación Infantil | 6 | 24 | 102 | 417 | 795 |
+| Educación Primaria | 6 | 48 | 296 | 646 | 1,968 |
+| ESO | 4 | 66 | 406 | 943 | 2,282 |
+| Bachillerato | 2 | 94 | 514 | 1,131 | 2,883 |
+| **Total** | **18** | **232** | **1,318** | **3,137** | **7,928** |
+
+Build conventions, chosen so that saved selections keep working:
+
+- **Subjects** are keyed as before (`codArea`); the corpus `MateriaCurso` notation is the etapa letter (`I`, `P`, `S`, `B`) + `codArea` + the two-digit course. Subject names and order come from the previous dataset; new subjects are appended.
+- **One competencia card per bloque competencial**, keyed by its first competencia (in Matemáticas a bloque groups two competencias). The card shows the first competencia's statement for that course and the bloque's explanation; its criterios are those of the bloque.
+- **Saberes**: every leaf is selectable, and so is every heading below the first level. `subtitulo_nivel_1`, `_2` and `_3` hold the numbered text of each level down to the saber itself, so third-level saberes (e.g. `BCUF01SBII.2.4.1`) no longer repeat their parent's text. A block title keeps its previous spelling when it only differs in Unicode normalization or spacing, because saber selection ids embed it.
+
+The generator (`generate_lomloe_es_cn.py`, Python standard library only) is attached to the PR that introduced it, following the precedent of the other datasets. It reads the corpus release and the previous dataset, and its output is deterministic.
 
 ## Data source (Euskadi / País Vasco)
 
@@ -625,6 +634,7 @@ The iDevice stores a JSON object in the Yjs document:
       nombre:          "PC9N01SBI.1.1",
       subtitulo1:      "1. Iniciación en la actividad científica",
       subtitulo2:      "1.1. Iniciación a los procedimientos...",
+      subtitulo3:      "",                     // third level, when the saber has one
       coverage:        "introduced",  // '' | 'introduced' | 'practiced' | 'assessed'
       notes:           "Worked in unit 2"
     },
