@@ -649,7 +649,7 @@ var $exeDevice = {
 
     updateQuestionsNumber: function () {
         let percentage = parseInt(
-            $exeDevice.removeTags($('#quextEPercentajeQuestions').val())
+            $exeDevicesEdition.iDevice.common.removeTags($('#quextEPercentajeQuestions').val())
         );
         if (isNaN(percentage)) return;
 
@@ -1923,6 +1923,9 @@ var $exeDevice = {
         const lineFormat =
             /^(0|1|2|3)#([^#]+)#([^#]+)#([^#]+)(#([^#]+))?(#([^#]+))?$/;
         let questions = [];
+        // A line comes from a text file or from Create with AI, and the game
+        // shows its question and options as HTML: they are sanitized.
+        const { sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
 
         lines.forEach(function (line) {
             if (lineFormat.test(line)) {
@@ -1930,11 +1933,11 @@ var $exeDevice = {
                     solution = parseInt(linarray[0], 10);
 
                 let p = $exeDevice.getCuestionDefault();
-                p.quextion = linarray[1] || '';
-                p.options[0] = linarray[2] || '';
-                p.options[1] = linarray[3] || '';
-                p.options[2] = linarray.length > 4 ? linarray[4] : '';
-                p.options[3] = linarray.length > 5 ? linarray[5] : '';
+                p.quextion = sanitizeImportedHtml(linarray[1] || '');
+                p.options[0] = sanitizeImportedHtml(linarray[2] || '');
+                p.options[1] = sanitizeImportedHtml(linarray[3] || '');
+                p.options[2] = sanitizeImportedHtml(linarray.length > 4 ? linarray[4] : '');
+                p.options[3] = sanitizeImportedHtml(linarray.length > 5 ? linarray[5] : '');
                 p.numberOptions = linarray.length - 2;
                 p.solution = solution > p.numberOptions - 1 ? 0 : solution;
 
@@ -1968,6 +1971,10 @@ var $exeDevice = {
     },
 
     importCuestionaryXML: function (xmlText) {
+        // The question and its options are shown as HTML: their text is
+        // written for it, so a tag written as entities shows as written, with
+        // the "<" of a formula kept.
+        const { removeTags, escapeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         const parser = new DOMParser(),
             xmlDoc = parser.parseFromString(xmlText, 'text/xml');
         if ($(xmlDoc).find('parsererror').length > 0) {
@@ -1995,15 +2002,15 @@ var $exeDevice = {
             let solution = 0;
             answers.each(function (index) {
                 const answer = $(this),
-                    answerHtml = $exeDevice.removeTags(answer.text().trim()),
+                    answerHtml = removeTags(protectImportedLatex(answer.text().trim())),
                     answerText = answerHtml.split('\n')[0].trim();
-                options.push(answerText);
+                options.push(escapeTags(answerText));
                 if (parseInt(answer.attr('fraction')) === 100) {
                     solution = index;
                 }
             });
             questionsJson.push({
-                question: $exeDevice.removeTags(questionText.trim()),
+                question: escapeTags(removeTags(protectImportedLatex(questionText.trim()))),
                 options: options,
                 solution: solution,
             });
@@ -2045,8 +2052,9 @@ var $exeDevice = {
     },
 
     importMoodle: function (xmlString) {
-        const xmlDoc = $.parseXML(xmlString),
-            $xml = $(xmlDoc);
+        const xmlDoc = $exeDevicesEdition.iDevice.common.readImportedXml(xmlString);
+        if (!xmlDoc) return false;
+        const $xml = $(xmlDoc);
         if ($xml.find('quiz').length > 0) {
             $exeDevice.importCuestionaryXML(xmlString);
         } else {
@@ -2055,65 +2063,20 @@ var $exeDevice = {
     },
 
     importGame: function (content, filetype) {
-        const game =
-            $exeDevices.iDevice.gamification.helpers.isJsonString(content);
-        if (content && content.includes('\u0000')) {
+        if (!content) {
+            $exeDevice.showMessage($exeDevice.msgs.msgESelectFile);
+        } else if (content.includes('\u0000')) {
             $exeDevice.showMessage(_('Sorry, wrong file format'));
-            return;
-        } else if (!game && content) {
-            if (filetype.match('text/plain')) {
-                $exeDevice.importText(content);
-            } else if (
-                filetype.match('application/xml') ||
-                filetype.match('text/xml')
-            ) {
-                $exeDevice.importMoodle(content);
-            } else {
-                eXe.app.alert(_('Sorry, wrong file format'));
-            }
-            return;
-        } else if (!game || typeof game.typeGame === 'undefined') {
-            $exeDevice.showMessage($exeDevice.msgs.msgESelectFile);
-            return;
-        } else if (game.typeGame === 'QuExt') {
-            $exeDevice.questionsGame = game.questionsGame;
-            game.id = $exeDevice.getIdeviceID();
-            for (let i = 0; i < $exeDevice.questionsGame.length; i++) {
-                if (game.questionsGame[i].type === 3) {
-                    game.questionsGame[i].eText = $exeDevices.iDevice.gamification.helpers.decodeStoredText(
-                        game.questionsGame[i].eText
-                    );
-                }
-                let numOpt = 0;
-                const options = $exeDevice.questionsGame[i].options;
-                for (let j = 0; j < options.length; j++) {
-                    if (options[j].trim().length === 0) {
-                        $exeDevice.questionsGame[i].numberOptions = numOpt;
-                        break;
-                    }
-                    numOpt++;
-                }
-            }
-            $exeDevice.updateFieldGame(game);
-            const instructions = game.instructionsExe || game.instructions,
-                tAfter = game.textAfter || '',
-                textFeedBack = game.textFeedBack || '';
-            tinyMCE
-                .get('eXeGameInstructions')
-                .setContent(unescape(instructions));
-            tinyMCE.get('eXeIdeviceTextAfter').setContent(unescape(tAfter));
-            tinyMCE
-                .get('quextEFeedBackEditor')
-                .setContent(unescape(textFeedBack));
-        } else if (game.typeGame !== 'QuExt') {
-            $exeDevice.showMessage($exeDevice.msgs.msgESelectFile);
-            return;
+        } else if (filetype.match('text/plain')) {
+            $exeDevice.importText(content);
+        } else if (
+            filetype.match('application/xml') ||
+            filetype.match('text/xml')
+        ) {
+            $exeDevice.importMoodle(content);
+        } else {
+            eXe.app.alert(_('Sorry, wrong file format'));
         }
-        $exeDevice.active = 0;
-        $exeDevice.showQuestion($exeDevice.active);
-        $exeDevice.deleteEmptyQuestion();
-        $exeDevice.updateQuestionsNumber();
-        //$('.exe-form-tabs li:first-child a').click();
     },
 
     getIdeviceID: function () {
@@ -2126,7 +2089,7 @@ var $exeDevice = {
     },
 
     validateData: function () {
-        const clear = $exeDevice.removeTags,
+        const clear = $exeDevicesEdition.iDevice.common.removeTags,
             instructions = $('#eXeGameInstructions').text(),
             instructionsExe = escape(
                 tinyMCE.get('eXeGameInstructions').getContent()
@@ -2271,12 +2234,6 @@ var $exeDevice = {
             id: id,
         };
         return data;
-    },
-
-    removeTags: function (str) {
-        const wrapper = $('<div></div>');
-        wrapper.html(str);
-        return wrapper.text();
     },
 
     addEvents: function () {
@@ -2476,7 +2433,7 @@ var $exeDevice = {
                 if (
                     !file.type ||
                     !file.type.match(
-                        /text\/plain|application\/json|application\/xml|text\/xml/
+                        /text\/plain|application\/xml|text\/xml/
                     )
                 ) {
                     $exeDevice.showMessage(

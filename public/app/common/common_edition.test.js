@@ -161,6 +161,375 @@ describe('common_edition.js', () => {
       expect(globalThis.$exeDevicesEdition.iDevice.common.getIdeviceDescription(null, 'https://example.com')).toBe('');
       expect(globalThis.$exeDevicesEdition.iDevice.common.getIdeviceDescription(42, 'https://example.com')).toBe('');
     });
+
+    describe('removeTags', () => {
+      const removeTags = (html) => globalThis.$exeDevicesEdition.iDevice.common.removeTags(html);
+
+      it('keeps the text of an HTML fragment, nested or with attributes, without its tags', () => {
+        expect(removeTags('<div class="x"><p>Hello <strong>World</strong></p></div>')).toBe('Hello World');
+        expect(removeTags('<a href="http://example.com">Link</a> &amp; more')).toBe('Link & more');
+      });
+
+      it('leaves plain text and an empty string as they are', () => {
+        expect(removeTags('Plain text')).toBe('Plain text');
+        expect(removeTags('')).toBe('');
+      });
+
+      it('reads no text from a missing value, and a number as its digits', () => {
+        expect(removeTags(undefined)).toBe('');
+        expect(removeTags(null)).toBe('');
+        expect(removeTags(5)).toBe('5');
+      });
+
+      // That the image is neither loaded nor its handler run is checked in a real browser, in
+      // quick-questions-moodle-import.spec.ts: happy-dom loads no images.
+      it('keeps the text around an image with a handler', () => {
+        expect(removeTags('<p>Capital<img src="x" onerror="window.ran = true"> of France?</p>')).toBe(
+          'Capital of France?'
+        );
+      });
+
+      it('returns markup written as entities as the text it stands for', () => {
+        // The text of a field shown as plain text, as main returns it: "<p>", not "&lt;p>".
+        expect(removeTags('What does &lt;p&gt; do?')).toBe('What does <p> do?');
+        expect(removeTags('a < b & c')).toBe('a < b & c');
+        expect(removeTags('5 &gt; 3')).toBe('5 > 3');
+      });
+
+      it('returns the content of an element read as text with its tags', () => {
+        // A browser reads textarea, title, xmp, iframe, noembed and noframes the same way too (see
+        // the docstring); happy-dom only style and script.
+        expect(removeTags('<style><b>x</b></style>')).toBe('<b>x</b>');
+        expect(removeTags('<script><b>x</b></script>')).toBe('<b>x</b>');
+      });
+    });
+
+    describe('escapeTags', () => {
+      const { escapeTags, removeTags } = globalThis.$exeDevicesEdition.iDevice.common;
+      const shown = (html) => {
+        const template = document.createElement('template');
+        template.innerHTML = html;
+        return { text: template.content.textContent, elements: template.content.querySelectorAll('*').length };
+      };
+
+      it('writes each "<" that would open a tag as a character reference', () => {
+        expect(escapeTags('What does <p> do?')).toBe('What does &lt;p> do?');
+        expect(escapeTags('</p> <!-- note --> <?xml?>')).toBe('&lt;/p> &lt;!-- note --> &lt;?xml?>');
+      });
+
+      it('leaves any other "<" as it is', () => {
+        expect(escapeTags('a < b & c')).toBe('a < b & c');
+        expect(escapeTags('x<5 and 5 > 3')).toBe('x<5 and 5 > 3');
+      });
+
+      it('writes each "&" that would start a character reference as &amp;', () => {
+        expect(escapeTags('Use &lt;br&gt; here')).toBe('Use &amp;lt;br&amp;gt; here');
+        expect(escapeTags('&#60; &#x3C; &copy 2024')).toBe('&amp;#60; &amp;#x3C; &amp;copy 2024');
+      });
+
+      it('leaves any other "&" as it is', () => {
+        for (const text of ['Tom & Jerry', 'R&D', 'AT&T', '&', '&#', 'Q&A;']) {
+          expect(escapeTags(text)).toBe(text);
+        }
+      });
+
+      it('reads no text from a missing value, and a number as its digits', () => {
+        expect(escapeTags(undefined)).toBe('');
+        expect(escapeTags(null)).toBe('');
+        expect(escapeTags(5)).toBe('5');
+      });
+
+      it('gives text that shows as written in HTML and runs nothing', () => {
+        const image = '<img src="x" onerror="window.ran = true">';
+        expect(shown(escapeTags(removeTags('What does &lt;p&gt; do?')))).toEqual({
+          text: 'What does <p> do?',
+          elements: 0,
+        });
+        expect(shown(escapeTags(removeTags(`Paris ${image.replace(/</g, '&lt;')}`)))).toEqual({
+          text: `Paris ${image}`,
+          elements: 0,
+        });
+        // A reference written as text, as Moodle exports "Use &amp;lt;br&amp;gt;".
+        expect(shown(escapeTags(removeTags('Use &amp;lt;br&amp;gt; here')))).toEqual({
+          text: 'Use &lt;br&gt; here',
+          elements: 0,
+        });
+      });
+
+      it('gives the text back when its result is read with removeTags', () => {
+        // No bare "<5" or "-->": happy-dom, unlike a browser, misreads them.
+        for (const text of ['What does <p> do?', 'a < b & c', '</p> and <b>', '100%', 'Use &lt;br&gt; here', '&copy 2024', 'R&D, Tom & Jerry']) {
+          expect(removeTags(escapeTags(text))).toBe(text);
+        }
+      });
+
+      it('gives the same HTML when a field is imported twice', () => {
+        for (const html of ['What does &lt;p&gt; do?', '&lt;p&gt;Hi&lt;/p&gt;', 'a < b & c', 'Tom &amp; Jerry', '&amp;lt;b&amp;gt;']) {
+          const once = escapeTags(removeTags(html));
+          expect(escapeTags(removeTags(once))).toBe(once);
+        }
+      });
+    });
+
+    describe('protectImportedLatex', () => {
+      const { protectImportedLatex } = globalThis.$exeDevicesEdition.iDevice.common;
+
+      it.each([
+        [null, ''],
+        [undefined, ''],
+        [42, '42'],
+        ['plain & text, 1 < 2', 'plain & text, 1 < 2'],
+        ['\\(x<y\\)', '\\(x&lt;y\\)'],
+        ['\\[x<y\\] $$a<b$$', '\\[x&lt;y\\] $$a&lt;b$$'],
+        ['\\(x<y\\land y>0\\)', '\\(x&lt;y\\land y>0\\)'],
+        ['\\(0<x>1\\)', '\\(0&lt;x>1\\)'],
+        ['\\(a<b c>d\\)', '\\(a&lt;b c>d\\)'],
+        ['\\(x&lt;y &amp; z\\)', '\\(x&lt;y &amp; z\\)'],
+        ['\\begin{align}a&<b\\\\c&<d\\end{align}', '\\begin{align}a&&lt;b\\\\c&&lt;d\\end{align}'],
+        [
+          '\\begin{align}a<b\\begin{align}c<d\\end{align}e<f\\end{align}',
+          '\\begin{align}a&lt;b\\begin{align}c&lt;d\\end{align}e&lt;f\\end{align}',
+        ],
+        ['\\(x<img src=x onerror=alert(1)>y\\)', '\\(x&lt;img src=x onerror=alert(1)>y\\)'],
+        // A formatting tag that opens in a formula and is not closed there compares.
+        ['\\(a<b>c\\)', '\\(a&lt;b>c\\)'],
+        ['\\(x<span>y\\)', '\\(x&lt;span>y\\)'],
+        ['\\(<b>x\\) </b>', '\\(&lt;b>x\\) </b>'],
+        ['\\(<b>x</b><i>y\\)', '\\(<b>x</b>&lt;i>y\\)'],
+      ])('protects only complete TeX text: %s', (input, expected) => {
+        expect(protectImportedLatex(input)).toBe(expected);
+        expect(protectImportedLatex(expected)).toBe(expected);
+      });
+
+      it.each([
+        '\\[a+b=<BR>c\\]',
+        '\\(<SPAN>x</SPAN>\\)',
+        '\\(<span style=color:red>x</span>\\)',
+        '\\(<SpAn title="a > b" style=\'color:red\'>x</SpAn><br />y\\)',
+        '\\(a<!-- \\) ignored -->b\\)',
+        '\\(a<br>b\\)',
+        '\\(a<b>c</b>\\)',
+        '\\(<b><i>x</i></b>\\)',
+      ])('leaves editor formatting as HTML: %s', input => {
+        expect(protectImportedLatex(input)).toBe(input);
+      });
+
+      it.each([
+        '<a href="/help" title="\\(">help</a> \\(x=1\\) after',
+        '<a title=\\(>help</a> \\(x=1\\) after',
+        '<!-- \\( -->help \\(x=1\\) after',
+        '<code>\\(</code> starts a formula; <code>\\)</code> ends it.',
+        '<pre>\\(x<y\\)</pre>',
+        '<textarea>\\(x<y\\)</textarea>',
+        '<SCRIPT>\\(x<y\\)</SCRIPT>',
+        '\\(x <code>sample</code> <a>link</a> \\)',
+        '\\(unfinished <b>format</b>',
+        '<code>\\(unfinished',
+      ])('does not pair delimiters in attributes or across code boundaries: %s', input => {
+        expect(protectImportedLatex(input)).toBe(input);
+      });
+
+      // The browser would read its "<" as a tag and drop the rest of the text.
+      it.each([
+        ['\\[unfinished x<y', '\\[unfinished x&lt;y'],
+        ['\\(a<b', '\\(a&lt;b'],
+        ['\\begin{align}x<y\\end{other}', '\\begin{align}x&lt;y\\end{other}'],
+        ['\\(x<y y goes on <a href="#">link</a>', '\\(x&lt;y y goes on <a href="#">link</a>'],
+        ['\\(x<y <code>sample</code> \\(a<b\\)', '\\(x&lt;y <code>sample</code> \\(a&lt;b\\)'],
+      ])('keeps the text of a formula that is never closed: %s', (input, expected) => {
+        expect(protectImportedLatex(input)).toBe(expected);
+        expect(protectImportedLatex(expected)).toBe(expected);
+      });
+
+      it('resumes protection after code and leaves delimiters inside attributes untouched', () => {
+        expect(protectImportedLatex('<code>\\(x<y\\)</code> \\(a<b\\)')).toBe(
+          '<code>\\(x<y\\)</code> \\(a&lt;b\\)'
+        );
+        expect(protectImportedLatex('\\(a<span title="\\) <tag>">b</span><c\\)')).toBe(
+          '\\(a<span title="\\) <tag>">b</span>&lt;c\\)'
+        );
+      });
+
+      // Outside a formula, a tag, a comment or raw text ends where the
+      // browser ends it, whatever the form of its attributes.
+      it.each([
+        // An unquoted value holding "=", a stray "/", other attribute names.
+        [String.raw`<a href=/x?a=b title="\(">help</a> \(x<y\)`, String.raw`<a href=/x?a=b title="\(">help</a> \(x&lt;y\)`],
+        [String.raw`<a title="\(" / x>help</a> \(x<y\)`, String.raw`<a title="\(" / x>help</a> \(x&lt;y\)`],
+        [String.raw`<a @click="\(" :title='\[' data-x=a=b>help</a> \(x<y\)`, String.raw`<a @click="\(" :title='\[' data-x=a=b>help</a> \(x&lt;y\)`],
+        [String.raw`<a title="\(\)"x=">"/>help</a> \(x<y\)`, String.raw`<a title="\(\)"x=">"/>help</a> \(x&lt;y\)`],
+        [String.raw`<a x =  "\(" >help</a> \(x<y\)`, String.raw`<a x =  "\(" >help</a> \(x&lt;y\)`],
+        // Comments, empty or closed by "--!>".
+        [String.raw`<!--> \(x<y\)`, String.raw`<!--> \(x&lt;y\)`],
+        [String.raw`<!---> \(x<y\)`, String.raw`<!---> \(x&lt;y\)`],
+        [String.raw`<!-- \( --!> \(x<y\)`, String.raw`<!-- \( --!> \(x&lt;y\)`],
+        // What the browser reads as a comment.
+        [String.raw`<?x \(?> <a href="#">link</a> \(y<z\)`, String.raw`<?x \(?> <a href="#">link</a> \(y&lt;z\)`],
+        [String.raw`<!x \(> <a href="#">link</a> \(y<z\)`, String.raw`<!x \(> <a href="#">link</a> \(y&lt;z\)`],
+        [String.raw`</ x \(> <a href="#">link</a> \(y<z\)`, String.raw`</ x \(> <a href="#">link</a> \(y&lt;z\)`],
+        // Raw text ends at its end tag, attributes included.
+        [String.raw`<script>\(</script foo> \(x<y\)`, String.raw`<script>\(</script foo> \(x&lt;y\)`],
+        [String.raw`<textarea>\(</textarea/> \(x<y\)`, String.raw`<textarea>\(</textarea/> \(x&lt;y\)`],
+        // Inside a formula, a "<" is a comparison unless it opens a well-formed
+        // tag, though the browser would read the rest of the text as one.
+        [String.raw`<p>When is \(x<y\) true?</p>`, String.raw`<p>When is \(x&lt;y\) true?</p>`],
+        [String.raw`\(x<y\) <b>bold</b> \(a<b\)`, String.raw`\(x&lt;y\) <b>bold</b> \(a&lt;b\)`],
+        // Outside one, "<y then <b>" is a tag the browser closes.
+        [String.raw`x<y then <b>bold</b> \(a<b\)`, String.raw`x<y then <b>bold</b> \(a&lt;b\)`],
+      ])('reads markup outside a formula as the browser does: %s', (input, expected) => {
+        expect(protectImportedLatex(input)).toBe(expected);
+        expect(protectImportedLatex(expected)).toBe(expected);
+      });
+
+      it.each([
+        // The browser shows nothing after a comment the text ends inside.
+        String.raw`<!-- \( never closed \(x<y\)`,
+        String.raw`<?x \(x<y\)`,
+        // Raw text not closed by its own end tag, and plaintext, which never ends.
+        String.raw`<script>\(</scripts> \(x<y\)`,
+        String.raw`<plaintext>\(x<y\) </plaintext> \(a<b\)`,
+      ])('leaves what the browser never shows as text: %s', input => {
+        expect(protectImportedLatex(input)).toBe(input);
+      });
+
+      // The browser would drop what follows a tag the text ends inside: it is
+      // read as text instead, its formulas included.
+      it.each([
+        [String.raw`<a title="\(x<y\)`, String.raw`&lt;a title="\(x&lt;y\)`],
+        [String.raw`a<b \(x<y\)`, String.raw`a&lt;b \(x&lt;y\)`],
+        ['x<y', 'x&lt;y'],
+        [String.raw`a<b then </b and <!-- c`, String.raw`a&lt;b then &lt;/b and &lt;!-- c`],
+      ])('reads the rest as text after a tag the text ends inside: %s', (input, expected) => {
+        expect(protectImportedLatex(input)).toBe(expected);
+        expect(protectImportedLatex(expected)).toBe(expected);
+      });
+
+      // The browser would read a tag up to the next ">" and drop the text in between.
+      it.each([
+        [String.raw`<p>$x<y$</p>`, String.raw`<p>$x&lt;y$</p>`],
+        [String.raw`<p>x<y\) and <b>bold</b></p>`, String.raw`<p>x&lt;y\) and <b>bold</b></p>`],
+        [String.raw`<p>a<b, c</p>`, String.raw`<p>a&lt;b, c</p>`],
+        // Names elements do have stay markup, Word's "o:p" included.
+        [String.raw`<o:p></o:p><my-tag>x</my-tag>`, String.raw`<o:p></o:p><my-tag>x</my-tag>`],
+      ])('reads as text a "<" before a name no element has: %s', (input, expected) => {
+        expect(protectImportedLatex(input)).toBe(expected);
+        expect(protectImportedLatex(expected)).toBe(expected);
+      });
+
+      it('reads a long tag the text ends inside in linear time', () => {
+        const started = performance.now();
+        for (const input of [
+          `<a ${'x'.repeat(50000)}="`,
+          `<a x=${'a/'.repeat(25000)}`,
+          `<a ${'a '.repeat(25000)}`,
+          '<a '.repeat(20000),
+          `${'\\(<b>'.repeat(10000)}\\)`,
+        ]) {
+          expect(protectImportedLatex(input)).not.toMatch(/^</);
+        }
+        expect(performance.now() - started).toBeLessThan(1000);
+      });
+    });
+
+    describe('sanitizeImportedHtml', () => {
+      const { sanitizeImportedHtml } = globalThis.$exeDevicesEdition.iDevice.common;
+      const handler = '<img src="x" onerror="window.ran = true">';
+
+      afterEach(() => {
+        delete window.SanitizeHtml;
+      });
+
+      it('sanitizes imported HTML as collaborative content is', () => {
+        window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+
+        expect(sanitizeImportedHtml(`<b>H</b><sub>2</sub>O${handler}`)).toBe(`sanitized:<b>H</b><sub>2</sub>O${handler}`);
+      });
+
+      it('keeps text in which nothing opens a tag as it is', () => {
+        const sanitizeCollaborativeHtml = vi.fn(html => `sanitized:${html}`);
+        window.SanitizeHtml = { sanitizeCollaborativeHtml };
+
+        for (const text of ['R&D, Tom & Jerry', '3 < 5', 'Use &lt;br&gt; here', '']) {
+          expect(sanitizeImportedHtml(text)).toBe(text);
+        }
+        expect(sanitizeImportedHtml(null)).toBe('');
+        expect(sanitizeCollaborativeHtml).not.toHaveBeenCalled();
+      });
+
+      it('writes as text a "<" of a formula, a ">" after it included', () => {
+        const sanitizeCollaborativeHtml = vi.fn(html => `sanitized:${html}`);
+        window.SanitizeHtml = { sanitizeCollaborativeHtml };
+
+        expect(sanitizeImportedHtml(String.raw`If \(x<y\), then \(y>x\) and the text goes on`)).toBe(
+          String.raw`If \(x&lt;y\), then \(y>x\) and the text goes on`
+        );
+        expect(sanitizeImportedHtml(String.raw`\(x<y\land y>0\) \(a<b c>d\) \(0<x>1\)`)).toBe(
+          String.raw`\(x&lt;y\land y>0\) \(a&lt;b c>d\) \(0&lt;x>1\)`
+        );
+        expect(sanitizeImportedHtml(String.raw`\[a<b\] $$a<b$$`)).toBe(String.raw`\[a&lt;b\] $$a&lt;b$$`);
+        expect(sanitizeImportedHtml(String.raw`\begin{align}a&<b\\c&<d\end{align}`)).toBe(
+          String.raw`\begin{align}a&&lt;b\\c&&lt;d\end{align}`
+        );
+        // Any other tag in a formula is text to TeX too.
+        expect(sanitizeImportedHtml(String.raw`\(${handler}\)`)).toBe(
+          String.raw`\(&lt;img src="x" onerror="window.ran = true">\)`
+        );
+        expect(sanitizeCollaborativeHtml).not.toHaveBeenCalled();
+      });
+
+      it('leaves the markup an editor leaves in a formula, and the text around it, to the sanitizer', () => {
+        window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+
+        expect(
+          sanitizeImportedHtml(
+            String.raw`<b>Bold</b> \(x<y\) \(a<br>b<br />c\) \(<span style="color: red">x</span><!-- c -->\)`
+          )
+        ).toBe(
+          String.raw`sanitized:<b>Bold</b> \(x&lt;y\) \(a<br>b<br />c\) \(<span style="color: red">x</span><!-- c -->\)`
+        );
+        // A "<" the text ends a tag inside is text, so nothing is left to sanitize.
+        expect(sanitizeImportedHtml('x<y with no formula')).toBe('x&lt;y with no formula');
+        expect(window.SanitizeHtml.sanitizeCollaborativeHtml).toHaveBeenCalledTimes(1);
+      });
+
+      // With the editor's sanitizer itself, it is checked in trueorfalse.test.js: an await
+      // here lets the colour picker timers that init() tests leave behind fire mid-file.
+
+      it('keeps only the text without the sanitizer', () => {
+        expect(sanitizeImportedHtml(`<b>Is it</b> &lt;p&gt;?${handler}`)).toBe('Is it &lt;p>?');
+        expect(sanitizeImportedHtml(String.raw`\(x<y\) <b>bold</b>`)).toBe(String.raw`\(x&lt;y\) bold`);
+        expect(sanitizeImportedHtml(undefined)).toBe('');
+      });
+    });
+
+    describe('readImportedXml', () => {
+      const { readImportedXml } = globalThis.$exeDevicesEdition.iDevice.common;
+      let alert;
+
+      beforeEach(() => {
+        alert = vi.spyOn(eXe.app, 'alert').mockImplementation(() => {});
+      });
+
+      afterEach(() => {
+        alert.mockRestore();
+      });
+
+      it('reads a well-formed file and says nothing', () => {
+        const doc = readImportedXml('<quiz><question type="truefalse"/></quiz>');
+
+        expect(doc.querySelector('question').getAttribute('type')).toBe('truefalse');
+        expect(alert).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['a broken file', '<quiz><question></quiz>'],
+        ['an HTML entity XML does not define', '<quiz><text>a&nbsp;b</text></quiz>'],
+        ['nothing', undefined],
+      ])('returns null for %s and says the format is wrong, where $.parseXML threw', (_kind, xml) => {
+        expect(readImportedXml(xml)).toBeNull();
+        expect(alert).toHaveBeenCalledWith('Sorry, wrong file format');
+      });
+    });
   });
 
   describe('gamification', () => {
@@ -1829,28 +2198,6 @@ describe('common_edition.js', () => {
       const result = globalThis.$exeDevicesEdition.iDevice.gamification.share.validateQuesionsIA(0, lines);
       expect(result).toContain('Word1#Definition1');
       expect(result).not.toContain('Invalid');
-    });
-
-    it('exportGame creates download link', () => {
-      const container = document.createElement('div');
-      container.id = 'test-idevice';
-      document.body.appendChild(container);
-
-      const urlSpy = vi.spyOn(window.URL, 'createObjectURL').mockReturnValue('blob:test');
-      const revokeSpy = vi.spyOn(window.URL, 'revokeObjectURL').mockImplementation(() => {});
-
-      vi.useFakeTimers();
-      globalThis.$exeDevicesEdition.iDevice.gamification.share.exportGame({ data: 'test' }, 'test-idevice', 'TestGame');
-      vi.runAllTimers();
-      vi.useRealTimers();
-
-      urlSpy.mockRestore();
-      revokeSpy.mockRestore();
-    });
-
-    it('exportGame returns false for null data', () => {
-      const result = globalThis.$exeDevicesEdition.iDevice.gamification.share.exportGame(null, 'test', 'name');
-      expect(result).toBe(false);
     });
 
     describe('addEvents', () => {

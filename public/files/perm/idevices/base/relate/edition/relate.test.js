@@ -30,6 +30,91 @@ describe('relate iDevice', () => {
         });
     });
 
+    describe('addCards', () => {
+        beforeEach(() => {
+            $exeDevice.cardsGame = [];
+            vi.spyOn($exeDevice, 'postImportProcessing').mockImplementation(() => {});
+        });
+
+        it('stores imported texts as text, encoded as the form stores them', () => {
+            $exeDevice.addCards([
+                {
+                    eText: 'Paris &lt;img src="x" onerror="window.ran = true"&gt;',
+                    eTextBk: 'Capital %3Cimg%20src%3Dx%3E 100%',
+                },
+            ]);
+
+            expect($exeDevice.cardsGame).toHaveLength(1);
+            const [card] = $exeDevice.cardsGame;
+            // The card shows the image written as entities as the text it was.
+            expect($exeDevice.decodeURIComponentSafe(card.eText)).toBe(
+                'Paris &lt;img src="x" onerror="window.ran = true">'
+            );
+            // A %-encoded tag stays the text it was, and a % no longer breaks the card.
+            expect($exeDevice.decodeURIComponentSafe(card.eTextBk)).toBe('Capital %3Cimg%20src%3Dx%3E 100%');
+        });
+
+        it('leaves out a card whose side was only markup', () => {
+            $exeDevice.addCards([{ eText: '<img src="x" onerror="window.ran = true">', eTextBk: 'Back' }]);
+
+            expect($exeDevice.cardsGame).toHaveLength(0);
+        });
+    });
+
+    describe('formulas in the imports', () => {
+        // happy-dom misreads CDATA; use Moodle's equivalent XML-escaped form here.
+        const xml = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const front = String.raw`\(a<b\)`;
+        const back = String.raw`<p>When is \(x<y\) true?</p>`;
+
+        beforeEach(() => {
+            $exeDevice.cardsGame = [];
+            vi.spyOn($exeDevice, 'postImportProcessing').mockImplementation(() => {});
+        });
+
+        it.each([
+            ['a text file', () => $exeDevice.insertCards([`${front}#${back}`])],
+            [
+                'a Moodle quiz',
+                () =>
+                    $exeDevice.importCuestionaryXML(`<quiz><question type="shortanswer">
+                        <questiontext format="html"><text>${xml(back)}</text></questiontext>
+                        <answer fraction="100"><text>${xml(front)}</text></answer>
+                    </question></quiz>`),
+            ],
+            [
+                'a glossary',
+                () =>
+                    $exeDevice.importGlosary(`<GLOSSARY><INFO><ENTRIES><ENTRY>
+                        <CONCEPT>${xml(front)}</CONCEPT><DEFINITION>${xml(back)}</DEFINITION>
+                    </ENTRY></ENTRIES></INFO></GLOSSARY>`),
+            ],
+        ])('keeps the "<" of the formulas on both sides of a card from %s', (_source, importCards) => {
+            importCards();
+
+            expect(
+                $exeDevice.cardsGame.map(card => [
+                    $exeDevice.decodeURIComponentSafe(card.eText),
+                    $exeDevice.decodeURIComponentSafe(card.eTextBk),
+                ]),
+            ).toEqual([[String.raw`\(a&lt;b\)`, String.raw`When is \(x&lt;y\) true?`]]);
+        });
+    });
+
+    describe('XML files that are not Moodle files', () => {
+        it.each([
+            ['a broken file', '<quiz><question></quiz>'],
+            ['a well-formed file that is neither a quiz nor a glossary', '<rss><channel/></rss>'],
+        ])('says the format is wrong for %s, without throwing', (_kind, xml) => {
+            const alert = vi.spyOn(eXe.app, 'alert').mockImplementation(() => {});
+
+            expect(() => $exeDevice.importMoodle(xml)).not.toThrow();
+
+            expect(alert).toHaveBeenCalledWith('Sorry, wrong file format');
+            alert.mockRestore();
+        });
+    });
+
     describe('edition lifecycle', () => {
         let savedGamification;
         let savedMedia;

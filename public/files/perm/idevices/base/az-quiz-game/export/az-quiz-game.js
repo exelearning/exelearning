@@ -352,7 +352,10 @@ var $azquizgame = {
 
                 const bgColorClass =
                     j % 2 === 0 ? 'rosco-bg-gray-1' : 'rosco-bg-gray-2';
-                let paragraph = `<p class="${className} ${bgColorClass}"><span>${typeText}. ${wordObj.word}</span>: ${wordObj.definition}`;
+                // The word is text, compared and shown as such everywhere
+                // else; here it is written into HTML, so all of it is escaped.
+                const word = $('<span>').text(wordObj.word).html();
+                let paragraph = `<p class="${className} ${bgColorClass}"><span>${typeText}. ${word}</span>: ${wordObj.definition}`;
 
                 if (wordObj.audio) {
                     paragraph += `<img src="${$azquizgame.idevicePath}exequextaudio.svg" class="rosco-audioicon" data-audio="${wordObj.audio}" alt="${mOptions.msgs.msgAudio}" />`;

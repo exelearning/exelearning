@@ -4,7 +4,6 @@
  * Tests pure functions that don't depend on DOM manipulation:
  * - checkQuestions: Validates and parses questions input
  * - clearText: Cleans HTML/CDATA from text
- * - removeTags: Removes HTML tags from string
  */
 
 /* eslint-disable no-undef */
@@ -117,23 +116,83 @@ describe('form iDevice edition', () => {
       const result = $exeDevice.clearText('<p>&amp; &lt; &gt;</p>');
       expect(result).toBe('& < >');
     });
+
+    it('reads markup written as entities as text, for the answers shown as plain text', () => {
+      expect($exeDevice.clearText('What does &lt;p&gt; do?')).toBe('What does <p> do?');
+    });
+
+    it('reads the text with the shared removeTags, which runs nothing', () => {
+      const spy = vi.spyOn(global.$exeDevicesEdition.iDevice.common, 'removeTags');
+      try {
+        $exeDevice.clearText('<p>Hello</p>');
+        expect(spy).toHaveBeenCalledWith('<p>Hello</p>');
+      } finally {
+        spy.mockRestore();
+      }
+    });
   });
 
-  describe('removeTags', () => {
-    it('removes HTML tags using jQuery', () => {
-      expect($exeDevice.removeTags('<p>Hello</p>')).toBe('Hello');
+  describe('imported question texts, shown as HTML', () => {
+    const image = '<img src="x" onerror="window.ran = true">';
+    const asEntities = image.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+    it('writes a Moodle question text for baseText', () => {
+      expect($exeDevice.questionHtml(`Is the sky blue? ${asEntities}`)).toBe(
+        'Is the sky blue? &lt;img src="x" onerror="window.ran = true">'
+      );
+      expect($exeDevice.questionHtml('<p>What does &lt;p&gt; do?</p>')).toBe('What does &lt;p> do?');
     });
 
-    it('handles nested tags', () => {
-      expect($exeDevice.removeTags('<div><span>Test</span></div>')).toBe('Test');
+    it('writes the question of a text line, already read, without reading it again', () => {
+      const line = $exeDevice.clearText('1#What does &lt;p&gt; do?');
+      expect($exeDevice.getTrueFalseQuestion(line).baseText).toBe('<p>What does &lt;p> do?<p>');
     });
 
-    it('handles empty string', () => {
-      expect($exeDevice.removeTags('')).toBe('');
+    it('keeps a Moodle answer as the text it shows', () => {
+      const addQuestions = vi.spyOn($exeDevice, 'addQuestions').mockImplementation(() => {});
+      try {
+        $exeDevice.importCuestionaryXML(`<?xml version="1.0" encoding="UTF-8"?>
+<quiz>
+  <question type="multichoice">
+    <questiontext format="html"><text>Which tag starts a paragraph? ${asEntities.replace(/&/g, '&amp;')}</text></questiontext>
+    <answer fraction="100"><text>&amp;lt;p&amp;gt;</text></answer>
+    <answer fraction="0"><text>&amp;lt;div&amp;gt;</text></answer>
+  </question>
+</quiz>`);
+        const [[questions]] = addQuestions.mock.calls;
+        expect(questions[0].baseText).toBe(
+          '<p>Which tag starts a paragraph? &lt;img src="x" onerror="window.ran = true"><p>'
+        );
+        expect(questions[0].answers).toEqual([
+          [true, '<p>'],
+          [false, '<div>'],
+        ]);
+      } finally {
+        addQuestions.mockRestore();
+      }
     });
 
-    it('handles plain text', () => {
-      expect($exeDevice.removeTags('Plain text')).toBe('Plain text');
+    it('keeps the "<" of the formulas of a Moodle question and its answers, and of a text line', () => {
+      const addQuestions = vi.spyOn($exeDevice, 'addQuestions').mockImplementation(() => {});
+      try {
+        $exeDevice.importCuestionaryXML(String.raw`<quiz><question type="multichoice">
+  <questiontext format="html"><text>&lt;p&gt;When is \(x&lt;y\) true?&lt;/p&gt;</text></questiontext>
+  <answer fraction="100"><text>\(a&lt;b\)</text></answer>
+  <answer fraction="0"><text>Never</text></answer>
+</question></quiz>`);
+        $exeDevice.insertQuestions([String.raw`1#When is \(x<y\) true?`]);
+        const [[[moodle]], [[line]]] = addQuestions.mock.calls;
+
+        expect(moodle.baseText).toBe(String.raw`<p>When is \(x&lt;y\) true?<p>`);
+        // The answers are shown as plain text.
+        expect(moodle.answers).toEqual([
+          [true, String.raw`\(a<b\)`],
+          [false, 'Never'],
+        ]);
+        expect(line.baseText).toBe(String.raw`<p>When is \(x&lt;y\) true?<p>`);
+      } finally {
+        addQuestions.mockRestore();
+      }
     });
   });
 
@@ -275,6 +334,16 @@ describe('form iDevice edition', () => {
       );
 
       expect(savedQuestion.answer).toBe('1');
+    });
+
+    it('loads an imported question for editing as stored, so an escaped tag stays text', () => {
+      renderTrueFalseEditor();
+      const baseText = '&lt;img src="x" onerror="window.ran = true">';
+      $exeDevice.questionsForm = [{ id: 'imported', activityType: 'true-false', baseText, answer: '1' }];
+
+      $exeDevice.setDataFromTrueFalseQuestion({ dataset: { id: 'imported' } });
+
+      expect(document.getElementById('formPreviewTextarea').value).toBe(baseText);
     });
 
     it.each([
@@ -543,6 +612,19 @@ describe('form iDevice edition', () => {
       $exeDevice.updateQuestionsNumber();
       // With 0 questions, totalQuestions = 1 (fallback), so 1/1
       expect($('#frmENumeroPercentaje').text()).toBe('1/1');
+    });
+  });
+
+  describe('importActivity with a binary file', () => {
+    it('says the format is wrong, instead of throwing, and imports nothing', () => {
+      eXe.app.alert = vi.fn();
+      const importText = vi.spyOn($exeDevice, 'importText').mockImplementation(() => {});
+
+      expect(() => $exeDevice.importActivity('0#Text\u0000#A#B', 'text/plain')).not.toThrow();
+
+      expect(eXe.app.alert).toHaveBeenCalledWith('Sorry, wrong file format');
+      expect(importText).not.toHaveBeenCalled();
+      importText.mockRestore();
     });
   });
 
@@ -819,6 +901,16 @@ describe('form iDevice edition', () => {
         vi.advanceTimersByTime(100);
 
         expect(document.querySelector('.small-textarea').value).toBe('Answer A');
+      });
+
+      it('loads an imported question for editing as stored, so an escaped tag stays text', () => {
+        const question = buildSelectionForm();
+        const baseText = '&lt;img src="x" onerror="window.ran = true">';
+        $exeDevice.questionsForm[0].baseText = baseText;
+
+        $exeDevice.setDataFromSelectionQuestion(question);
+
+        expect(document.getElementById('formPreview').value).toBe(baseText);
       });
 
       it('does not fill the form once the edition closed', () => {

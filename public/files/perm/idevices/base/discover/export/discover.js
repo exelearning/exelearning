@@ -540,7 +540,7 @@ var $eXeDescubre = {
             if (!latex) {
                 $eXeDescubre.adjustFontSize($textcontainer);
             } else {
-                $eXeFlipeXeDescubreCards.setFontSizeMath(
+                $eXeDescubre.setFontSizeMath(
                     $textcontainer,
                     instance
                 );

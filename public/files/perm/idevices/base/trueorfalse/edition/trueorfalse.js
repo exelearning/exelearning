@@ -44,13 +44,12 @@ var $exeDevice = {
     },
 
     /**
-     * The question list reaches the editor from two places — the activity's
-     * saved properties and an imported game file — and either can hand back a
-     * missing or non-array value: `transformObject` returns an already-migrated
-     * payload untouched, and an imported file is only checked for `typeGame`.
-     * Every read below assumes an array, so normalize at both boundaries. An
-     * empty list leaves the editor in the same state as a brand-new activity,
-     * which `addEvents` then seeds with one editable question.
+     * The question list reaches the editor from the activity's saved
+     * properties, which can hand back a missing or non-array value:
+     * `transformObject` returns an already-migrated payload untouched. Every
+     * read below assumes an array, so normalize there. An empty list leaves
+     * the editor in the same state as a brand-new activity, which `addEvents`
+     * then seeds with one editable question.
      */
     toQuestionsArray: function (questions) {
         return Array.isArray(questions) ? questions : [];
@@ -651,7 +650,7 @@ var $exeDevice = {
 
     updateQuestionsNumber: function () {
         let percentage = parseInt(
-            $exeDevice.removeTags($('#tofEPercentageQuestions').val())
+            $exeDevicesEdition.iDevice.common.removeTags($('#tofEPercentageQuestions').val())
         );
         if (isNaN(percentage)) return;
 
@@ -662,18 +661,15 @@ var $exeDevice = {
         $('#tofENumeroPercentaje').text(`${num}/${totalQuestions}`);
     },
 
-    removeTags: function (str) {
-        const wrapper = $('<div></div>');
-        wrapper.html(str);
-        return wrapper.text();
-    },
-
     importText: function (content) {
         const lines = content.split('\n');
         $exeDevice.insertQuestions(lines);
     },
 
+    // Imported and generated questions go to rich-text editors, where markup
+    // is live: they are sanitized, keeping their formatting.
     importCuestionaryXML: function (xmlText) {
+        const { sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
         const parser = new DOMParser();
         const xmlDoc = parser.parseFromString(xmlText, 'text/xml');
         if ($(xmlDoc).find('parsererror').length > 0) return false;
@@ -695,31 +691,31 @@ var $exeDevice = {
                 .text()
                 .trim();
 
-            let feedback = '';
-            const fbNode = question.find('feedback > text').first();
-            if (fbNode.length) {
-                feedback = fbNode.text().trim();
-            }
-
             const suggestion = '';
 
+            // The answer marked right (a positive fraction) says whether the
+            // statement is true: Moodle always writes "true" first, so the
+            // first answer says nothing.
             let solution;
-            const ansText = question
-                .find('answer > text')
-                .first()
-                .text()
-                .trim()
-                .toLowerCase();
-            if (ansText === 'true') {
-                solution = 1;
-            } else if (ansText === 'false') {
-                solution = 0;
-            }
+            let rightFeedback = '';
+            question.children('answer').each(function () {
+                const answer = $(this);
+                if (!(parseFloat(answer.attr('fraction')) > 0)) return;
+                const text = answer.children('text').first().text().trim().toLowerCase();
+                if (text === 'true' || text === 'false') {
+                    solution = text === 'true' ? 1 : 0;
+                    rightFeedback = answer.children('feedback').children('text').first().text().trim();
+                }
+            });
+
+            // The feedback of the question, or else that of its right answer.
+            const feedback =
+                question.children('generalfeedback').children('text').first().text().trim() || rightFeedback;
 
             if (typeof solution !== 'undefined' && questionText) {
                 questionsJson.push({
-                    question: questionText,
-                    feedback: feedback,
+                    question: sanitizeImportedHtml(questionText),
+                    feedback: sanitizeImportedHtml(feedback),
                     suggestion: suggestion,
                     solution: solution,
                 });
@@ -733,61 +729,24 @@ var $exeDevice = {
     },
 
     importGame: function (content, filetype) {
-        const game =
-            $exeDevices.iDevice.gamification.helpers.isJsonString(content);
-        if (content && content.includes('\u0000')) {
+        if (!content || content.includes('\u0000')) {
             $exeDevice.showMessage(_('Sorry, wrong file format'));
-            return;
-        } else if (!game && content) {
-            if (filetype.match('text/plain')) {
-                $exeDevice.importText(content);
-            } else if (
-                filetype.match('application/xml') ||
-                filetype.match('text/xml')
-            ) {
-                $exeDevice.importMoodle(content);
-            } else {
-                eXe.app.alert(_('Sorry, wrong file format'));
-            }
-            return;
-        } else if (!game || typeof game.typeGame === 'undefined') {
-            $exeDevice.showMessage(_('Sorry, wrong file format'));
-            return;
-        } else if (game.typeGame === 'TrueOrFalse') {
-            $exeDevice.questionsGame = $exeDevice.toQuestionsArray(
-                game.questionsGame
-            );
-            game.id = $exeDevice.id;
-            $exeDevice.updateFieldGame(game);
-            const eXeGameInstructions = game.eXeGameInstructions || '',
-                eXeIdeviceTextAfter = game.eXeIdeviceTextAfter || '';
-            if (tinymce.get('eXeGameInstructions')) {
-                tinymce
-                    .get('eXeGameInstructions')
-                    .setContent(eXeGameInstructions);
-            }
-            $('#eXeGameInstructions').val(eXeGameInstructions);
-
-            if (tinymce.get('eXeIdeviceTextAfter')) {
-                tinymce
-                    .get('eXeIdeviceTextAfter')
-                    .setContent(eXeIdeviceTextAfter);
-            }
-            $('#eXeIdeviceTextAfter').val(eXeIdeviceTextAfter);
-        } else if (game.typeGame !== 'TrueOrFalse') {
-            $exeDevice.showMessage(_('Sorry, wrong file format'));
-            return;
+        } else if (filetype.match('text/plain')) {
+            $exeDevice.importText(content);
+        } else if (
+            filetype.match('application/xml') ||
+            filetype.match('text/xml')
+        ) {
+            $exeDevice.importMoodle(content);
+        } else {
+            eXe.app.alert(_('Sorry, wrong file format'));
         }
-        $exeDevice.active = 0;
-        $exeDevice.showQuestion($exeDevice.active);
-        $exeDevice.deleteEmptyQuestion();
-        $exeDevice.updateQuestionsNumber();
-        //$('.exe-form-tabs li:first-child a').click();
     },
 
     importMoodle: function (xmlString) {
-        const xmlDoc = $.parseXML(xmlString),
-            $xml = $(xmlDoc);
+        const xmlDoc = $exeDevicesEdition.iDevice.common.readImportedXml(xmlString);
+        if (!xmlDoc) return false;
+        const $xml = $(xmlDoc);
         if ($xml.find('quiz').length > 0) {
             $exeDevice.importCuestionaryXML(xmlString);
         } else {
@@ -798,6 +757,7 @@ var $exeDevice = {
     insertQuestions: function (lines) {
         const lineFormat =
             /^vof#[^\s#].*?#(0|1)#.*?#.*?|[^\s#].*?#(0|1)#.*?#.*?|[01]#[^#]+$/;
+        const { sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
         let questions = [];
         lines.forEach((line) => {
             if (lineFormat.test(line)) {
@@ -820,12 +780,12 @@ var $exeDevice = {
                     ] = parts;
                 }
 
-                p.question = question;
+                p.question = sanitizeImportedHtml(question);
                 p.solution = ['true', '1'].includes(
                     solutionRaw.trim().toLowerCase()
                 );
-                p.suggestion = suggestion;
-                p.feedback = feedback;
+                p.suggestion = sanitizeImportedHtml(suggestion);
+                p.feedback = sanitizeImportedHtml(feedback);
 
                 questions.push(p);
             }
@@ -1016,7 +976,7 @@ var $exeDevice = {
     validateData: function () {
         const questionsRandom = $('#tofEQuestionsRandom').is(':checked'),
             percentageQuestions = parseInt(
-                $exeDevice.removeTags($('#tofEPercentageQuestions').val())
+                $exeDevicesEdition.iDevice.common.removeTags($('#tofEPercentageQuestions').val())
             ),
             isTest = $('#tofEIsTest').is(':checked'),
             id = $exeDevice.id,

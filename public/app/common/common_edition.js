@@ -156,6 +156,283 @@ var $exeDevicesEdition = {
                                     </p>\
                                 <div>\
                         </fieldset>";
+            },
+            /**
+             * The text of an HTML fragment, without its tags. The fragment is
+             * read in a template, which runs nothing: it can come from an
+             * imported file, and parsed in the page its images would load and
+             * their handlers run.
+             *
+             * What is returned is text: markup written as entities
+             * (&lt;p&gt;) comes out as the characters it stands for. A field
+             * shown as plain text can take it as it is; one shown as HTML
+             * needs it through escapeTags first.
+             *
+             * It can hold tags too. The parser reads the content of script,
+             * style, textarea, title, xmp, iframe, noembed and noframes as
+             * text (also noscript in Firefox, and everything after a
+             * plaintext tag), so markup inside them comes back as written,
+             * as it did with the jQuery copies this replaces. Treat the
+             * result as text: never insert it as HTML without escapeTags.
+             *
+             * @param {*} html
+             * @returns {string}
+             */
+            removeTags: function (html) {
+                const template = document.createElement('template');
+                template.innerHTML = html == null ? '' : String(html);
+                return template.content.textContent;
+            },
+            /**
+             * Plain text written for a field shown as HTML, so that it shows
+             * as written and runs nothing. Each "<" that would open a tag
+             * ("<p>", "</p", "<!--") is written as &lt;, and each "&" that
+             * would start a character reference ("&lt;", "&#60;", "&copy")
+             * as &amp;. Any other "<" or "&", as in "3 < 5" or "Tom & Jerry",
+             * is left as it is. Reading the result with removeTags gives the
+             * text back.
+             *
+             * @param {*} text
+             * @returns {string}
+             */
+            escapeTags: function (text) {
+                // Whether the browser would read it as a character: decided by
+                // its own parser, which also knows the references written
+                // without ";" ("&copy"). Only text is parsed here.
+                const decodes = function (reference) {
+                    const template = document.createElement('template');
+                    template.innerHTML = reference;
+                    return template.content.textContent !== reference;
+                };
+                return (text == null ? '' : String(text))
+                    .replace(/&#?[0-9A-Za-z]+;?/g, function (reference) {
+                        return decodes(reference) ? '&amp;' + reference.slice(1) : reference;
+                    })
+                    .replace(/<(?=[A-Za-z\/!?])/g, '&lt;');
+            },
+            /**
+             * Protect TeX comparisons before an import is parsed as HTML.
+             * Inside a formula, each "<" that does not open a well-formed tag
+             * is written as &lt;. Delimiters inside tags, attributes, comments
+             * and code/raw-text elements, found as the browser finds them, are
+             * not math. Editor formatting stays HTML for the sanitizer and the
+             * prerenderers, but a formatting tag that opens inside a formula
+             * counts only if it is closed there: "\(a<b>c\)" compares.
+             * Text the browser would drop is kept as text: a formula that is
+             * never closed keeps its "<", and after a tag the text ends inside
+             * the rest is read as text, its formulas included.
+             * Entities and matrix "&" separators are left untouched.
+             * This is not a sanitizer: callers must still sanitize HTML or
+             * extract its text and escape it for its eventual destination.
+             *
+             * @param {*} html
+             * @returns {string}
+             */
+            protectImportedLatex: function (html) {
+                const text = html == null ? '' : String(html);
+                // Outside a formula, markup is read as the browser's tokenizer
+                // reads it, so that a delimiter in a tag, in any form of
+                // attribute, or in a comment is never taken for TeX. Its
+                // whitespace is tab, line feed, form feed, carriage return and
+                // space only.
+                const comment = /<!--(?:-?>|[\s\S]*?--!?>)/y;
+                const bogusComment = /<(?:!|\?|\/(?![A-Za-z]))[^>]*>/y;
+                const tag = /<\/?([A-Za-z][^\t\n\f\r \/>]*)(?=[\t\n\f\r \/>])(?:[\t\n\f\r \/]|[^\t\n\f\r \/>][^\t\n\f\r \/>=]*(?=[\t\n\f\r \/>=])(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r >"'][^\t\n\f\r >]*(?=[\t\n\f\r >])|(?=>))|(?![\t\n\f\r ]*=)))*>/y;
+                // Inside one, only a well-formed tag is markup: any other "<"
+                // is a comparison, as in "x<y" or "a<b c>d". Read as the
+                // browser reads it, "<y\) true?</p>" would be a tag.
+                const formulaTag = /<\/?([A-Za-z][\w:-]*)(?:\s+[A-Za-z_:][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/y;
+                const formatting = /^<\/?(?:b|i|u|s|em|strong|span|sub|sup|del|ins|mark|small|big|font|br|wbr|p|div)(?:\s+[A-Za-z_:][\w:.-]*\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))*\s*\/?>$/i;
+                const skipped = /^(?:code|pre|script|style|textarea|noscript|title|xmp|iframe|noembed|noframes|plaintext)$/i;
+                const opening = /\\\(|\\\[|\$\$|\\begin\{([^{}]+)\}/y;
+                const output = [];
+                let formula = null;
+                // Set after a tag the text ends inside: the rest is text.
+                let textOnly = false;
+                let i = 0;
+                // A formula keeps two versions of itself: the one it gets if it
+                // is closed, and the one it gets if it is not, which keeps its
+                // markup as the text around it would.
+                const append = function (part, unclosed) {
+                    if (!formula) {
+                        output.push(part);
+                        return;
+                    }
+                    formula.parts.push(part);
+                    formula.unclosed.push(unclosed === undefined ? part : unclosed);
+                };
+                // Where the markup a pattern finds at a position ends. Markup
+                // that the text ends inside runs to its end, as in the browser.
+                const end = function (pattern, at) {
+                    pattern.lastIndex = at;
+                    return pattern.exec(text) ? pattern.lastIndex : text.length;
+                };
+                // A formula closes: a formatting tag opened in it and not
+                // closed there was a comparison, as in "\(a<b>c\)".
+                const closeFormula = function () {
+                    formula.opened.forEach(function (tag) {
+                        formula.parts[tag.part] = tag.text;
+                    });
+                    output.push(formula.parts.join(''));
+                    formula = null;
+                };
+
+                while (i < text.length) {
+                    if (!textOnly && text[i] === '<' && text.startsWith('<!--', i)) {
+                        const stop = end(comment, i);
+                        append(text.slice(i, stop));
+                        i = stop;
+                        continue;
+                    }
+                    let markup = null;
+                    if (!textOnly && text[i] === '<') {
+                        const pattern = formula ? formulaTag : tag;
+                        pattern.lastIndex = i;
+                        markup = pattern.exec(text);
+                    }
+                    // A name no element has, as in "x<y$</p>" or "x<y\)</p>",
+                    // is a comparison: the browser would read a tag up to the
+                    // next ">" and drop the text in between.
+                    if (markup && !formula && !/^[A-Za-z][\w:-]*$/.test(markup[1])) {
+                        output.push('&lt;');
+                        i++;
+                        continue;
+                    }
+                    if (markup) {
+                        const token = markup[0];
+                        if (token[1] !== '/' && skipped.test(markup[1])) {
+                            // A formula cannot span a code/raw-text element:
+                            // the one open is not closed.
+                            if (formula) {
+                                output.push(formula.unclosed.join(''));
+                                formula = null;
+                            }
+                            // It ends at the first "</name" the browser takes
+                            // for its end tag; a plaintext element never ends.
+                            const closingTag = new RegExp('</' + markup[1] + '(?=[\\t\\n\\f\\r />])', 'ig');
+                            closingTag.lastIndex = i + token.length;
+                            const closing = /^plaintext$/i.test(markup[1]) ? null : closingTag.exec(text);
+                            const stop = closing ? end(tag, closing.index) : text.length;
+                            output.push(text.slice(i, stop));
+                            i = stop;
+                            continue;
+                        }
+                        // Inspect an entire tag at once so a delimiter (or
+                        // another "<") in its attributes cannot end a formula.
+                        const escaped = token.replace(/<(?=[A-Za-z\/!?])/g, '&lt;');
+                        if (!formula) {
+                            append(token);
+                        } else if (!formatting.test(token)) {
+                            append(escaped, token);
+                        } else {
+                            // Formatting is markup, but a tag it opens has to
+                            // be closed in the formula: closeFormula decides.
+                            const name = markup[1].toLowerCase();
+                            if (token[1] === '/') {
+                                const opened = formula.opened;
+                                for (let k = opened.length - 1; k >= 0; k--) {
+                                    if (opened[k].name === name) {
+                                        opened.splice(k, 1);
+                                        break;
+                                    }
+                                }
+                            } else if (!/\/>$/.test(token) && !/^(?:br|wbr)$/.test(name)) {
+                                formula.opened.push({ name: name, part: formula.parts.length, text: escaped });
+                            }
+                            append(token);
+                        }
+                        i += token.length;
+                        continue;
+                    }
+                    if (!textOnly && text[i] === '<' && !formula) {
+                        // What the browser reads as a comment: "<!x>", "<?x>",
+                        // "</ x>".
+                        if (/^(?:[!?]|\/(?![A-Za-z]))/.test(text.slice(i + 1, i + 3))) {
+                            const stop = end(bogusComment, i);
+                            output.push(text.slice(i, stop));
+                            i = stop;
+                            continue;
+                        }
+                        // A tag the text ends inside: the browser would drop
+                        // the rest. From here on, the text is read as text.
+                        if (/^\/?[A-Za-z]/.test(text.slice(i + 1, i + 3))) {
+                            textOnly = true;
+                        }
+                    }
+
+                    if (formula) {
+                        if (formula.environment && text.startsWith(formula.open, i)) {
+                            formula.depth++;
+                            append(formula.open);
+                            i += formula.open.length;
+                            continue;
+                        }
+                        if (text.startsWith(formula.close, i)) {
+                            append(formula.close);
+                            i += formula.close.length;
+                            if (--formula.depth === 0) closeFormula();
+                            continue;
+                        }
+                        append(text[i] === '<' && /[A-Za-z\/!?]/.test(text[i + 1] || '') ? '&lt;' : text[i]);
+                    } else {
+                        opening.lastIndex = i;
+                        const start = opening.exec(text);
+                        if (start) {
+                            const close = start[1] ? '\\end{' + start[1] + '}'
+                                : start[0] === '$$' ? '$$' : start[0] === '\\(' ? '\\)' : '\\]';
+                            formula = {
+                                open: start[0],
+                                close: close,
+                                environment: start[1],
+                                depth: 1,
+                                parts: [start[0]],
+                                unclosed: [start[0]],
+                                // Formatting tags opened and not yet closed.
+                                opened: [],
+                            };
+                            i += start[0].length;
+                            continue;
+                        }
+                        output.push(textOnly && text[i] === '<' && /[A-Za-z\/!?]/.test(text[i + 1] || '') ? '&lt;' : text[i]);
+                    }
+                    i++;
+                }
+                // A formula never closed is text: it keeps its "<" and markup.
+                if (formula) output.push(formula.unclosed.join(''));
+                return output.join('');
+            },
+            /**
+             * HTML from an imported file or Create with AI, for an HTML field.
+             * Keep formatting and TeX while removing active content. Without
+             * the sanitizer, return only escaped text. Text that opens no tag
+             * is kept as it is, including its existing entities and bare "&".
+             *
+             * @param {*} html
+             * @returns {string}
+             */
+            sanitizeImportedHtml: function (html) {
+                const text = $exeDevicesEdition.iDevice.common.protectImportedLatex(html);
+                if (!/<[A-Za-z\/!?]/.test(text)) return text;
+                const common = $exeDevicesEdition.iDevice.common;
+                const sanitizer = window.SanitizeHtml && window.SanitizeHtml.sanitizeCollaborativeHtml;
+                if (typeof sanitizer === 'function') return sanitizer(text);
+                return common.escapeTags(common.removeTags(text));
+            },
+            /**
+             * An imported Moodle file read as XML, or null after telling the
+             * author the file cannot be read. $.parseXML throws on XML that is
+             * not well formed, which ended an import with no message.
+             *
+             * @param {*} xmlString
+             * @returns {XMLDocument|null}
+             */
+            readImportedXml: function (xmlString) {
+                const doc = new DOMParser().parseFromString(xmlString == null ? '' : String(xmlString), 'text/xml');
+                if (doc.getElementsByTagName('parsererror').length > 0) {
+                    eXe.app.alert(_('Sorry, wrong file format'));
+                    return null;
+                }
+                return doc;
             }
         },
         // Gamification
@@ -1655,122 +1932,6 @@ var $exeDevicesEdition = {
                     if (lifecycle) lifecycle.setTimeout(release, 100);
                     else setTimeout(release, 100);
                     return true;
-                },
-
-                exportGame: function (dataGame, idevice, name) {
-                    if (!dataGame) return false;
-                    const blob = new Blob([JSON.stringify(dataGame)], {
-                        type: 'text/plain',
-                    });
-                    return $exeDevicesEdition.iDevice.gamification.share.downloadBlob(
-                        blob,
-                        `${_('Activity')}-${name}.json`,
-                        idevice
-                    );
-                },
-                import: {
-
-                    text: function (content, addWords) {
-                        const lines = content.split('\n');
-                        $exeDevicesEdition.iDevice.gamification.share.import.insertWords(lines, wordsgame);
-                    },
-                    insertWords: function (lines, addWords) {
-                        const lineFormat = /^([^#]+)#([^#]+)(#([^#]+))?(#([^#]+))?$/;
-                        let words = [];
-                        lines.forEach((line) => {
-                            if (lineFormat.test(line)) {
-                                const p = $exeDevice.getCuestionDefault();
-                                const parts = line.split('#');
-                                p.word = parts[0];
-                                p.definition = parts[1];
-                                if (p.word && p.definition) {
-                                    words.push(p);
-                                }
-                            }
-
-                        });
-                        $exeDevicesEdition.iDevice.gamification.share.import.addWords(words, wordsgame)
-                    },
-                    moodle: function (xmlString, addWords) {
-                        const xmlDoc = $.parseXML(xmlString),
-                            $xml = $(xmlDoc);
-                        if ($xml.find("GLOSSARY").length > 0) {
-                            $exeDevicesEdition.iDevice.gamification.share.import.glosary(xmlString, wordsgame);
-                        } else if ($xml.find("quiz").length > 0) {
-                            $exeDevicesEdition.iDevice.gamification.share.import.cuestionaryxml(xmlString, wordsgame);
-                        } else {
-                            eXe.app.alert(_('Sorry, wrong file format'));
-                        }
-                    },
-                    cuestionaryxml: function (xmlText, addWords) {
-                        const parser = new DOMParser(),
-                            xmlDoc = parser.parseFromString(xmlText, "text/xml"),
-                            $xml = $(xmlDoc);
-
-                        if ($xml.find("parsererror").length > 0) {
-                            return false;
-                        }
-
-                        const $quiz = $xml.find("quiz").first();
-                        if ($quiz.length === 0) {
-                            return false;
-                        }
-
-                        const words = [];
-                        $quiz.find("question").each(function () {
-                            const $question = $(this),
-                                type = $question.attr('type');
-                            if (type !== 'shortanswer') {
-                                return true;
-                            }
-                            const questionText = $question.find("questiontext").first().text().trim(),
-                                $answers = $question.find("answer");
-                            let word = '',
-                                maxFraction = -1;
-
-                            $answers.each(function () {
-                                const $answer = $(this),
-                                    answerText = $answer.find('text').eq(0).text(),
-                                    currentFraction = parseInt($answer.attr('fraction'), 10);
-                                if (currentFraction > maxFraction) {
-                                    maxFraction = currentFraction;
-                                    word = answerText;
-                                }
-                            });
-                            if (word && questionText) {
-                                let wd = {
-                                    word: $exeDevice.removeTags(word),
-                                    definition: $exeDevice.removeTags(questionText)
-                                }
-                                words.push(wd);
-                            }
-                        });
-                        addWords(words)
-                    },
-                    glosary: function (xmlText, addWords) {
-                        const parser = new DOMParser(),
-                            xmlDoc = parser.parseFromString(xmlText, "text/xml"),
-                            $xml = $(xmlDoc);
-
-                        if ($xml.find("parsererror").length > 0) return false;
-
-                        const $entries = $xml.find("ENTRIES").first();
-                        if ($entries.length === 0) return false;
-
-                        const words = [];
-                        $entries.find("ENTRY").each(function () {
-                            const concept = $(this).find("CONCEPT").text(),
-                                definition = $(this).find("DEFINITION").text().replace(/<[^>]*>/g, '');
-                            if (concept && definition) {
-                                let wd = {
-                                    word: concept,
-                                    definition: definition
-                                }
-                                words.push(wd);
-                            }
-                        });
-                        addWords(words);
-                    },
                 },
             },
             helpers: {

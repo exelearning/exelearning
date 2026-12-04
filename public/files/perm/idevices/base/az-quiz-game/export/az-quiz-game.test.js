@@ -590,6 +590,39 @@ describe('az-quiz-game iDevice export', () => {
       expect(positionPointer).not.toHaveBeenCalled();
     });
   });
+
+  describe('the list of words', () => {
+    const instance = 0;
+
+    afterEach(() => {
+      document.body.innerHTML = '';
+    });
+
+    it('writes each word as text, as the game compares and shows it, and the definition as HTML', () => {
+      // A word with the shape of a rendered formula is text too: an answer holds no formula.
+      const formula =
+        '<span class="exe-math-rendered" data-latex="\\(x\\)"><svg xmlns="http://www.w3.org/2000/svg"></svg></span>';
+      document.body.innerHTML = `<div id="roscoCubierta-${instance}"></div><div id="roscoWords-${instance}"></div>`;
+      $azquizgame.options[instance] = {
+        msgs: { msgStartWith: 'Starts with %1', msgContaint: 'Contains %1' },
+        wordsGame: [
+          { word: 'A<B', definition: '<b>Less</b> than', letter: 'A', type: 0, correct: 1 },
+          { word: 'AT&T', definition: 'A company', letter: 'T', type: 1, correct: 0 },
+          { word: formula, definition: 'A formula', letter: 'X', type: 1, correct: 0 },
+        ],
+      };
+
+      $azquizgame.renderWords(instance, true, 0);
+
+      const items = document.querySelectorAll(`#roscoWords-${instance} p`);
+      expect(items[0].querySelector('span').textContent).toBe('Starts with A. A<B');
+      expect(items[0].querySelector('span b')).toBeNull();
+      expect(items[0].querySelector('b').textContent).toBe('Less');
+      expect(items[1].querySelector('span').textContent).toBe('Contains T. AT&T');
+      expect(items[2].querySelector('span').textContent).toBe(`Contains X. ${formula}`);
+      expect(items[2].querySelector('svg, .exe-math-rendered')).toBeNull();
+    });
+  });
 });
 
 describe('az-quiz-game minimum score notice', () => {

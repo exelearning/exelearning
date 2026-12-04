@@ -460,3 +460,30 @@ describe('identify minimum score text', () => {
     expect(device.ci18n.msgPassScore).toBe('Minimum score needed to pass this activity: %s');
   });
 });
+
+describe('identify text import', () => {
+  const handler = '<img src="x" onerror="window.ran = true">';
+  let device;
+
+  beforeEach(() => {
+    global.$exeDevice = undefined;
+    device = global.loadIdevice(join(__dirname, 'identify.js'));
+    device.questionsGame = [];
+    vi.spyOn(device, 'addWords').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    delete window.SanitizeHtml;
+  });
+
+  it('sanitizes the question and clues of a line, from a file or from Create with AI', () => {
+    window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+
+    device.insertQuestions([`Water#What is H<sub>2</sub>O?${handler}#A liquid${handler}#R&D#Wet`]);
+
+    const [question] = device.questionsGame;
+    expect(question.solution).toBe('Water');
+    expect(question.question).toBe(`sanitized:What is H<sub>2</sub>O?${handler}`);
+    expect(question.clues.slice(0, 3)).toEqual([`sanitized:A liquid${handler}`, 'R&D', 'Wet']);
+  });
+});

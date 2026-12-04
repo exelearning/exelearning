@@ -1335,7 +1335,24 @@ const mockGamificationMath = {
   }),
   hasLatex: vi.fn((text) => text && (text.includes('\\(') || text.includes('$$'))),
   updateLatex: vi.fn(() => {}),
+  ...readCommonMathMethods(),
 };
+
+/**
+ * escapeHtmlButKeepRenderedMath and isRenderedMath, read from common.js rather
+ * than copied: they decide which markup an export writes raw, and the iDevice
+ * tests have to check the real decision. If they move, this throws.
+ */
+function readCommonMathMethods() {
+  const source = readFileSync(join(__vitest_setup_dirname, 'app/common/common.js'), 'utf8');
+  const start = source.indexOf('escapeHtmlButKeepRenderedMath: function (str) {');
+  const end = source.indexOf('updateLatex: function (target, opts) {', start);
+  if (start === -1 || end === -1) {
+    throw new Error('vitest.setup: escapeHtmlButKeepRenderedMath and isRenderedMath not found in common.js');
+  }
+  // eslint-disable-next-line no-new-func
+  return new Function(`return { ${source.slice(start, end)} };`)();
+}
 
 const mockGamificationObservers = {
   debounce: vi.fn((func, wait) => func),
@@ -1401,8 +1418,38 @@ global.$exeDevices = {
   },
 };
 
+/**
+ * Imported-text helpers, read from common_edition.js
+ * rather than copied: the iDevices strip, escape and sanitize imported text
+ * through them when they import, validate or save, and their tests have to
+ * check what the real ones leave. If they move, this throws.
+ */
+function readCommonEditionTextMethods() {
+  const file = 'app/common/common_edition.js';
+  const source = readFileSync(join(__vitest_setup_dirname, file), 'utf8');
+  const methods = ['removeTags', 'escapeTags', 'protectImportedLatex', 'sanitizeImportedHtml', 'readImportedXml'].map(name => {
+    const start = source.indexOf(`${name}: function (`);
+    if (start === -1) {
+      throw new Error(`vitest.setup: ${name} not found in ${file}`);
+    }
+    // The method ends at the brace that closes its body.
+    let depth = 0;
+    for (let i = source.indexOf('{', start); i < source.length; i++) {
+      if (source[i] === '{') depth++;
+      else if (source[i] === '}' && --depth === 0) return source.slice(start, i + 1);
+    }
+    throw new Error(`vitest.setup: the end of ${name} not found in ${file}`);
+  });
+  // eslint-disable-next-line no-new-func
+  return new Function(`return { ${methods.join(',\n')} };`)();
+}
+
+/** $exeDevicesEdition.iDevice.common of public/app/common/common_edition.js. */
+const mockIdeviceCommon = readCommonEditionTextMethods();
+
 global.$exeDevicesEdition = {
   iDevice: {
+    common: mockIdeviceCommon,
     // Wires the form's tab strip. Every iDevice with more than one tab calls
     // it from createForm, so a stub has to exist for those forms to render.
     tabs: {

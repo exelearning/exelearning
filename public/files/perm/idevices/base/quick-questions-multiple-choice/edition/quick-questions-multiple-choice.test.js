@@ -576,53 +576,116 @@ describe('quick-questions-multiple-choice minimum score text', () => {
     });
 });
 
-describe('quick-questions-multiple-choice edition: a rich-text question imported from Quick questions', () => {
-    const helpers = () => global.$exeDevices.iDevice.gamification.helpers;
-    const editionHelpers = () => global.$exeDevicesEdition.iDevice.gamification.helpers;
-    let previousDecode;
-    let previousStopSound;
-    let setContent;
-
-    beforeEach(() => {
+describe('quick-questions-multiple-choice Moodle import', () => {
+    it('writes the question and its options for their HTML fields', () => {
         global.$exeDevice = undefined;
-        buildForm();
-        previousDecode = helpers().decodeStoredText;
-        previousStopSound = editionHelpers().stopSound;
-        editionHelpers().stopSound = vi.fn();
-        // As common.js decodes it: this text is one escape() could have written.
-        helpers().decodeStoredText = vi.fn(text => unescape(text));
-        setContent = vi.fn();
-        vi.spyOn(global.tinyMCE, 'get').mockReturnValue({ setContent, getContent: () => '', hide: vi.fn(), show: vi.fn() });
+        const device = global.loadIdevice(join(__dirname, 'quick-questions-multiple-choice.js'));
+        const addQuestions = vi.spyOn(device, 'addQuestions').mockImplementation(() => {});
+        device.importCuestionaryXML(`<?xml version="1.0" encoding="UTF-8"?>
+<quiz>
+  <question type="multichoice">
+    <questiontext format="html"><text>What does &amp;lt;p&amp;gt; do?</text></questiontext>
+    <answer fraction="100"><text>It starts a &amp;lt;p&amp;gt;</text></answer>
+    <answer fraction="0"><text>Nothing</text></answer>
+  </question>
+</quiz>`);
+        const [[[question]]] = addQuestions.mock.calls;
+
+        // Shown as HTML, each reads as written: "<p>", not a paragraph.
+        expect(question.quextion).toBe('What does &lt;p> do?');
+        expect(question.options.slice(0, 2)).toEqual(['It starts a &lt;p>', 'Nothing']);
     });
 
-    afterEach(() => {
-        helpers().decodeStoredText = previousDecode;
-        editionHelpers().stopSound = previousStopSound;
-        vi.restoreAllMocks();
+    it('keeps the "<" of the formulas of the question and of its options', () => {
         global.$exeDevice = undefined;
-        document.body.innerHTML = '';
+        const device = global.loadIdevice(join(__dirname, 'quick-questions-multiple-choice.js'));
+        const addQuestions = vi.spyOn(device, 'addQuestions').mockImplementation(() => {});
+        device.importCuestionaryXML(String.raw`<quiz><question type="multichoice">
+          <questiontext format="html"><text>&lt;p&gt;When is \(x&lt;y\) true?&lt;/p&gt;</text></questiontext>
+          <answer fraction="100"><text>\(a&lt;b\)</text></answer>
+          <answer fraction="0"><text>Never</text></answer>
+        </question></quiz>`);
+        const [[[question]]] = addQuestions.mock.calls;
+
+        expect(question.quextion).toBe(String.raw`When is \(x&lt;y\) true?`);
+        expect(question.options.slice(0, 2)).toEqual([String.raw`\(a&lt;b\)`, 'Never']);
     });
 
-    it('shows the text decoded once, as Quick questions stored it', () => {
-        const $exeDevice = global.loadIdevice(join(__dirname, 'quick-questions-multiple-choice.js'));
-        // Resetting the rest of the form is not what this is about.
-        vi.spyOn($exeDevice, 'clearQuestion').mockImplementation(() => {});
-        $exeDevice.selectsGame = [];
-        $exeDevice.importQuExt({
-            questionsGame: [
-                {
-                    type: 3,
-                    eText: escape('wiki/AC%2FDC'),
-                    quextion: '¿Qué grupo?',
-                    options: ['AC/DC', 'Queen', '', ''],
-                    numberOptions: 2,
-                    solution: 0,
-                },
-            ],
-        });
-
-        $exeDevice.showQuestion(0);
-
-        expect(setContent).toHaveBeenCalledWith('wiki/AC%2FDC');
+    it.each([
+        [String.raw`When is \(x<y\land y>0\) true?`, String.raw`When is \(x<y\land y>0\) true?`],
+        [String.raw`\[a<b\] and $$c<d$$`, String.raw`\[a<b\] and $$c<d$$`],
+        [String.raw`\begin{align}a&<b\\c&<d\end{align}`, String.raw`\begin{align}a&<b\\c&<d\end{align}`],
+        [String.raw`<b>Given</b> \(x&lt;y\) after`, String.raw`Given \(x<y\) after`],
+    ])('preserves glossary TeX and surrounding text: %s', (definition, expectedText) => {
+        global.$exeDevice = undefined;
+        const device = global.loadIdevice(join(__dirname, 'quick-questions-multiple-choice.js'));
+        const addQuestions = vi.spyOn(device, 'addQuestions').mockImplementation(() => {});
+        // happy-dom misreads CDATA; use Moodle's equivalent XML-escaped form here.
+        const xmlText = definition.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        device.importGlosary(`<GLOSSARY><INFO><ENTRIES><ENTRY>
+          <CONCEPT>WATER</CONCEPT><DEFINITION>${xmlText}</DEFINITION>
+        </ENTRY></ENTRIES></INFO></GLOSSARY>`);
+        const [[[question]]] = addQuestions.mock.calls;
+        const template = document.createElement('template');
+        template.innerHTML = question.quextion;
+        expect(template.content.textContent).toBe(expectedText);
+        expect(template.content.querySelector('*')).toBeNull();
+        expect(question.solutionQuestion).toBe('WATER');
     });
+
+    it('writes the definition of a glossary entry, its question, as text, an unclosed tag included', () => {
+        global.$exeDevice = undefined;
+        const device = global.loadIdevice(join(__dirname, 'quick-questions-multiple-choice.js'));
+        const addQuestions = vi.spyOn(device, 'addQuestions').mockImplementation(() => {});
+        // A pattern that drops complete tags let this one through, and the LaTeX prerenderer
+        // closed it with the markup it writes for the formula.
+        device.importGlosary(`<?xml version="1.0" encoding="UTF-8"?>
+<GLOSSARY><INFO><ENTRIES><ENTRY>
+  <CONCEPT>WATER</CONCEPT>
+  <DEFINITION>&lt;p&gt;H&lt;sub&gt;2&lt;/sub&gt;O &amp;lt;b&amp;gt; &lt;img src=x onerror=alert(1);// \\(x\\)</DEFINITION>
+</ENTRY></ENTRIES></INFO></GLOSSARY>`);
+        const [[[question]]] = addQuestions.mock.calls;
+
+        expect(question.solutionQuestion).toBe('WATER');
+        expect(question.quextion.startsWith('H2O &lt;b> ')).toBe(true);
+        // happy-dom keeps the attributes of the unclosed tag as text; a browser drops them. Neither opens a tag.
+        expect(question.quextion).not.toMatch(/<[A-Za-z/!?]/);
+    });
+});
+
+describe('quick-questions-multiple-choice text import', () => {
+  const handler = '<img src="x" onerror="window.ran = true">';
+  let device;
+  let added;
+
+  beforeEach(() => {
+    global.$exeDevice = undefined;
+    device = global.loadIdevice(join(__dirname, 'quick-questions-multiple-choice.js'));
+    added = [];
+    vi.spyOn(device, 'addQuestions').mockImplementation(questions => added.push(...questions));
+  });
+
+  afterEach(() => {
+    delete window.SanitizeHtml;
+  });
+
+  it('sanitizes the question and options of each line, which also carries Create with AI output', () => {
+    window.SanitizeHtml = { sanitizeCollaborativeHtml: vi.fn(html => `sanitized:${html}`) };
+
+    device.insertQuestions([`A#Is H<sub>2</sub>O water?${handler}#Yes${handler}#No`, `water#What is H<sub>2</sub>O?${handler}`]);
+
+    expect(added[0].quextion).toBe(`sanitized:Is H<sub>2</sub>O water?${handler}`);
+    expect(added[0].options.slice(0, 2)).toEqual([`sanitized:Yes${handler}`, 'No']);
+    expect(added[1].quextion).toBe(`sanitized:What is H<sub>2</sub>O?${handler}`);
+    // The word of a written answer is drawn letter by letter, as text.
+    expect(added[1].solutionQuestion).toBe('water');
+  });
+
+  it('keeps plain text as it is', () => {
+    device.insertQuestions(['B#R&D or Q&A?#R&D#Q&A']);
+
+    expect(added[0].quextion).toBe('R&D or Q&A?');
+    expect(added[0].options.slice(0, 2)).toEqual(['R&D', 'Q&A']);
+    expect(added[0].solution).toBe('B');
+  });
 });
