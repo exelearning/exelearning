@@ -374,6 +374,8 @@ export interface PrintableItem {
 
 /** One activity (one iDevice) converted to printable form. */
 export interface PrintableActivity {
+    /** Trusted, sanitized activity body rendered to SVG/MathML while building a print package. */
+    preRenderedBody?: string;
     /** iDevice type as stored in the document, e.g. 'guess'. */
     ideviceType: string;
     /**
@@ -419,6 +421,20 @@ export interface PrintableActivity {
     /** Author's closing text, as sanitised HTML. */
     textAfter?: string;
 }
+
+/** The two identity-field layouts share one exported exercise, independent of print selection. */
+export interface PreparedPrintActivity {
+    activity: PrintableActivity | null;
+    omissions: [UnsupportedActivity['reason'], number][];
+}
+
+export type PreparedPrintActivities = Record<
+    string,
+    {
+        document: PreparedPrintActivity;
+        worksheet: PreparedPrintActivity;
+    }
+>;
 
 /** Activities found on one page of the project, in document order. */
 export interface PrintablePage {
@@ -489,6 +505,8 @@ export interface WorksheetAdapter {
     readonly ideviceType: string;
     /** Default heading, used when the caller supplies no translated title. */
     readonly defaultTitle: string;
+    /** Whether conversion generates LaTeX that is absent from the stored content. */
+    generatesLatex?(html: string): boolean;
     build(html: string, options: WorksheetAdapterOptions): PrintableActivity | null;
 }
 

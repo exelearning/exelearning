@@ -24,7 +24,7 @@ import {
 import { getWorksheetAdapter } from '../worksheet/adapters/registry';
 import { isInteractiveActivity, isNeverPrintable } from '../worksheet/interactiveActivities';
 import { escapeText } from '../worksheet/sanitizeHtml';
-import type { UnsupportedActivity, WorksheetLabels } from '../worksheet/types';
+import type { PreparedPrintActivities, UnsupportedActivity, WorksheetLabels } from '../worksheet/types';
 import { renderActivityFragment, renderActivityHeading, resolveWorksheetLabels } from '../worksheet/WorksheetRenderer';
 
 /** What the user chose to do with the interactive activities. */
@@ -72,6 +72,8 @@ export interface PrintActivityLabels extends WorksheetLabels {
 }
 
 export interface ApplyActivityModeOptions {
+    /** Formula-bearing exercises prepared when the exported package was built. */
+    preparedActivities?: PreparedPrintActivities;
     labels?: PrintActivityLabels;
     /** Translated activity headings keyed by iDevice type, e.g. `{ guess: 'Adivina' }`. */
     ideviceTitles?: Record<string, string>;
@@ -241,15 +243,18 @@ function convert(
     try {
         // What the adapter had to leave out is collected rather than dropped: the worksheet path
         // reports it, and printing the document should not be the quieter way to lose content.
-        const omissions = new Map<NonNullable<UnsupportedActivity['reason']>, number>();
-        const activity = adapter.build(component.content || '', {
-            properties: component.properties,
-            title: activityTitle(component.type, options),
-            labels: options.labels,
-            random: options.random,
-            ideviceBasePath: options.ideviceBasePath,
-            onOmission: (reason, count = 1) => omissions.set(reason, (omissions.get(reason) ?? 0) + count),
-        });
+        const prepared = options.preparedActivities?.[component.id]?.document;
+        const omissions = new Map<NonNullable<UnsupportedActivity['reason']>, number>(prepared?.omissions);
+        const activity = prepared
+            ? prepared.activity
+            : adapter.build(component.content || '', {
+                  properties: component.properties,
+                  title: activityTitle(component.type, options),
+                  labels: options.labels,
+                  random: options.random,
+                  ideviceBasePath: options.ideviceBasePath,
+                  onOmission: (reason, count = 1) => omissions.set(reason, (omissions.get(reason) ?? 0) + count),
+              });
         // A valid activity may contain only multimedia questions. Keep every reason its adapter
         // reported even when it could build no exercise, rather than calling that data invalid.
         if (!activity) {

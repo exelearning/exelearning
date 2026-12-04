@@ -13,6 +13,7 @@ import type {
     AssetProvider,
     LatexPreRenderResult,
     MermaidPreRenderResult,
+    PageRenderOptions,
 } from '../interfaces';
 import { IdeviceRenderer } from '../renderers/IdeviceRenderer';
 import { PageRenderer } from '../renderers/PageRenderer';
@@ -26,6 +27,7 @@ import { renderMatchingLayoutScript } from '../worksheet/matchingLayout';
 import { captureMolecules, type MoleculeRenderer } from '../worksheet/moleculeCapture';
 import { fetchNavLabels, resolveMaterialIconDataUris } from './BaseExporter';
 import { PRERENDERED_LATEX_CSS } from '../constants';
+import { GlobalFontGenerator } from '../utils/GlobalFontGenerator';
 import {
     applyActivityMode,
     convertedBy,
@@ -63,6 +65,13 @@ const APPENDIX_PRINT_STYLES = `
  * Options for print preview generation
  */
 export interface PrintPreviewOptions {
+    navLabels?: PageRenderOptions['navLabels'];
+    /** Resolve the finished document against an exported package instead of the editor's server. */
+    resolveResourceUrls?: (html: string) => string;
+    /** Export-relative asset paths; shared with the package's normal pages. */
+    assetExportPathMap?: Map<string, string>;
+    /** Material icons already resolved while building the package. */
+    materialIconDataUris?: Map<string, string>;
     /** Base path for versioned URLs (e.g., 'http://localhost:3001') */
     baseUrl?: string;
     /** App version for cache busting */
@@ -211,10 +220,12 @@ export class PrintPreviewExporter {
             // Anything that has to be drawn before it can be printed is drawn first: converting an
             // activity into an exercise is synchronous and has no browser to draw with.
             if (activities && options.captureMolecule) {
+                const isConverted = convertedBy(activities.mode, activities);
                 processedPages = await this.captureDrawings(
                     processedPages,
                     options.captureMolecule,
-                    convertedBy(activities.mode, activities),
+                    (block, component) =>
+                        !activities.preparedActivities?.[component.id] && isConverted(block, component),
                 );
             }
 
@@ -259,12 +270,14 @@ export class PrintPreviewExporter {
 
             // The footer's license, in the project's language, as the exports write it. The
             // renderer's own fallback cannot translate in a browser: it would print the license's
-            // internal key, and "License", in English.
-            let navLabels: Awaited<ReturnType<typeof fetchNavLabels>> | undefined;
-            try {
-                navLabels = await fetchNavLabels(this.resources, meta.language || 'en', meta.license);
-            } catch (error) {
-                console.warn('[PrintPreviewExporter] Could not fetch the translated labels:', error);
+            // internal key, and "License", in English. An exported package brings them translated.
+            let navLabels = options.navLabels;
+            if (!navLabels) {
+                try {
+                    navLabels = await fetchNavLabels(this.resources, meta.language || 'en', meta.license);
+                } catch (error) {
+                    console.warn('[PrintPreviewExporter] Could not fetch the translated labels:', error);
+                }
             }
 
             // Generate the single-page HTML components using PageRenderer
@@ -273,7 +286,9 @@ export class PrintPreviewExporter {
                 projectTitle: meta.title || 'eXeLearning',
                 projectSubtitle: meta.subtitle || '',
                 language: meta.language || 'en',
-                customStyles: meta.customStyles || '',
+                customStyles:
+                    (meta.globalFont ? GlobalFontGenerator.generateCss(meta.globalFont, '') : '') +
+                    (meta.customStyles || ''),
                 usedIdevices,
                 author: meta.author || '',
                 license: meta.license || '',
@@ -284,7 +299,8 @@ export class PrintPreviewExporter {
                 passScore: meta.passScore,
                 passScoreEveryActivity: meta.passScoreEveryActivity,
                 version, // From browser context
-                materialIconDataUris,
+                assetExportPathMap: options.assetExportPathMap,
+                materialIconDataUris: options.materialIconDataUris ?? materialIconDataUris,
                 printContext: { kind: 'document', activities: options.activities?.mode ?? null },
                 themeFiles: themeRootFiles,
             });
@@ -296,7 +312,9 @@ export class PrintPreviewExporter {
             // 2. Patch relative paths (libs/, theme/) to server absolute paths, once the translated
             // strings the export scripts read are in the page itself
             html = await this.inlineTranslatedStrings(html, meta.language || 'en');
-            html = this.patchPathsForServer(html, meta.theme || 'base', usedIdevices, options, themeFiles);
+            if (!options.resolveResourceUrls) {
+                html = this.patchPathsForServer(html, meta.theme || 'base', usedIdevices, options, themeFiles);
+            }
 
             // 2b. Resolve any remaining content/resources or asset:// URLs to blob URLs.
             // Block header custom icons are generated at render time, so they are not covered
@@ -327,7 +345,7 @@ export class PrintPreviewExporter {
             }
             return {
                 success: true,
-                html,
+                html: options.resolveResourceUrls ? options.resolveResourceUrls(html) : html,
                 dispose: () => {
                     assetResolver.dispose();
                     themeFiles?.dispose();
@@ -790,6 +808,8 @@ ${includeActivityStyles ? WORKSHEET_ACTIVITY_STYLES + APPENDIX_PRINT_STYLES : ''
         };
 
         let processed = html;
+
+        processed = processed.replace(/url\(['"]?fonts\//g, `url('${getPath('files/perm/fonts/')}`);
 
         // Path Mappings
         const mappings: Record<string, string> = {
