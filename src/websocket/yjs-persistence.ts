@@ -31,7 +31,7 @@ import {
     saveIncrementalUpdate as yjsSaveIncrementalUpdateDefault,
     loadDocumentWithUpdates as loadDocumentWithUpdatesDefault,
     upsertSnapshot as upsertSnapshotDefault,
-    deleteUpdatesUpToVersion as deleteUpdatesUpToVersionDefault,
+    deleteUpdatesByIds as deleteUpdatesByIdsDefault,
     findSnapshotByProjectId as findSnapshotByProjectIdDefault,
 } from '../db/queries';
 import { db as defaultDb } from '../db/client';
@@ -62,7 +62,7 @@ export interface YjsPersistenceQueries {
     saveIncrementalUpdate: typeof yjsSaveIncrementalUpdateDefault;
     loadDocumentWithUpdates: typeof loadDocumentWithUpdatesDefault;
     upsertSnapshot: typeof upsertSnapshotDefault;
-    deleteUpdatesUpToVersion: typeof deleteUpdatesUpToVersionDefault;
+    deleteUpdatesByIds: typeof deleteUpdatesByIdsDefault;
     findSnapshotByProjectId: typeof findSnapshotByProjectIdDefault;
 }
 
@@ -91,7 +91,7 @@ const defaultQueries: YjsPersistenceQueries = {
     saveIncrementalUpdate: yjsSaveIncrementalUpdateDefault,
     loadDocumentWithUpdates: loadDocumentWithUpdatesDefault,
     upsertSnapshot: upsertSnapshotDefault,
-    deleteUpdatesUpToVersion: deleteUpdatesUpToVersionDefault,
+    deleteUpdatesByIds: deleteUpdatesByIdsDefault,
     findSnapshotByProjectId: findSnapshotByProjectIdDefault,
 };
 
@@ -496,15 +496,22 @@ export async function compactToSnapshot(projectId: number): Promise<void> {
 
         // Encode full state
         const fullState = Y.encodeStateAsUpdate(doc);
-        const newVersion = Date.now().toString();
+        // The snapshot version is the newest version it contains, not the current time: an update stored
+        // while compacting (even in the same millisecond) has a version >= this one, so loaders, which
+        // keep updates with version >= snapshot_version, still apply it (#2841).
+        const newVersion = updates.at(-1)?.version ?? snapshot?.snapshot_version ?? '0';
 
         // Save as snapshot
         await deps.queries.upsertSnapshot(deps.db, projectId, fullState, newVersion);
 
-        // Delete old updates (now included in snapshot)
+        // Delete exactly the updates folded into the snapshot; a version range could also remove an update
+        // stored concurrently in the same millisecond that this compaction never read.
         if (updates.length > 0) {
-            const latestUpdateVersion = updates[updates.length - 1].version;
-            await deps.queries.deleteUpdatesUpToVersion(deps.db, projectId, latestUpdateVersion);
+            await deps.queries.deleteUpdatesByIds(
+                deps.db,
+                projectId,
+                updates.map(u => u.id),
+            );
         }
 
         // Cleanup

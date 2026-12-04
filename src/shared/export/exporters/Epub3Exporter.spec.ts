@@ -2,7 +2,7 @@
  * Epub3Exporter tests
  */
 
-import { describe, it, expect, beforeEach } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import { DOMParser as XmldomDOMParser } from '@xmldom/xmldom';
 import { Epub3Exporter } from './Epub3Exporter';
 import { zipSync, unzipSync, strToU8 } from 'fflate';
@@ -1339,5 +1339,663 @@ describe('htmlToXhtml conversion (H11 corruption fixes)', () => {
 
         expect(parseError).toBeNull();
         expect(doc.getElementsByTagName('html').length).toBe(1);
+    });
+});
+
+describe('Epub3Exporter export pipeline: pre-rendering, fallbacks and optional resources', () => {
+    let document: MockDocument;
+    let resources: MockResourceProvider;
+    let assets: MockAssetProvider;
+    let zip: MockZipProvider;
+    let exporter: Epub3Exporter;
+    let warnSpy: ReturnType<typeof spyOn>;
+    let logSpy: ReturnType<typeof spyOn>;
+
+    beforeEach(() => {
+        document = new MockDocument({}, samplePages);
+        resources = new MockResourceProvider();
+        assets = new MockAssetProvider();
+        zip = new MockZipProvider();
+        exporter = new Epub3Exporter(document, resources, assets, zip);
+        warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+        logSpy = spyOn(console, 'log').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        warnSpy.mockRestore();
+        logSpy.mockRestore();
+    });
+
+    const text = (path: string): string => {
+        const content = zip.files.get(path);
+        expect(content).toBeDefined();
+        return typeof content === 'string' ? content : new TextDecoder().decode(content as Uint8Array);
+    };
+
+    const opf = (): string => text('EPUB/package.opf');
+
+    const manifestItem = (href: string): string | undefined =>
+        opf()
+            .split('\n')
+            .find(line => line.includes(`href="${href}"`));
+
+    const warnings = (): string[] => (warnSpy.mock.calls as unknown[][]).map(call => String(call[0]));
+
+    type CssAccess = { getPreRenderedLatexCss(): string; getPreRenderedMermaidCss(): string };
+    const latexCss = (): string => (exporter as unknown as CssAccess).getPreRenderedLatexCss();
+    const mermaidCss = (): string => (exporter as unknown as CssAccess).getPreRenderedMermaidCss();
+
+    describe('LaTeX and Mermaid pre-rendering', () => {
+        it('uses the pre-rendered XHTML of every hook and appends both pre-render stylesheets', async () => {
+            const result = await exporter.export({
+                preRenderDataGameLatex: async html => ({
+                    html: html.replace('</body>', '<i>datagame</i></body>'),
+                    count: 1,
+                }),
+                preRenderLatex: async html => ({
+                    html: html.replace('</body>', '<i>latex</i></body>'),
+                    hasLatex: true,
+                    latexRendered: true,
+                    count: 2,
+                }),
+                preRenderMermaid: async html => ({
+                    html: html.replace('</body>', '<i>mermaid</i></body>'),
+                    hasMermaid: true,
+                    mermaidRendered: true,
+                    count: 1,
+                }),
+            });
+
+            expect(result.success).toBe(true);
+            for (const page of ['EPUB/index.xhtml', 'EPUB/html/chapter-1.xhtml']) {
+                const xhtml = text(page);
+                expect(xhtml).toContain('<i>datagame</i>');
+                expect(xhtml).toContain('<i>latex</i>');
+                expect(xhtml).toContain('<i>mermaid</i>');
+            }
+            const baseCss = text('EPUB/content/css/base.css');
+            expect(baseCss.startsWith('/* base css */\n')).toBe(true);
+            expect(baseCss).toContain('/* EPUB3 Specific Styles */');
+            expect(baseCss).toContain(latexCss());
+            expect(baseCss.endsWith(mermaidCss())).toBe(true);
+            expect(baseCss).toContain('.exe-mermaid-rendered svg { max-width: 100%; height: auto; }');
+        });
+
+        it('keeps the original XHTML and stylesheet when the hooks render nothing', async () => {
+            const result = await exporter.export({
+                preRenderDataGameLatex: async html => ({ html: `${html}<!--ignored-->`, count: 0 }),
+                preRenderLatex: async html => ({
+                    html: `${html}<!--ignored-->`,
+                    hasLatex: false,
+                    latexRendered: false,
+                    count: 0,
+                }),
+                preRenderMermaid: async html => ({
+                    html: `${html}<!--ignored-->`,
+                    hasMermaid: false,
+                    mermaidRendered: false,
+                    count: 0,
+                }),
+            });
+
+            expect(result.success).toBe(true);
+            expect(text('EPUB/index.xhtml')).not.toContain('<!--ignored-->');
+            const baseCss = text('EPUB/content/css/base.css');
+            expect(baseCss).not.toContain('.exe-mermaid-rendered');
+            expect(baseCss).not.toContain(latexCss());
+        });
+
+        it('marks LaTeX as rendered when only the DataGame hook renders something', async () => {
+            await exporter.export({
+                preRenderDataGameLatex: async html => ({ html, count: 3 }),
+            });
+
+            const baseCss = text('EPUB/content/css/base.css');
+            expect(baseCss).toContain(latexCss());
+            expect(baseCss).not.toContain('.exe-mermaid-rendered');
+        });
+
+        it('skips the LaTeX hooks entirely when MathJax is bundled, but still runs Mermaid', async () => {
+            document = new MockDocument({ addMathJax: true }, samplePages);
+            exporter = new Epub3Exporter(document, resources, assets, zip);
+            const latexCalls: string[] = [];
+            let mermaidCalls = 0;
+
+            const result = await exporter.export({
+                preRenderDataGameLatex: async html => {
+                    latexCalls.push('datagame');
+                    return { html, count: 1 };
+                },
+                preRenderLatex: async html => {
+                    latexCalls.push('latex');
+                    return { html, hasLatex: true, latexRendered: true, count: 1 };
+                },
+                preRenderMermaid: async html => {
+                    mermaidCalls++;
+                    return { html, hasMermaid: false, mermaidRendered: false, count: 0 };
+                },
+            });
+
+            expect(result.success).toBe(true);
+            expect(latexCalls).toEqual([]);
+            expect(mermaidCalls).toBe(samplePages.length);
+            expect(text('EPUB/content/css/base.css')).not.toContain(latexCss());
+        });
+
+        it('silently keeps exporting when any pre-render hook throws', async () => {
+            const result = await exporter.export({
+                preRenderDataGameLatex: async () => {
+                    throw new Error('datagame boom');
+                },
+                preRenderLatex: async () => {
+                    throw new Error('latex boom');
+                },
+                preRenderMermaid: async () => {
+                    throw new Error('mermaid boom');
+                },
+            });
+
+            expect(result.success).toBe(true);
+            expect(text('EPUB/index.xhtml')).toContain('Welcome to the course.');
+            const baseCss = text('EPUB/content/css/base.css');
+            expect(baseCss).not.toContain('.exe-mermaid-rendered');
+            expect(baseCss).not.toContain(latexCss());
+        });
+    });
+
+    describe('missing or failing resources', () => {
+        it('fails the export with a clear error when base.css is unavailable', async () => {
+            resources.fetchContentCss = async () => new Map();
+
+            const result = await exporter.export();
+
+            expect(result).toEqual({ success: false, error: 'Failed to fetch content/css/base.css' });
+        });
+
+        it('reports non-Error throwables as strings', async () => {
+            resources.fetchContentCss = async () => {
+                throw 'css server offline';
+            };
+
+            const result = await exporter.export();
+
+            expect(result).toEqual({ success: false, error: 'css server offline' });
+        });
+
+        it('accepts base.css delivered as a string', async () => {
+            resources.fetchContentCss = async () =>
+                new Map([['content/css/base.css', '/* string base */' as unknown as Uint8Array]]);
+
+            await exporter.export();
+
+            expect(text('EPUB/content/css/base.css').startsWith('/* string base */\n')).toBe(true);
+        });
+
+        it('writes a fallback theme stylesheet and manifest entry when the theme cannot be fetched', async () => {
+            resources.fetchTheme = async () => {
+                throw new Error('theme missing');
+            };
+
+            const result = await exporter.export();
+
+            expect(result.success).toBe(true);
+            expect(text('EPUB/theme/style.css').length).toBeGreaterThan(0);
+            expect(manifestItem('theme/style.css')).toContain('id="theme-css"');
+            expect(manifestItem('theme/style.css')).toContain('media-type="text/css"');
+            // Pages still link the default theme files.
+            expect(text('EPUB/index.xhtml')).toContain('theme/style.css');
+            expect(warnings()).toContain('[Epub3Exporter] Failed to fetch theme: base');
+        });
+
+        it('adds the eXe logo to the package and manifest when available', async () => {
+            resources.fetchExeLogo = async () => new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+
+            await exporter.export();
+
+            expect(zip.files.get('EPUB/content/img/exe_powered_logo.png')).toEqual(
+                new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+            );
+            expect(manifestItem('content/img/exe_powered_logo.png')).toContain('media-type="image/png"');
+        });
+
+        it('exports without the logo when fetching it throws', async () => {
+            resources.fetchExeLogo = async () => {
+                throw new Error('logo offline');
+            };
+
+            const result = await exporter.export();
+
+            expect(result.success).toBe(true);
+            expect(zip.files.has('EPUB/content/img/exe_powered_logo.png')).toBe(false);
+            expect(manifestItem('content/img/exe_powered_logo.png')).toBeUndefined();
+        });
+
+        it('falls back to the base libraries (and transforms them) when the library fetch fails', async () => {
+            resources.fetchLibraryFiles = async () => {
+                throw new Error('library fetch failed');
+            };
+            resources.fetchBaseLibraries = async () =>
+                new Map<string, Uint8Array>([
+                    ['jquery/jquery.min.js', Buffer.from('// jquery')],
+                    ['abcjs/exe_abc_music.js', Buffer.from('var CursorControl = 1;')],
+                    ['libs.dat', Buffer.from('data')],
+                ]);
+
+            const result = await exporter.export();
+
+            expect(result.success).toBe(true);
+            expect(text('EPUB/libs/jquery/jquery.min.js')).toBe('// jquery');
+            expect(text('EPUB/libs/abcjs/exe_abc_music.js')).toContain('window.__exeABCmusicLoaded = true;');
+            expect(manifestItem('libs/jquery/jquery.min.js')).toContain('media-type="application/javascript"');
+            expect(manifestItem('libs/libs.dat')).toContain('media-type="application/octet-stream"');
+            // The guaranteed base-library pass must not register the same files twice.
+            expect(opf().match(/href="libs\/jquery\/jquery\.min\.js"/g)).toHaveLength(1);
+        });
+
+        it('continues without any libraries when both library fetches fail', async () => {
+            resources.fetchLibraryFiles = async () => {
+                throw new Error('library fetch failed');
+            };
+            resources.fetchBaseLibraries = async () => {
+                throw new Error('no base libs');
+            };
+
+            const result = await exporter.export();
+
+            expect(result.success).toBe(true);
+            const libs = zip.getFilePaths().filter(p => p.startsWith('EPUB/libs/'));
+            expect(libs.sort()).toEqual(['EPUB/libs/common_i18n.js', 'EPUB/libs/exe_epub_guards.js']);
+            expect(text('EPUB/libs/exe_epub_guards.js')).toContain('window.__exeEpubGuardsLoaded = true;');
+        });
+
+        it('bundles iDevice resources except HTML templates and test files', async () => {
+            const requested: string[] = [];
+            resources.fetchIdeviceResources = async type => {
+                requested.push(type);
+                return new Map<string, Uint8Array>([
+                    ['text.js', Buffer.from('// runtime')],
+                    ['text.css', Buffer.from('/* css */')],
+                    ['template.html', Buffer.from('<div>{scorm}</div>')],
+                    ['text.test.js', Buffer.from('// test')],
+                    ['text.spec.js', Buffer.from('// spec')],
+                ]);
+            };
+
+            await exporter.export();
+
+            expect(requested.length).toBeGreaterThan(0);
+            const type = requested[0];
+            expect(text(`EPUB/idevices/${type}/text.js`)).toBe('// runtime');
+            expect(manifestItem(`idevices/${type}/text.css`)).toContain('media-type="text/css"');
+            const ideviceFiles = zip.getFilePaths().filter(p => p.startsWith('EPUB/idevices/'));
+            expect(ideviceFiles.some(p => p.endsWith('.html'))).toBe(false);
+            expect(ideviceFiles.some(p => p.endsWith('.test.js') || p.endsWith('.spec.js'))).toBe(false);
+        });
+
+        it('keeps exporting when an iDevice has no extra resources', async () => {
+            resources.fetchIdeviceResources = async () => {
+                throw new Error('no resources');
+            };
+
+            const result = await exporter.export();
+
+            expect(result.success).toBe(true);
+            expect(zip.getFilePaths().some(p => p.startsWith('EPUB/idevices/'))).toBe(false);
+        });
+
+        it('keeps exporting without content.xml when reading it throws', async () => {
+            const failingDocument = new MockDocument({}, samplePages);
+            failingDocument.getContentXml = async () => {
+                throw new Error('content.xml broken');
+            };
+            exporter = new Epub3Exporter(failingDocument, resources, assets, zip);
+
+            const result = await exporter.export();
+
+            expect(result.success).toBe(true);
+            expect(zip.files.has('EPUB/content.xml')).toBe(false);
+            expect(manifestItem('content.xml')).toBeUndefined();
+        });
+
+        it('omits content.xml when the document cannot provide one', async () => {
+            const plainDocument: ExportDocument = {
+                getMetadata: () => ({ title: 'Plain', author: 'A', language: 'en', theme: 'base' }) as ExportMetadata,
+                getNavigation: () => samplePages,
+            };
+            exporter = new Epub3Exporter(plainDocument, resources, assets, zip);
+
+            const result = await exporter.export();
+
+            expect(result.success).toBe(true);
+            expect(zip.files.has('EPUB/content.xml')).toBe(false);
+            expect(opf()).toContain('<dc:title>Plain</dc:title>');
+        });
+    });
+
+    describe('global fonts', () => {
+        it('bundles the font files, injects the font CSS and adds the font body class', async () => {
+            document = new MockDocument({ globalFont: 'opendyslexic' }, samplePages);
+            exporter = new Epub3Exporter(document, resources, assets, zip);
+            const requested: string[] = [];
+            resources.fetchGlobalFontFiles = async name => {
+                requested.push(name);
+                return new Map<string, Uint8Array>([
+                    ['fonts/global/opendyslexic/OpenDyslexic-Regular.woff', Buffer.from('woff')],
+                    ['fonts/global/opendyslexic/LICENSE.txt', Buffer.from('OFL')],
+                ]);
+            };
+
+            const result = await exporter.export();
+
+            expect(result.success).toBe(true);
+            expect(requested).toEqual(['opendyslexic']);
+            expect(text('EPUB/fonts/global/opendyslexic/OpenDyslexic-Regular.woff')).toBe('woff');
+            expect(manifestItem('fonts/global/opendyslexic/OpenDyslexic-Regular.woff')).toContain(
+                'media-type="font/woff"',
+            );
+            expect(manifestItem('fonts/global/opendyslexic/LICENSE.txt')).toContain(
+                'media-type="application/octet-stream"',
+            );
+
+            const index = text('EPUB/index.xhtml');
+            const subPage = text('EPUB/html/chapter-1.xhtml');
+            expect(index).toContain('exe-global-font-opendyslexic');
+            expect(index).toContain('fonts/global/opendyslexic/');
+            expect(index).not.toContain('../fonts/global/opendyslexic/');
+            expect(subPage).toContain('../fonts/global/opendyslexic/');
+        });
+
+        it('still applies the body class when the font is unknown and has no files', async () => {
+            document = new MockDocument({ globalFont: 'no-such-font' }, samplePages);
+            exporter = new Epub3Exporter(document, resources, assets, zip);
+
+            const result = await exporter.export();
+
+            expect(result.success).toBe(true);
+            expect(text('EPUB/index.xhtml')).toContain('exe-global-font-no-such-font');
+            expect(zip.getFilePaths().some(p => p.startsWith('EPUB/fonts/'))).toBe(false);
+        });
+
+        it('ignores font fetch failures', async () => {
+            document = new MockDocument({ globalFont: 'andika' }, samplePages);
+            exporter = new Epub3Exporter(document, resources, assets, zip);
+            resources.fetchGlobalFontFiles = async () => {
+                throw new Error('font server down');
+            };
+
+            const result = await exporter.export();
+
+            expect(result.success).toBe(true);
+            expect(zip.getFilePaths().some(p => p.startsWith('EPUB/fonts/'))).toBe(false);
+            expect(text('EPUB/index.xhtml')).toContain('exe-global-font-andika');
+        });
+
+        it('does not request font files for the default font', async () => {
+            document = new MockDocument({ globalFont: 'default' }, samplePages);
+            exporter = new Epub3Exporter(document, resources, assets, zip);
+            let calls = 0;
+            resources.fetchGlobalFontFiles = async () => {
+                calls++;
+                return null;
+            };
+
+            await exporter.export();
+
+            expect(calls).toBe(0);
+            expect(text('EPUB/index.xhtml')).not.toContain('exe-global-font-');
+        });
+    });
+
+    describe('project assets', () => {
+        const asset = (id: string, filename: string, mime: string): ExportAsset => ({
+            id,
+            filename,
+            originalPath: filename,
+            mime,
+            data: new Uint8Array([1, 2, 3]),
+        });
+
+        it('stores assets under content/resources with a manifest entry and MIME fallback', async () => {
+            const provider = {
+                getAsset: async () => null,
+                getProjectAssets: async () => [],
+                getAllAssets: async () => [
+                    asset('a1', 'photo.png', 'image/png'),
+                    asset('a2', 'notes.xyz', 'application/x-custom'),
+                ],
+            } as unknown as AssetProvider;
+            exporter = new Epub3Exporter(document, resources, provider, zip);
+
+            await exporter.export();
+
+            expect(zip.files.get('EPUB/content/resources/photo.png')).toEqual(new Uint8Array([1, 2, 3]));
+            expect(manifestItem('content/resources/photo.png')).toContain('media-type="image/png"');
+            expect(manifestItem('content/resources/notes.xyz')).toContain('media-type="application/x-custom"');
+        });
+
+        it('skips streamed assets that have no export path', async () => {
+            const provider = {
+                getAsset: async () => null,
+                getProjectAssets: async () => [],
+                getAllAssets: async () => [],
+                listAssetMetadata: async () => [{ id: 'known', filename: 'known.png', mime: 'image/png' }],
+                forEachAsset: async (cb: (a: ExportAsset) => Promise<void>) => {
+                    await cb(asset('known', 'known.png', 'image/png'));
+                    await cb(asset('orphan', 'orphan.png', 'image/png'));
+                    return 2;
+                },
+            } as unknown as AssetProvider;
+            exporter = new Epub3Exporter(document, resources, provider, zip);
+
+            const result = await exporter.export();
+
+            expect(result.success).toBe(true);
+            expect(zip.files.has('EPUB/content/resources/known.png')).toBe(true);
+            expect(zip.getFilePaths().some(p => p.includes('orphan'))).toBe(false);
+            expect(opf()).not.toContain('orphan');
+        });
+
+        it('logs and continues when iterating the assets fails', async () => {
+            const provider = {
+                getAsset: async () => null,
+                getProjectAssets: async () => [],
+                getAllAssets: async () => [],
+                forEachAsset: async () => {
+                    throw new Error('asset store offline');
+                },
+            } as unknown as AssetProvider;
+            exporter = new Epub3Exporter(document, resources, provider, zip);
+
+            const result = await exporter.export();
+
+            expect(result.success).toBe(true);
+            expect(zip.files.has('EPUB/package.opf')).toBe(true);
+            expect(warnings()).toContain('[Epub3Exporter] Failed to add assets:');
+        });
+    });
+
+    describe('manifest identifiers', () => {
+        it('disambiguates theme files whose sanitized ids collide', async () => {
+            resources.fetchTheme = async () =>
+                new Map<string, Uint8Array>([
+                    ['a.css', Buffer.from('/* 1 */')],
+                    ['a+css', Buffer.from('/* 2 */')],
+                    ['a-css', Buffer.from('/* 3 */')],
+                ]);
+
+            await exporter.export();
+
+            expect(manifestItem('theme/a.css')).toContain('id="theme-a-css"');
+            expect(manifestItem('theme/a+css')).toContain('id="theme-a-css-1"');
+            expect(manifestItem('theme/a-css')).toContain('id="theme-a-css-2"');
+            const ids = [...opf().matchAll(/<item id="([^"]+)"/g)].map(m => m[1]);
+            expect(new Set(ids).size).toBe(ids.length);
+        });
+    });
+
+    describe('navigation and XHTML conversion internals', () => {
+        type Internals = {
+            generateNavXhtml(pages: ExportPage[], meta: ExportMetadata, map?: Map<string, string>): string;
+            htmlToXhtml(html: string, lang: string, targets?: Set<string>): string;
+            pageRenderer: { render: (...args: unknown[]) => string };
+        };
+        const internals = (): Internals => exporter as unknown as Internals;
+
+        it('derives nav filenames from page titles when no filename map is given', () => {
+            const nav = internals().generateNavXhtml(samplePages, { title: 'Book', language: 'es' } as ExportMetadata);
+
+            expect(nav).toContain('<a href="index.xhtml">Introduction</a>');
+            expect(nav).toContain('<a href="html/chapter-1.xhtml">Chapter 1</a>');
+            expect(nav).toContain('xml:lang="es"');
+            expect(nav).toContain('<h1>Book</h1>');
+        });
+
+        it('adds the XML declaration, DOCTYPE and XHTML namespace when the rendered page lacks them', () => {
+            const xhtml = internals().htmlToXhtml(
+                '<html lang="fr" xml:lang="fr"><head><title>T</title></head><body><p>x<br>y</p></body></html>',
+                'de',
+            );
+
+            expect(xhtml.startsWith('<?xml version="1.0" encoding="UTF-8"?>')).toBe(true);
+            expect(xhtml).toContain('<!DOCTYPE html>');
+            expect(xhtml).toContain('xmlns="http://www.w3.org/1999/xhtml"');
+            expect(xhtml).toContain('lang="de"');
+            expect(xhtml).not.toContain('lang="fr"');
+            expect(xhtml).toContain('<br/>');
+        });
+
+        it('falls back to regex conversion for unrecoverable markup, scoping link rewrites to internal pages', async () => {
+            const renderer = internals().pageRenderer;
+            const original = renderer.render.bind(renderer);
+            const renderSpy = spyOn(renderer, 'render').mockImplementation((...args: unknown[]) =>
+                original(...args).replace(
+                    '</body>',
+                    '<p class="a" class="b">dup</p>' +
+                        '<img src="pic.png" alt="a > b">' +
+                        '<br/>' +
+                        '<a href="html/chapter-1.html?x=1#top">internal</a>' +
+                        "<a href='https://example.com/chapter-1.html'>external</a>" +
+                        '<a href="notes.html">not a page</a>' +
+                        '<span style="">empty</span>' +
+                        '</body>',
+                ),
+            );
+
+            try {
+                const result = await exporter.export();
+
+                expect(result.success).toBe(true);
+                const xhtml = text('EPUB/index.xhtml');
+                // Fallback path: the duplicate attribute survives (DOM parsing would have failed on it).
+                expect(xhtml).toContain('<p class="a" class="b">dup</p>');
+                expect(xhtml).toContain('<img src="pic.png" alt="a > b" />');
+                expect(xhtml).toContain('<br />');
+                expect(xhtml).toContain('href="html/chapter-1.xhtml?x=1#top"');
+                expect(xhtml).toContain("href='https://example.com/chapter-1.html'");
+                expect(xhtml).toContain('href="notes.html"');
+                expect(xhtml).toContain('<span>empty</span>');
+            } finally {
+                renderSpy.mockRestore();
+            }
+        });
+    });
+
+    describe('library transformations for EPUB readers', () => {
+        const UMD =
+            '!function(e,t){"object"==typeof exports&&"object"==typeof module?module.exports=t():"function"==typeof define&&define.amd?define([],t):"object"==typeof exports?exports.abcjs=t():e.ABCJS=t()}';
+
+        const exportWithLibs = async (libs: Array<[string, string | Uint8Array]>): Promise<void> => {
+            resources.fetchLibraryFiles = async () => new Map(libs as Array<[string, Uint8Array]>);
+            resources.fetchBaseLibraries = async () => new Map();
+            const result = await exporter.export();
+            expect(result.success).toBe(true);
+        };
+
+        it('forces the window.ABCJS binding in abcjs (binary and string input)', async () => {
+            await exportWithLibs([
+                ['abcjs/abcjs-basic-min.js', Buffer.from(`${UMD}(this,(function(){return 1}));`)],
+                ['other\\abcjs-basic-min.js', `${UMD}(this,(function(){return 2}));`],
+            ]);
+
+            const binary = zip.files.get('EPUB/libs/abcjs/abcjs-basic-min.js');
+            expect(binary).toBeInstanceOf(Uint8Array);
+            expect(new TextDecoder().decode(binary as Uint8Array)).toBe(
+                '// EPUB-safe version - forced window.ABCJS binding\n!function(e,t){window.ABCJS=t()}(this,(function(){return 1}));',
+            );
+            const str = zip.files.get('EPUB/libs/other\\abcjs-basic-min.js');
+            expect(typeof str).toBe('string');
+            expect(str).toContain('!function(e,t){window.ABCJS=t()}(this,(function(){return 2}));');
+        });
+
+        it('appends a safety binding to abcjs builds with an unexpected wrapper', async () => {
+            await exportWithLibs([['abcjs/abcjs-basic-min.js', 'var ABCJS = {};']]);
+
+            const code = zip.files.get('EPUB/libs/abcjs/abcjs-basic-min.js') as string;
+            expect(code.startsWith('// EPUB-safe version - fallback binding\nvar ABCJS = {};\n')).toBe(true);
+            expect(code).toContain('window.ABCJS=ABCJS;');
+        });
+
+        it('wraps exe_abc_music.js in a re-execution guard and enriches its error log', async () => {
+            await exportWithLibs([
+                ['abcjs/exe_abc_music.js', Buffer.from('class CursorControl {}\nconsole.warn("Error loading abcjs");')],
+                ['legacy/exe_abc_music.js', 'class CursorControl {}'],
+            ]);
+
+            const binary = zip.files.get('EPUB/libs/abcjs/exe_abc_music.js');
+            expect(binary).toBeInstanceOf(Uint8Array);
+            const code = new TextDecoder().decode(binary as Uint8Array);
+            expect(code).toContain("if (typeof window.__exeABCmusicLoaded !== 'undefined') {");
+            expect(code).toContain('class CursorControl {}');
+            expect(code).toContain('console.warn("Error loading abcjs", error);');
+            const str = zip.files.get('EPUB/libs/legacy/exe_abc_music.js');
+            expect(typeof str).toBe('string');
+            expect(str).toContain('window.__exeABCmusicLoaded = true;');
+        });
+
+        it('patches the exact exe_effects.js accordion handler and link generation', async () => {
+            const original = `h.wrap('<a href="#' + id + '" id="x">');
+        var currentAttrValue = $(this).attr('href');
+
+        // IE7 retrieves link#hash instead of #hash
+        currentAttrValue = currentAttrValue.split("#");
+        currentAttrValue = "#" + currentAttrValue[1];
+        // / IE7
+        rest();`;
+            await exportWithLibs([['exe_effects/exe_effects.js', original]]);
+
+            const code = zip.files.get('EPUB/libs/exe_effects/exe_effects.js') as string;
+            expect(typeof code).toBe('string');
+            expect(code).toContain('// EPUB PATCH: Deduce target from ID because href might be void');
+            expect(code).not.toContain('IE7 retrieves');
+            expect(code).toContain('href="javascript:void(0)"');
+            expect(code).toContain('rest();');
+            expect(warnings().filter(w => w.includes('exe_effects.js'))).toEqual([]);
+        });
+
+        it('replaces only the initialisation line when the IE7 block is missing', async () => {
+            await exportWithLibs([
+                ['exe_effects/exe_effects.js', Buffer.from("var currentAttrValue = $(this).attr('href');\nnext();")],
+            ]);
+
+            const code = new TextDecoder().decode(zip.files.get('EPUB/libs/exe_effects/exe_effects.js') as Uint8Array);
+            expect(code).toContain(
+                'var currentAttrValue = "#" + this.id.replace("-trigger", "").replace(/_/g, "-"); /* EPUB PATCH */',
+            );
+            expect(code).toContain("/* Original: var currentAttrValue = $(this).attr('href'); */");
+            expect(code).toContain('next();');
+            expect(warnings()).toContain('[Epub3Exporter] Could not find exe_effects.js link generation to patch');
+        });
+
+        it('leaves an unrecognised exe_effects.js untouched and warns about both patches', async () => {
+            await exportWithLibs([
+                ['exe_effects/exe_effects.js', 'function unrelated() {}'],
+                ['other/plain.js', 'function plain() {}'],
+            ]);
+
+            expect(zip.files.get('EPUB/libs/exe_effects/exe_effects.js')).toBe('function unrelated() {}');
+            expect(zip.files.get('EPUB/libs/other/plain.js')).toBe('function plain() {}');
+            expect(warnings()).toContain('[Epub3Exporter] Could not find exe_effects.js click handler to patch');
+            expect(warnings()).toContain('[Epub3Exporter] Could not find exe_effects.js link generation to patch');
+        });
     });
 });

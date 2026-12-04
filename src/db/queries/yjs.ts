@@ -450,9 +450,38 @@ export async function deleteUpdatesUpToVersion(
     return Number(result[0]?.numDeletedRows ?? 0);
 }
 
+/** Maximum ids per DELETE ... IN (...) statement in {@link deleteUpdatesByIds}. */
+const DELETE_IDS_CHUNK_SIZE = 500;
+
+/**
+ * Delete specific updates by row id.
+ * Used after compaction so that only the rows folded into the snapshot are
+ * removed: an update stored concurrently (even in the same millisecond as the
+ * last compacted one) is never pruned without having been compacted.
+ */
+export async function deleteUpdatesByIds(db: Kysely<Database>, projectId: number, ids: number[]): Promise<number> {
+    let deleted = 0;
+    // Chunk the IN list to stay well below every dialect's bound-parameter limit.
+    for (let i = 0; i < ids.length; i += DELETE_IDS_CHUNK_SIZE) {
+        const chunk = ids.slice(i, i + DELETE_IDS_CHUNK_SIZE);
+        const result = await db
+            .deleteFrom('yjs_updates')
+            .where('project_id', '=', projectId)
+            .where('id', 'in', chunk)
+            .execute();
+        deleted += Number(result[0]?.numDeletedRows ?? 0);
+    }
+    return deleted;
+}
+
 /**
  * Load document state efficiently using snapshot + incremental updates
- * Returns snapshot data and any updates since the snapshot
+ * Returns snapshot data and any updates since the snapshot.
+ *
+ * Updates whose version EQUALS the snapshot version are included: versions are
+ * millisecond timestamps, so an update stored in the same millisecond as the
+ * snapshot may not be part of it. Re-applying an update that the snapshot
+ * already contains is a no-op in Yjs, so inclusion is always safe (#2841).
  */
 export async function loadDocumentWithUpdates(
     db: Kysely<Database>,
@@ -469,7 +498,7 @@ export async function loadDocumentWithUpdates(
     // Filter updates to only those since snapshot
     const sinceVersion = snapshot?.snapshot_version || '0';
     const sinceVersionNum = parseInt(sinceVersion, 10);
-    const relevantUpdates = updates.filter(u => parseInt(u.version, 10) > sinceVersionNum);
+    const relevantUpdates = updates.filter(u => parseInt(u.version, 10) >= sinceVersionNum);
 
     return {
         snapshot,

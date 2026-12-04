@@ -155,7 +155,7 @@ function createMockQueries(): YjsPersistenceQueries {
             });
             return snapshotRow(projectId, snapshotData, version);
         },
-        deleteUpdatesUpToVersion: async (_db, projectId, _version) => {
+        deleteUpdatesByIds: async (_db, projectId, _ids) => {
             const deleted = mockUpdates.get(projectId)?.length ?? 0;
             mockUpdates.set(projectId, []);
             return deleted;
@@ -668,7 +668,7 @@ describe('Yjs Persistence Service', () => {
                     }),
                     upsertSnapshot: async (_db, projectId, snapshotData, snapshotVersion) =>
                         snapshotRow(projectId, snapshotData, snapshotVersion),
-                    deleteUpdatesUpToVersion: async () => 0,
+                    deleteUpdatesByIds: async () => 0,
                 },
             });
 
@@ -710,7 +710,7 @@ describe('Yjs Persistence Service', () => {
                     }),
                     upsertSnapshot: async (_db, projectId, snapshotData, snapshotVersion) =>
                         snapshotRow(projectId, snapshotData, snapshotVersion),
-                    deleteUpdatesUpToVersion: async () => 0,
+                    deleteUpdatesByIds: async () => 0,
                 },
             });
 
