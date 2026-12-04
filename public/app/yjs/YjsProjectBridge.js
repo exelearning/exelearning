@@ -3364,6 +3364,16 @@ class YjsProjectBridge {
         },
       );
 
+      // Same for SVG <image href> (e.g. the Slide iDevice): html2canvas draws an inline
+      // SVG as an image, and an SVG image never loads external resources
+      htmlString = htmlString.replace(
+        /(<image\s+[^>]*?\b(?:xlink:)?href=["'])([^"']+)(["'][^>]*>)/gi,
+        (match, prefix, src, suffix) => {
+          const dataUri = toDataUri(src);
+          return dataUri ? `${prefix}${dataUri}${suffix}` : match;
+        },
+      );
+
       // Inject CSS to hide navigation chrome — screenshot should show only content
       const hideUiCss = `<style id="screenshot-cleanup">
         #siteNav, .single-page-nav { display: none !important; }
