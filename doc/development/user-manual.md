@@ -103,7 +103,9 @@ tag and attaches to the **same release**:
 If the build or the validation fails, nothing is attached. When the release is promoted from
 pre-release to release, `docs-and-repos.yml` builds the manuals again from the same tag and
 publishes them on the documentation site, at `/manual/<lang>/` and
-`/manual/exelearning-manual-<lang>.elpx`.
+`/manual/exelearning-manual-<lang>.elpx`. The manuals are built in their own job, without secrets;
+if that job fails, the docs and the APT/RPM repositories are still published, but without
+`/manual/`, so fix the manual and run `docs-and-repos.yml` again manually.
 
 ### Correcting a published manual
 
