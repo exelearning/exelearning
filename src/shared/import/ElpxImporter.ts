@@ -1376,9 +1376,11 @@ export class ElpxImporter {
                 flatList.push(pageData);
                 siblingOrder++;
 
-                // Find child pages using ORIGINAL XML ID
+                // Find child pages using ORIGINAL XML ID. A page without one has no
+                // children: matching null would make every root page (itself included)
+                // its child and recurse forever (#2865).
                 const childNavNodes: Element[] = [];
-                for (const childNav of allNavStructures) {
+                for (const childNav of originalPageId ? allNavStructures : []) {
                     const childXmlParentId = this.getParentPageId(childNav);
                     if (childXmlParentId === originalPageId) {
                         childNavNodes.push(childNav);

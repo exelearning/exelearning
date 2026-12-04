@@ -4006,3 +4006,64 @@ ${passScoreProperty}
         expect(await importEveryActivity('')).toBe(false);
     });
 });
+
+describe('ElpxImporter - page without an id (#2865)', () => {
+    const page = (idElement: string, name: string, parent = ''): string => `  <odeNavStructure>
+    ${idElement}
+    <odeParentPageId>${parent}</odeParentPageId>
+    <pageName>${name}</pageName>
+    <odeNavStructureOrder>0</odeNavStructureOrder>
+    <odePagStructures></odePagStructures>
+  </odeNavStructure>`;
+    const contentXml = (pages: string[]): string => `<?xml version="1.0" encoding="UTF-8"?>
+<ode xmlns="http://www.intef.es/xsd/ode" version="2.0">
+<odeProperties><odeProperty><key>pp_title</key><value>No page id</value></odeProperty></odeProperties>
+<odeNavStructures>
+${pages.join('\n')}
+</odeNavStructures>
+</ode>`;
+
+    const importPages = async (pages: string[]) => {
+        const ydoc = new Y.Doc();
+        const importer = new ElpxImporter(ydoc, null, silentLogger);
+        await importer.importFromZipContents({ 'content.xml': new TextEncoder().encode(contentXml(pages)) });
+        const navigation = ydoc
+            .getArray('navigation')
+            .toArray()
+            .map(p => {
+                const map = p as Y.Map<unknown>;
+                return {
+                    id: map.get('id') as string,
+                    name: map.get('pageName') as string,
+                    parentId: map.get('parentId'),
+                };
+            });
+        ydoc.destroy();
+        return navigation;
+    };
+
+    it.each([
+        ['missing', ''],
+        ['empty', '<odePageId></odePageId>'],
+    ])('imports a root page whose odePageId is %s, with a generated id', async (_, idElement) => {
+        const pages = await importPages([
+            page(idElement, 'Anonymous'),
+            page('<odePageId>page-2</odePageId>', 'Second'),
+        ]);
+
+        expect(pages.map(p => p.name).sort()).toEqual(['Anonymous', 'Second']);
+        expect(pages.every(p => !p.parentId)).toBe(true);
+        expect(pages.find(p => p.name === 'Anonymous')?.id).toBeTruthy();
+    });
+
+    it('keeps the children of other pages under their own parent', async () => {
+        const pages = await importPages([
+            page('', 'Anonymous'),
+            page('<odePageId>page-2</odePageId>', 'Parent'),
+            page('<odePageId>page-3</odePageId>', 'Child', 'page-2'),
+        ]);
+
+        expect(pages.find(p => p.name === 'Child')?.parentId).toBe('page-2');
+        expect(pages.find(p => p.name === 'Anonymous')?.parentId).toBeFalsy();
+    });
+});
