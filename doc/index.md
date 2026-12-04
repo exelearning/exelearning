@@ -14,6 +14,7 @@ Use the sections below to jump to what you need.
 
 ## For End Users
 - [Install](install.md)
+- [WebMCP](webmcp.md)
 - [User manual](manual/index.md): how to use eXeLearning, published with every release
   ([en español](manual/index.es.md))
 - [Plugins](plugins/index.md): use eXeLearning inside Moodle, Nextcloud, WordPress, Omeka S and Google Drive
@@ -34,6 +35,7 @@ Use the sections below to jump to what you need.
 - Customization: [Creating a Style](development/styles.md)
 - Version Control: [Branching and PRs](development/version-control.md)
 - Installers: [Installers](development/installers.md)
+- WebMCP: [Browser MCP integration](development/webmcp.md)
 - User manual: [Edit, build and release the manual](development/user-manual.md)
 
 - Embedding: [Embedding the editor in LMS plugins](development/embedding.md)
