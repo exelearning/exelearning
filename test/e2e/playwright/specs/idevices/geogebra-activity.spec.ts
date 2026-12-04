@@ -1,4 +1,4 @@
-import { test, expect } from '../../fixtures/auth.fixture';
+import { test, expect, skipWithoutPreviewRouting } from '../../fixtures/auth.fixture';
 import {
     waitForAppReady,
     gotoWorkarea,
@@ -107,7 +107,8 @@ test.describe('GeoGebra Activity iDevice — display sizing (#2029)', () => {
     test('exposes visible width/height controls and applies them to the preview applet', async ({
         authenticatedPage,
         createProject,
-    }) => {
+    }, testInfo) => {
+        skipWithoutPreviewRouting(test, testInfo);
         const page = authenticatedPage;
 
         // Mock the GeoGebra CDN script for the whole test so preview rendering
@@ -167,7 +168,8 @@ test.describe('GeoGebra Activity iDevice — minimum score notice', () => {
     test('tells the learner a customised minimum score above the applet', async ({
         authenticatedPage,
         createProject,
-    }) => {
+    }, testInfo) => {
+        skipWithoutPreviewRouting(test, testInfo);
         test.setTimeout(120000);
         const page = authenticatedPage;
         await page.route(GEOGEBRA_SCRIPT_PATTERN, async route => {
@@ -205,7 +207,11 @@ test.describe('GeoGebra Activity iDevice — minimum score notice', () => {
 });
 
 test.describe('GeoGebra Activity iDevice — progress report', () => {
-    test('shows the learner their result outside the editor', async ({ authenticatedPage, createProject }) => {
+    test('shows the learner their result outside the editor', async ({
+        authenticatedPage,
+        createProject,
+    }, testInfo) => {
+        skipWithoutPreviewRouting(test, testInfo);
         test.setTimeout(120000);
         const page = authenticatedPage;
         await page.route(GEOGEBRA_SCRIPT_PATTERN, async route => {

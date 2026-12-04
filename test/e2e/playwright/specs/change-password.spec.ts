@@ -1,4 +1,5 @@
-import { test, expect, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { baseTest as test, expect } from '../fixtures/auth.fixture';
 
 /**
  * Self-service password change (issue #2261).

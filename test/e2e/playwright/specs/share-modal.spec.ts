@@ -78,8 +78,8 @@ test.describe('Share Modal', () => {
             createProject,
             browserName,
         }) => {
-            // Skip clipboard content verification on Firefox - it doesn't support clipboard permissions
-            test.skip(browserName === 'firefox', 'Firefox does not support clipboard permissions');
+            // Reading the clipboard back needs a permission only Chromium lets a test grant
+            test.skip(browserName !== 'chromium', 'Only Chromium supports clipboard permissions');
 
             const projectUuid = await createProject(authenticatedPage, 'Copy Link Project');
 
@@ -124,8 +124,8 @@ test.describe('Share Modal', () => {
             await shareModal.waitForOpen();
 
             // Grant clipboard permissions only on Chromium-based browsers
-            // Firefox doesn't support this, but the UI feedback should still work
-            if (browserName !== 'firefox') {
+            // Firefox and WebKit don't support this, but the UI feedback should still work
+            if (browserName === 'chromium') {
                 await authenticatedPage.context().grantPermissions(['clipboard-read', 'clipboard-write']);
             }
 

@@ -21,8 +21,14 @@ import {
  * second iDevice straight after closing the first.
  */
 
-/** Errors that are not related to the edition lifecycle and predate this work. */
-const IGNORED_ERROR = /favicon\.ico|net::ERR|ResizeObserver loop|404 \(Not Found\)/i;
+/**
+ * Errors that are not related to the edition lifecycle and predate this work.
+ *
+ * The last one is WebKit's: it has no Presentation API and reports the `allow-presentation`
+ * token of the preview iframes as an error each time the workarea loads.
+ */
+const IGNORED_ERROR =
+    /favicon\.ico|net::ERR|ResizeObserver loop|404 \(Not Found\)|'allow-presentation' is an invalid sandbox flag/i;
 
 /**
  * Chromium blocks `unload` listeners by default and logs this as a console error.

@@ -1020,6 +1020,12 @@ describe('Constants', () => {
             expect(PRERENDERED_LATEX_CSS).toContain('position: absolute');
         });
 
+        it('should keep the assistive MathML from widening the page', () => {
+            // WebKit sizes <math> by its content whatever `width` says. Left where the formula
+            // ends, it hangs past the right edge and the page scrolls sideways.
+            expect(PRERENDERED_LATEX_CSS).toMatch(/\.exe-math-rendered math \{[^}]*\bleft: 0;/);
+        });
+
         it('should NOT force vertical-align on the wrapper or svg (issue #1919)', () => {
             // Baseline alignment is driven by the SVG's own inline `vertical-align: -X.XXXex`.
             // Forcing `vertical-align: middle` centres the box on the line and breaks the baseline

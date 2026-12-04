@@ -11,7 +11,7 @@ import os from 'os';
  * Detect which projects are being run from command line
  * This allows smart server selection:
  * - --project=static → only static server (port 3002)
- * - --project=chromium/firefox → only dynamic server (port 3001)
+ * - --project=chromium/firefox/webkit → only dynamic server (port 3001)
  * - No --project (run all) → both servers start
  */
 const projectArgs = process.argv.filter(arg => arg.startsWith('--project='));
@@ -19,7 +19,7 @@ const requestedProjects = projectArgs.map(arg => arg.replace('--project=', ''));
 
 const isRunningOnlyStatic = requestedProjects.length > 0 && requestedProjects.every(p => p === 'static');
 const isRunningOnlyDynamic =
-    requestedProjects.length > 0 && requestedProjects.every(p => p === 'chromium' || p === 'firefox');
+    requestedProjects.length > 0 && requestedProjects.every(p => ['chromium', 'firefox', 'webkit'].includes(p));
 const isRunningMixed = !isRunningOnlyStatic && !isRunningOnlyDynamic;
 
 // Set STATIC_MODE env var for test helpers when running static-only tests
@@ -28,7 +28,7 @@ if (isRunningOnlyStatic) {
     process.env.STATIC_MODE = 'true';
 }
 
-// Shared environment for dynamic server (chromium/firefox)
+// Shared environment for dynamic server (chromium/firefox/webkit)
 const dynamicServerEnv = {
     NODE_ENV: 'test',
     DB_PATH: ':memory:',
@@ -60,7 +60,7 @@ const dynamicServerEnv = {
     PROVIDER_ALLOW_PRIVATE_NETWORK: 'true',
 };
 
-// Dynamic server config (used by chromium/firefox projects)
+// Dynamic server config (used by chromium/firefox/webkit projects)
 const dynamicWebServer = process.env.E2E_BASE_URL
     ? undefined
     : {
@@ -86,7 +86,7 @@ const staticWebServer = {
 /**
  * Determine which server(s) to start based on requested projects:
  * - Only static → static server only
- * - Only chromium/firefox → dynamic server only
+ * - Only chromium/firefox/webkit → dynamic server only
  * - Mixed or no project specified → both servers (array)
  */
 function getWebServerConfig() {
@@ -196,10 +196,17 @@ export default defineConfig({
             // project-properties-tabs needs forcedColors emulation, which Playwright only supports in Chromium
             testIgnore: [/.*-static\.spec\.ts/, /project-properties-tabs\.spec\.ts/],
         },
-        // {
-        //     name: 'webkit',
-        //     use: { ...devices['Desktop Safari'] },
-        // },
+        {
+            // The WebKit engine, not Safari: see "Browsers" in doc/development/testing.md.
+            // CI runs the tests tagged @smoke on every pull request and all of them nightly.
+            name: 'webkit',
+            use: {
+                ...devices['Desktop Safari'],
+                baseURL: process.env.E2E_BASE_URL || 'http://localhost:3001',
+            },
+            // project-properties-tabs: forcedColors emulation, as for Firefox
+            testIgnore: [/.*-static\.spec\.ts/, /project-properties-tabs\.spec\.ts/],
+        },
         {
             name: 'static',
             // OIDC requires backend routes (https://github.com/exelearning/exelearning/issues/2377).

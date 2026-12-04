@@ -15,9 +15,22 @@ on:
   # Allow maintainers to trigger extra runs by hand (e.g. to sample for flaky
   # specs, or to exercise the re-run path) without pushing a new commit.
   workflow_dispatch:
+    inputs:
+      webkit:
+        description: WebKit suite to run next to the usual matrix
+        type: choice
+        options:
+          - smoke
+          - full
+        default: smoke
+  # Nightly: the full WebKit suite and nothing else (see the `if` on the `e2e` job).
+  schedule:
+    - cron: '17 2 * * *'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # The nightly run is on `main` too; keep it out of the group of the pushes to
+  # `main`, or each would cancel the other.
+  group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -28,6 +41,8 @@ jobs:
   # the 3 browser jobs rebuilt CSS + bundles independently (3x build); now the
   # build is paid a single time and downloaded by the shards.
   build:
+    # Scheduled runs belong to this repository; a fork with Actions enabled skips them.
+    if: ${{ github.event_name != 'schedule' || github.repository == 'exelearning/exelearning' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -47,7 +62,7 @@ jobs:
       - name: Build all assets once
         run: bun run build:static
 
-      - name: Upload dynamic bundles (chromium/firefox)
+      - name: Upload dynamic bundles (chromium/firefox/webkit)
         uses: actions/upload-artifact@v7
         with:
           name: build-public
@@ -84,6 +99,8 @@ jobs:
 
   e2e:
     needs: build
+    # The nightly run is WebKit only.
+    if: ${{ github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     strategy:
       # Let every shard finish so the merged report is complete; with fail-fast
@@ -163,10 +180,70 @@ jobs:
           path: staged-blob/
           retention-days: 1
 
+  # WebKit runs the tests tagged @smoke next to the matrix above, in one job, and
+  # the whole dynamic suite in four shards nightly or when a manual run asks for it.
+  e2e-webkit:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+          - ${{ (github.event_name == 'schedule' || inputs.webkit == 'full') && 'full' || 'smoke' }}
+        shard: [1, 2, 3, 4]
+        exclude:
+          - { suite: smoke, shard: 2 }
+          - { suite: smoke, shard: 3 }
+          - { suite: smoke, shard: 4 }
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install Dependencies
+        run: bun install
+
+      - name: Download dynamic bundles
+        uses: actions/download-artifact@v8
+        with:
+          name: build-public
+          path: public
+
+      - name: Install Playwright Browsers
+        run: npx playwright install --with-deps webkit
+
+      # The smoke subset is the one job the `exclude` above leaves; the full suite is four shards.
+      - name: E2E Tests (webkit ${{ matrix.suite }} ${{ matrix.shard }})
+        run: >-
+          bun x --bun playwright test --project=webkit
+          ${{ matrix.suite == 'smoke' && '--grep @smoke --shard=1/1' || format('--shard={0}/4', matrix.shard) }}
+          --reporter=blob
+
+      - name: Stage blob report
+        if: always()
+        run: |
+          mkdir -p staged-blob
+          cp blob-report/*.zip "staged-blob/report-webkit-${{ matrix.shard }}.zip"
+
+      - name: Upload blob report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: blob-webkit-${{ matrix.shard }}
+          overwrite: true
+          path: staged-blob/
+          retention-days: 1
+
   merge-report:
-    needs: e2e
+    needs: [e2e, e2e-webkit]
     # Run even if some shards failed so the report still reflects every shard.
-    if: ${{ !cancelled() }}
+    # Not on a fork's scheduled run, where `build` skipped everything.
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || github.repository == 'exelearning/exelearning') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -214,8 +291,9 @@ jobs:
       # (shards consume them, the merge consumes the blobs). Delete them on a
       # fully-green run so only the merged playwright-report is retained.
       #
-      # Only delete when the whole E2E matrix passed. On a failed run the
-      # intermediates must survive so "Re-run failed jobs" works: that feature
+      # Only delete when every shard that ran passed; the nightly run skips the
+      # `e2e` job, which is not a failure. On a failed run the intermediates
+      # must survive so "Re-run failed jobs" works: that feature
       # reuses the already-successful build/shard jobs WITHOUT re-running them, so
       # if their artifacts were deleted the re-run shard can't download
       # build-public and the re-run merge finds no blob-* to merge. A step `if:`
@@ -227,7 +305,7 @@ jobs:
       # raise it), so deleteArtifact 403s there. Never fail the run over it:
       # leftover intermediates expire on their own via retention-days.
       - name: Delete intermediate artifacts
-        if: ${{ needs.e2e.result == 'success' }}
+        if: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
         uses: actions/github-script@v9
         with:
           script: |

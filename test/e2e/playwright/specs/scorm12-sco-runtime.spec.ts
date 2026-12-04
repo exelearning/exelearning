@@ -35,9 +35,8 @@
  * - **`document.visibilityState` is always `'visible'`** for a Playwright
  *   page in every engine, so the visibility test overrides the getter inside
  *   the page while it dispatches the event.
- * - **WebKit is not covered**: this repository configures only the
- *   `chromium`, `firefox` and `static` Playwright projects (the `webkit`
- *   project is commented out in playwright.config.ts).
+ * - **Safari is not covered**: the `webkit` project runs this spec against the
+ *   WebKit engine in the nightly run, which is not the Safari application.
  */
 
 import * as fs from 'fs';

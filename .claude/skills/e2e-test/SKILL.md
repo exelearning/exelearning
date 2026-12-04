@@ -20,7 +20,7 @@ Writing or modifying Playwright E2E tests.
 - `test/e2e/playwright/helpers/` — domain helpers (navigation, editor, file-manager, content, sync, undo-redo)
 - `test/e2e/playwright/fixtures/` — test fixtures (includes `collaboration.fixture` for multi-user)
 - `test/fixtures/` — sample ELP files and XML
-- `playwright.config.ts` — config (chromium/firefox/static projects, port 3001 dynamic / 3002 static)
+- `playwright.config.ts` — config (chromium/firefox/webkit/static projects, port 3001 dynamic / 3002 static)
 
 ## Credentials
 
@@ -85,8 +85,13 @@ expect(projectAfter.status()).toBe(200);
 bun x --bun playwright test --project=chromium test/e2e/playwright/specs/my-test.spec.ts   # Single spec
 make build-static && bun x --bun playwright test --project=static specs/my-test.spec.ts     # Static build
 make test-e2e                                                                          # All E2E
+make test-e2e-webkit-smoke                                                             # WebKit, tests tagged @smoke
+make test-e2e-webkit                                                                   # WebKit, every dynamic spec
 make fix                                                                               # Lint
 ```
+
+CI runs chromium, firefox and static in full on every pull request, WebKit only for the tests tagged
+`@smoke`, and the whole WebKit suite nightly. See the Browsers section of `doc/development/testing.md`.
 
 ## Gotchas
 
@@ -96,6 +101,9 @@ make fix                                                                        
 - **Validate UI state AND system state** — don't just check what the user sees. Also verify Yjs metadata, API responses, and database state where relevant.
 - **Collaboration tests need `collaboration.fixture`** — and must use `skipInStaticMode` since static mode has no server.
 - **Library loading must work** — tests should NOT accept 404 errors. All MathJax/library resources must resolve correctly.
+- **Take `test` from `fixtures/auth.fixture.ts`** — or `baseTest` from the same file when the spec logs in on its own. WebKit withholds the server's `Secure` session cookie over http; the fixture handles that, `@playwright/test`'s own `test` does not.
+- **`@smoke` is a pull request check** — tag a test (`{ tag: '@smoke' }`) only for a journey the subset lacks. Everything else meets WebKit in the nightly run.
+- **A screenshot does not prove an element is on screen** — WebKit takes it without the compositor. For a floating element that leaves its container, use `expectFullyComposited(locator)` from `helpers/composited-paint.ts`.
 
 ### Debugging Failures
 

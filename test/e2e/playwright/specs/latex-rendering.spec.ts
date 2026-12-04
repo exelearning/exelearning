@@ -441,6 +441,47 @@ test.describe('LaTeX Rendering', () => {
             expect(rendered[2].glyphs).toBe('𝑃(𝐴∣𝐵)=1');
         });
 
+        test('does not widen the page with the hidden MathML of a formula', async ({
+            authenticatedPage,
+            createProject,
+        }) => {
+            const page = authenticatedPage;
+
+            const projectUuid = await createProject(page, 'LaTeX Hidden MathML Test');
+            await gotoWorkarea(page, projectUuid);
+            await waitForAppReady(page);
+
+            // The MathML kept for screen readers sits after the SVG, out of sight. WebKit sizes a
+            // <math> element by its content whatever `width` says, so at the end of a line the
+            // formula's whole width hung past the right edge and the page scrolled sideways.
+            // Written straight into the document: the text editor has a second field, hidden in
+            // the page, and a formula that lands there would prove nothing.
+            await page.evaluate(() => {
+                const binding = (window as any).eXeLearning.app.project._yjsBridge.structureBinding;
+                const parent = binding.getPages()[0];
+                binding.createComponent(parent.id, binding.createBlock(parent.id, 'Text'), 'text', {
+                    htmlContent:
+                        '<div class="exe-text"><p style="text-align: right">Ends the line: ' +
+                        '\\(a^2 + b^2 + c^2 + d^2 = x^2 + y^2 + z^2\\)</p></div>',
+                });
+            });
+
+            await waitForPreviewContent(page);
+            const formula = getPreviewFrame(page).locator('.exe-math-rendered').first();
+            await expect(formula.locator('svg')).toBeVisible({ timeout: 15000 });
+
+            const layout = await formula.evaluate(span => {
+                const scroller = document.scrollingElement!;
+                return {
+                    gapToTheEdge: Math.round(scroller.clientWidth - span.getBoundingClientRect().right),
+                    sideways: scroller.scrollWidth - scroller.clientWidth,
+                };
+            });
+
+            expect(layout.gapToTheEdge, 'the formula no longer ends the line').toBeLessThan(120);
+            expect(layout.sideways).toBeLessThanOrEqual(0);
+        });
+
         test('should not have rendering errors in preview', async ({ authenticatedPage, createProject }) => {
             const page = authenticatedPage;
 

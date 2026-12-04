@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { baseTest as test, expect } from '../fixtures/auth.fixture';
 
 /**
  * The public read-only link feature is switched on or off for the whole site from

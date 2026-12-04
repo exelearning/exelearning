@@ -6,6 +6,7 @@ test.describe('Tooltip visibility (#2335)', () => {
         test(`cancels delayed tooltips after ${mode} changes and still supports keyboard focus`, async ({
             authenticatedPage: page,
             createProject,
+            browserName,
         }) => {
             const projectId = await createProject(page, 'Tooltip visibility');
             await gotoWorkarea(page, projectId);
@@ -52,7 +53,8 @@ test.describe('Tooltip visibility (#2335)', () => {
             await expect(page.getByRole('tooltip')).toHaveText('Tooltip regression');
             await expect(trigger).toHaveAttribute('aria-describedby', /tooltip/);
             // Keep Tab inside the document: Firefox can retain focus on its last control.
-            await trigger.press('Tab');
+            // WebKit on macOS behaves as Safari does: Tab stops at text fields, Option+Tab at buttons.
+            await trigger.press(browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
             await expect(page.locator('#tooltip-test-next')).toBeFocused();
             await page.clock.runFor(200);
             await expect(page.locator('.tooltip.show')).toHaveCount(0);
