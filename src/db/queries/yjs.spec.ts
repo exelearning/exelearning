@@ -2,10 +2,11 @@
  * Tests for Yjs Storage Queries
  * Uses real in-memory SQLite database with dependency injection (no mocks)
  */
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'bun:test';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'bun:test';
 import { createTestDb, cleanTestDb, destroyTestDb, seedTestUser, seedTestProject } from '../../../test/helpers/test-db';
 import type { Kysely } from 'kysely';
 import type { Database } from '../types';
+import { resetDialectCache } from '../helpers';
 import {
     // Snapshots
     findSnapshotByProjectId,
@@ -1242,6 +1243,300 @@ describe('Yjs Queries', () => {
                 expect(latest).toBeDefined();
                 expect(latest?.description).toBe('Only version');
             });
+        });
+    });
+});
+
+// ============================================================================
+// DIALECT-SPECIFIC PATHS (MySQL has no RETURNING; versions are cast per dialect)
+// ============================================================================
+
+type CompiledQuery = { sql: string; parameters: readonly unknown[] };
+
+/**
+ * A Kysely that compiles with the given dialect's compiler and records every
+ * query instead of talking to a server. `respond` answers each query in order.
+ */
+async function recordingDb(dialect: 'mysql' | 'postgres', respond: (query: CompiledQuery) => unknown[] = () => []) {
+    const kysely = await import('kysely');
+    const executed: CompiledQuery[] = [];
+    const recorded = new kysely.Kysely<Database>({
+        dialect: {
+            createAdapter: () => (dialect === 'mysql' ? new kysely.MysqlAdapter() : new kysely.PostgresAdapter()),
+            createDriver: () => ({
+                init: async () => {},
+                acquireConnection: async () => ({
+                    executeQuery: async <R>(cq: CompiledQuery) => {
+                        executed.push({ sql: cq.sql, parameters: cq.parameters });
+                        const rows = respond(cq) as R[];
+                        return cq.sql.startsWith('insert') ? { rows, insertId: 1n, numAffectedRows: 1n } : { rows };
+                    },
+                    streamQuery: () => {
+                        throw new Error('not used');
+                    },
+                }),
+                beginTransaction: async () => {
+                    executed.push({ sql: 'BEGIN', parameters: [] });
+                },
+                commitTransaction: async () => {
+                    executed.push({ sql: 'COMMIT', parameters: [] });
+                },
+                rollbackTransaction: async () => {
+                    executed.push({ sql: 'ROLLBACK', parameters: [] });
+                },
+                releaseConnection: async () => {},
+                destroy: async () => {},
+            }),
+            createIntrospector: d =>
+                dialect === 'mysql' ? new kysely.MysqlIntrospector(d) : new kysely.PostgresIntrospector(d),
+            createQueryCompiler: () =>
+                dialect === 'mysql' ? new kysely.MysqlQueryCompiler() : new kysely.PostgresQueryCompiler(),
+        },
+    });
+    return { recorded, executed };
+}
+
+describe('Yjs Queries - dialect-specific paths', () => {
+    const originalDriver = process.env.DB_DRIVER;
+
+    function useDriver(driver: 'mysql' | 'postgres') {
+        process.env.DB_DRIVER = driver;
+        resetDialectCache();
+    }
+
+    afterEach(() => {
+        if (originalDriver === undefined) delete process.env.DB_DRIVER;
+        else process.env.DB_DRIVER = originalDriver;
+        resetDialectCache();
+    });
+
+    describe('version casts', () => {
+        it('casts the varchar version to SIGNED on MySQL', async () => {
+            useDriver('mysql');
+            const { recorded, executed } = await recordingDb('mysql', () => [{ maxVersion: 1700000000123 }]);
+
+            await findUpdatesByProjectId(recorded, 7);
+            await findUpdatesSince(recorded, 7, '1700000000000');
+            const latest = await getLatestVersion(recorded, 7);
+
+            expect(latest).toBe('1700000000123');
+            expect(executed.map(q => q.sql)).toEqual([
+                'select * from `yjs_updates` where `project_id` = ? order by CAST(version AS SIGNED) asc',
+                'select * from `yjs_updates` where `project_id` = ? and CAST(version AS SIGNED) > ? order by CAST(version AS SIGNED) asc',
+                'select MAX(CAST(version AS SIGNED)) as `maxVersion` from `yjs_updates` where `project_id` = ?',
+            ]);
+            expect(executed[1].parameters).toEqual([7, 1700000000000]);
+        });
+
+        it('casts the varchar version to BIGINT on PostgreSQL so millisecond versions do not overflow', async () => {
+            useDriver('postgres');
+            const { recorded, executed } = await recordingDb('postgres', q =>
+                q.sql.startsWith('select count') ? [{ count: 0 }] : [{ numDeletedRows: 0 }],
+            );
+
+            await deleteUpdatesBefore(recorded, 3, '1700000000000');
+            await deleteUpdatesUpToVersion(recorded, 3, '1700000000500');
+            const stats = await getUpdateStats(recorded, 3);
+
+            expect(executed[0]).toEqual({
+                sql: 'delete from "yjs_updates" where "project_id" = $1 and CAST(version AS BIGINT) < $2',
+                parameters: [3, 1700000000000],
+            });
+            expect(executed[1].sql).toBe(
+                'delete from "yjs_updates" where "project_id" = $1 and CAST(version AS BIGINT) <= $2',
+            );
+            expect(executed[2].sql).toContain('MIN(CAST(version AS BIGINT)) as "oldestVersion"');
+            expect(executed[2].sql).toContain('MAX(CAST(version AS BIGINT)) as "newestVersion"');
+            expect(stats).toEqual({ count: 0, totalBytes: 0, oldestVersion: '0', newestVersion: '0' });
+        });
+
+        it('inserts with RETURNING on PostgreSQL in a single statement', async () => {
+            useDriver('postgres');
+            const row = { id: 1, project_id: 3, version: '5' };
+            const { recorded, executed } = await recordingDb('postgres', () => [row]);
+
+            const created = await createUpdate(recorded, {
+                project_id: 3,
+                update_data: new Uint8Array([1]),
+                version: '5',
+                client_id: null,
+            });
+
+            expect(created).toEqual(row as any);
+            expect(executed).toHaveLength(1);
+            expect(executed[0].sql).toMatch(/^insert into "yjs_updates" .* returning \*$/);
+        });
+    });
+
+    describe('MySQL insert-then-select fallbacks (recorded SQL)', () => {
+        it('createSnapshot inserts a Buffer and reads the row back by project', async () => {
+            useDriver('mysql');
+            const stored = { id: 9, project_id: 5, snapshot_version: '1' };
+            const { recorded, executed } = await recordingDb('mysql', q =>
+                q.sql.startsWith('select') ? [stored] : [],
+            );
+
+            const result = await createSnapshot(recorded, {
+                project_id: 5,
+                snapshot_data: new Uint8Array([1, 2, 3]),
+                snapshot_version: '1',
+            });
+
+            expect(result).toEqual(stored as any);
+            expect(executed.map(q => q.sql)).toEqual([
+                'insert into `yjs_documents` (`project_id`, `snapshot_data`, `snapshot_version`, `created_at`, `updated_at`) values (?, ?, ?, ?, ?)',
+                'select * from `yjs_documents` where `project_id` = ?',
+            ]);
+            expect(Buffer.isBuffer(executed[0].parameters[1])).toBe(true);
+            expect(executed[1].parameters).toEqual([5]);
+        });
+
+        it('upsertSnapshot inserts then reads back when no snapshot exists', async () => {
+            useDriver('mysql');
+            let selects = 0;
+            const stored = { id: 2, project_id: 6, snapshot_version: '77' };
+            const { recorded, executed } = await recordingDb('mysql', q => {
+                if (!q.sql.startsWith('select')) return [];
+                selects++;
+                return selects === 1 ? [] : [stored];
+            });
+
+            const result = await upsertSnapshot(recorded, 6, new Uint8Array([4]), '77');
+
+            expect(result).toEqual(stored as any);
+            expect(executed.map(q => q.sql.split(' ')[0])).toEqual(['select', 'insert', 'select']);
+            expect(executed[1].parameters.slice(0, 3)).toEqual([6, Buffer.from([4]), '77']);
+        });
+
+        it('createUpdate reads back the newest row carrying the inserted version', async () => {
+            useDriver('mysql');
+            const stored = { id: 11, project_id: 8, version: '123' };
+            const { recorded, executed } = await recordingDb('mysql', q =>
+                q.sql.startsWith('select') ? [stored] : [],
+            );
+
+            const result = await createUpdate(recorded, {
+                project_id: 8,
+                update_data: new Uint8Array([9]),
+                version: '123',
+                client_id: 'c1',
+            });
+
+            expect(result).toEqual(stored as any);
+            expect(executed[1]).toEqual({
+                sql: 'select * from `yjs_updates` where `project_id` = ? and `version` = ? order by `id` desc limit ?',
+                parameters: [8, '123', 1],
+            });
+        });
+
+        it('saveFullState deletes and re-inserts inside one transaction', async () => {
+            useDriver('mysql');
+            const { recorded, executed } = await recordingDb('mysql', q => {
+                if (q.sql.startsWith('select count')) return [{ count: 2 }];
+                if (q.sql.startsWith('select')) return [{ id: 1, project_id: 4 }];
+                return [];
+            });
+
+            await saveFullState(recorded, 4, new Uint8Array([1]), 'client-x');
+
+            expect(executed.map(q => q.sql.split(' ').slice(0, 2).join(' '))).toEqual([
+                'BEGIN',
+                'select count(`id`)',
+                'delete from',
+                'insert into',
+                'select *',
+                'COMMIT',
+            ]);
+        });
+
+        it('createVersionSnapshot stores nulls for missing metadata and reads the row back', async () => {
+            useDriver('mysql');
+            const stored = { id: 3, project_id: 2, description: null, created_by: null };
+            const { recorded, executed } = await recordingDb('mysql', q =>
+                q.sql.startsWith('select') ? [stored] : [],
+            );
+
+            const result = await createVersionSnapshot(recorded, 2, new Uint8Array([5]));
+
+            expect(result).toEqual(stored as any);
+            expect(executed[0].sql).toBe(
+                'insert into `yjs_version_history` (`project_id`, `snapshot_data`, `version`, `description`, `created_by`, `created_at`) values (?, ?, ?, ?, ?, ?)',
+            );
+            expect(executed[0].parameters[3]).toBeNull();
+            expect(executed[0].parameters[4]).toBeNull();
+            expect(executed[1].sql).toBe(
+                'select * from `yjs_version_history` where `project_id` = ? and `version` = ? order by `id` desc limit ?',
+            );
+            expect(executed[1].parameters[1]).toBe(executed[0].parameters[2]);
+        });
+    });
+
+    describe('MySQL insert-then-select fallbacks (real SQLite round-trip)', () => {
+        let sqlite: Kysely<Database>;
+        let projectId: number;
+
+        beforeAll(async () => {
+            sqlite = await createTestDb();
+        });
+
+        afterAll(async () => {
+            await destroyTestDb(sqlite);
+        });
+
+        beforeEach(async () => {
+            await cleanTestDb(sqlite);
+            projectId = await seedTestProject(sqlite, await seedTestUser(sqlite));
+            // Forces supportsReturning() to false while the queries still run on SQLite.
+            useDriver('mysql');
+        });
+
+        it('createSnapshot and upsertSnapshot return the stored rows', async () => {
+            const created = await createSnapshot(sqlite, {
+                project_id: projectId,
+                snapshot_data: new Uint8Array([1, 2]),
+                snapshot_version: '100',
+            });
+            expect(created.project_id).toBe(projectId);
+            expect(created.snapshot_version).toBe('100');
+            expect(Array.from(created.snapshot_data)).toEqual([1, 2]);
+
+            await deleteSnapshot(sqlite, projectId);
+            const inserted = await upsertSnapshot(sqlite, projectId, new Uint8Array([3]), '200');
+            expect(inserted.snapshot_version).toBe('200');
+            expect(Array.from(inserted.snapshot_data)).toEqual([3]);
+
+            const updated = await upsertSnapshot(sqlite, projectId, new Uint8Array([4]), '300');
+            expect(updated.id).toBe(inserted.id);
+            expect(updated.snapshot_version).toBe('300');
+        });
+
+        it('createUpdate returns the newest of two rows sharing a version', async () => {
+            const first = await createUpdate(sqlite, {
+                project_id: projectId,
+                update_data: new Uint8Array([1]),
+                version: '500',
+                client_id: 'a',
+            });
+            const second = await createUpdate(sqlite, {
+                project_id: projectId,
+                update_data: new Uint8Array([2]),
+                version: '500',
+                client_id: 'b',
+            });
+
+            expect(second.id).toBeGreaterThan(first.id);
+            expect(second.client_id).toBe('b');
+            expect(Array.from(second.update_data)).toEqual([2]);
+            expect(await countUpdates(sqlite, projectId)).toBe(2);
+        });
+
+        it('createVersionSnapshot returns the stored history entry', async () => {
+            const entry = await createVersionSnapshot(sqlite, projectId, new Uint8Array([7]), 'Manual save');
+
+            expect(entry.project_id).toBe(projectId);
+            expect(entry.description).toBe('Manual save');
+            expect(entry.created_by).toBeNull();
+            expect(await getVersionById(sqlite, entry.id, projectId)).toEqual(entry);
         });
     });
 });

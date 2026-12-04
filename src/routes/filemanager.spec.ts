@@ -7,7 +7,13 @@ import { createTestDb, cleanTestDb, destroyTestDb, seedTestUser, seedTestProject
 import type { Kysely } from 'kysely';
 import type { Database } from '../db/types';
 import * as assetQueries from '../db/queries/assets';
-import { findProjectByUuid, findAssetByClientId, updateAsset, checkProjectAccess } from '../db/queries';
+import {
+    findProjectByUuid,
+    findAssetByClientId,
+    updateAsset,
+    checkProjectAccess,
+    addCollaborator,
+} from '../db/queries';
 import { createFileManagerRoutes } from './filemanager';
 import { createFolderManagerService } from '../services/folder-manager';
 import {
@@ -655,6 +661,335 @@ describe('File Manager Routes', () => {
             const data = await response.json();
             expect(data.success).toBe(true);
             expect(data.isValid).toBe(false);
+        });
+    });
+
+    // ============================================================================
+    // ADDITIONAL COVERAGE: input validation, path traversal, failures, authz
+    // ============================================================================
+
+    /** Send a JSON request (owner token injected by `handle`). */
+    function jsonRequest(method: string, subPath: string, body: unknown): Request {
+        return new Request(`http://localhost/api/projects/${testProjectUuid}/filemanager${subPath}`, {
+            method,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+    }
+
+    async function countProjectAssets(): Promise<number> {
+        const rows = await db.selectFrom('assets').select('id').where('project_id', '=', testProjectId).execute();
+        return rows.length;
+    }
+
+    describe('input validation and path traversal', () => {
+        it('POST /folder rejects an empty path with 400', async () => {
+            const response = await handle(jsonRequest('POST', '/folder', { path: '' }));
+            expect(response.status).toBe(400);
+            expect(await response.json()).toEqual({ success: false, error: 'Folder path is required' });
+        });
+
+        it('POST /folder rejects a parent-directory traversal path', async () => {
+            const response = await handle(jsonRequest('POST', '/folder', { path: '../outside' }));
+            expect(response.status).toBe(400);
+            expect(await response.json()).toEqual({ success: false, error: 'Invalid folder path' });
+        });
+
+        it('GET rejects a traversal path in the query string', async () => {
+            const response = await handle(
+                new Request(`http://localhost/api/projects/${testProjectUuid}/filemanager?path=images/../..`),
+            );
+            expect(response.status).toBe(400);
+            expect((await response.json()).error).toBe('Invalid folder path');
+        });
+
+        it('DELETE /folder rejects a traversal path and deletes nothing', async () => {
+            await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'keep.txt',
+                storage_path: '/keep.txt',
+                folder_path: 'keep',
+            });
+
+            const response = await handle(jsonRequest('DELETE', '/folder', { path: '../keep' }));
+
+            expect(response.status).toBe(400);
+            expect(await response.json()).toEqual({ success: false, error: 'Invalid folder path' });
+            expect(await countProjectAssets()).toBe(1);
+        });
+
+        it('PATCH /folder requires both oldPath and newPath', async () => {
+            const missingOld = await handle(jsonRequest('PATCH', '/folder', { oldPath: '', newPath: 'b' }));
+            expect(missingOld.status).toBe(400);
+            expect(await missingOld.json()).toEqual({
+                success: false,
+                error: 'Both oldPath and newPath are required',
+            });
+
+            const missingNew = await handle(jsonRequest('PATCH', '/folder', { oldPath: 'a', newPath: '' }));
+            expect(missingNew.status).toBe(400);
+            expect((await missingNew.json()).error).toBe('Both oldPath and newPath are required');
+        });
+
+        it('PATCH /folder rejects a traversal target and leaves assets in place', async () => {
+            await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'a.txt',
+                storage_path: '/a.txt',
+                folder_path: 'src',
+            });
+
+            const response = await handle(jsonRequest('PATCH', '/folder', { oldPath: 'src', newPath: '../dst' }));
+
+            expect(response.status).toBe(400);
+            expect((await response.json()).error).toBe('Invalid folder path');
+            const rows = await db.selectFrom('assets').select('folder_path').execute();
+            expect(rows.map(r => r.folder_path)).toEqual(['src']);
+        });
+
+        it('POST /move rejects a traversal destination and leaves the file in place', async () => {
+            await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'm.txt',
+                storage_path: '/m.txt',
+                folder_path: 'here',
+                client_id: 'move-traversal-id',
+            });
+
+            const response = await handle(
+                jsonRequest('POST', '/move', {
+                    items: [{ type: 'file', clientId: 'move-traversal-id' }],
+                    destination: '../../etc',
+                }),
+            );
+
+            expect(response.status).toBe(400);
+            expect(await response.json()).toEqual({ success: false, error: 'Invalid destination path' });
+            const asset = await findAssetByClientId(db, 'move-traversal-id', testProjectId);
+            expect(asset?.folder_path).toBe('here');
+        });
+
+        it('POST /move rejects a body without items through schema validation', async () => {
+            const response = await handle(jsonRequest('POST', '/move', { destination: 'x' }));
+            expect(response.status).toBe(422);
+        });
+
+        it('POST /duplicate rejects assetId 0 with 400', async () => {
+            const response = await handle(jsonRequest('POST', '/duplicate', { assetId: 0 }));
+            expect(response.status).toBe(400);
+            expect(await response.json()).toEqual({ success: false, error: 'Asset ID is required' });
+        });
+
+        it('PATCH /rename requires clientId and newFilename', async () => {
+            const response = await handle(jsonRequest('PATCH', '/rename', { clientId: '', newFilename: 'x.txt' }));
+            expect(response.status).toBe(400);
+            expect(await response.json()).toEqual({
+                success: false,
+                error: 'Client ID and new filename are required',
+            });
+        });
+
+        it('PATCH /rename rejects a filename containing a path separator', async () => {
+            const asset = await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'orig.txt',
+                storage_path: '/orig.txt',
+                folder_path: '',
+                client_id: 'rename-sep-id',
+            });
+
+            const response = await handle(
+                jsonRequest('PATCH', '/rename', { clientId: 'rename-sep-id', newFilename: '../evil.txt' }),
+            );
+
+            expect(response.status).toBe(400);
+            expect((await response.json()).error).toBe('Invalid filename');
+            expect((await assetQueries.findAssetById(db, asset.id))?.filename).toBe('orig.txt');
+        });
+
+        it('POST /extract-zip rejects assetId 0 with 400', async () => {
+            const response = await handle(jsonRequest('POST', '/extract-zip', { assetId: 0, targetFolder: 'x' }));
+            expect(response.status).toBe(400);
+            expect(await response.json()).toEqual({ success: false, error: 'Asset ID is required' });
+        });
+
+        it('POST /validate-name sanitizes a traversal name instead of accepting it', async () => {
+            const response = await handle(jsonRequest('POST', '/validate-name', { name: '..' }));
+            expect(response.status).toBe(200);
+            const data = await response.json();
+            expect(data.isValid).toBe(false);
+            expect(data.sanitized).not.toContain('..');
+        });
+    });
+
+    describe('PATCH /rename storage failure', () => {
+        it('returns 500 when the asset update yields no row', async () => {
+            await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'stay.txt',
+                storage_path: '/stay.txt',
+                folder_path: '',
+                client_id: 'rename-fail-id',
+            });
+            const updateCalls: Array<{ id: number; data: unknown }> = [];
+            app = createFileManagerRoutes({
+                db,
+                findProjectByUuid: (database, uuid) => findProjectByUuid(database as any, uuid) as any,
+                findAssetByClientId: (database, clientId, projectId) =>
+                    findAssetByClientId(database as any, clientId, projectId) as any,
+                updateAsset: async (_database, id, data) => {
+                    updateCalls.push({ id, data });
+                    return undefined;
+                },
+                checkProjectAccess: (database, project, userId) =>
+                    checkProjectAccess(database as any, project as any, userId) as any,
+            });
+
+            const response = await handle(
+                jsonRequest('PATCH', '/rename', { clientId: 'rename-fail-id', newFilename: 'renamed.txt' }),
+            );
+
+            expect(response.status).toBe(500);
+            expect(await response.json()).toEqual({ success: false, error: 'Failed to update asset' });
+            expect(updateCalls).toHaveLength(1);
+            expect(updateCalls[0].data).toEqual({ filename: 'renamed.txt' });
+        });
+    });
+
+    describe('project removed between the access gate and the handler', () => {
+        /**
+         * The access gate and the handler each resolve the project. A project
+         * deleted between both lookups must yield 404 from the handler, not a crash.
+         */
+        function useVanishingProjectApp(): { calls: () => number } {
+            let calls = 0;
+            app = createFileManagerRoutes({
+                db,
+                findProjectByUuid: async (database, uuid) => {
+                    calls += 1;
+                    return calls === 1 ? ((await findProjectByUuid(database as any, uuid)) as any) : undefined;
+                },
+                findAssetByClientId: (database, clientId, projectId) =>
+                    findAssetByClientId(database as any, clientId, projectId) as any,
+                updateAsset: (database, id, data) => updateAsset(database as any, id, data) as any,
+                checkProjectAccess: (database, project, userId) =>
+                    checkProjectAccess(database as any, project as any, userId) as any,
+            });
+            return { calls: () => calls };
+        }
+
+        const cases: Array<[string, string, unknown]> = [
+            ['POST', '/folder', { path: 'a' }],
+            ['DELETE', '/folder', { path: 'a' }],
+            ['PATCH', '/folder', { oldPath: 'a', newPath: 'b' }],
+            ['POST', '/move', { items: [{ type: 'folder', path: 'a' }], destination: 'b' }],
+            ['POST', '/duplicate', { assetId: 1 }],
+            ['PATCH', '/rename', { clientId: 'c', newFilename: 'n.txt' }],
+            ['POST', '/extract-zip', { assetId: 1 }],
+        ];
+
+        for (const [method, subPath, body] of cases) {
+            it(`${method} ${subPath} returns 404 when the project disappears`, async () => {
+                const tracker = useVanishingProjectApp();
+                const response = await handle(jsonRequest(method, subPath, body));
+                expect(response.status).toBe(404);
+                expect(await response.json()).toEqual({ success: false, error: 'Project not found' });
+                expect(tracker.calls()).toBe(2);
+            });
+        }
+
+        it('GET / returns 404 when the project disappears', async () => {
+            const tracker = useVanishingProjectApp();
+            const response = await handle(new Request(`http://localhost/api/projects/${testProjectUuid}/filemanager`));
+            expect(response.status).toBe(404);
+            expect(await response.json()).toEqual({ success: false, error: 'Project not found' });
+            expect(tracker.calls()).toBe(2);
+        });
+    });
+
+    describe('authorization boundaries', () => {
+        it('rejects a numeric project id with 404 before reaching the handler', async () => {
+            const response = await handle(new Request(`http://localhost/api/projects/${testProjectId}/filemanager`));
+            expect(response.status).toBe(404);
+            expect(await response.json()).toEqual({ success: false, error: 'Project not found' });
+        });
+
+        it('returns 401 for a mutation without a token and leaves assets untouched', async () => {
+            await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'f.txt',
+                storage_path: '/f.txt',
+                folder_path: 'guarded',
+            });
+            const response = await app.handle(jsonRequest('DELETE', '/folder', { path: 'guarded' }));
+            expect(response.status).toBe(401);
+            expect(await countProjectAssets()).toBe(1);
+        });
+
+        it('returns 403 when a stranger deletes a folder in a private project and keeps the assets', async () => {
+            await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'f.txt',
+                storage_path: '/f.txt',
+                folder_path: 'guarded',
+            });
+            const strangerId = await seedTestUser(db, { email: 'stranger@test.local', user_id: 'stranger' });
+            const req = jsonRequest('DELETE', '/folder', { path: 'guarded' });
+            req.headers.set('authorization', `Bearer ${await signTestToken(strangerId)}`);
+
+            const response = await handle(req);
+
+            expect(response.status).toBe(403);
+            expect(await response.json()).toEqual({ success: false, error: 'Access denied' });
+            expect(await countProjectAssets()).toBe(1);
+        });
+
+        it('returns 403 when a stranger renames a file in a private project', async () => {
+            const asset = await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'orig.txt',
+                storage_path: '/orig.txt',
+                folder_path: '',
+                client_id: 'stranger-rename-id',
+            });
+            const strangerId = await seedTestUser(db, { email: 'stranger2@test.local', user_id: 'stranger2' });
+            const req = jsonRequest('PATCH', '/rename', { clientId: 'stranger-rename-id', newFilename: 'x.txt' });
+            req.headers.set('authorization', `Bearer ${await signTestToken(strangerId)}`);
+
+            const response = await handle(req);
+
+            expect(response.status).toBe(403);
+            expect((await assetQueries.findAssetById(db, asset.id))?.filename).toBe('orig.txt');
+        });
+
+        it('allows a collaborator to rename a folder', async () => {
+            await assetQueries.createAsset(db, {
+                project_id: testProjectId,
+                filename: 'f.txt',
+                storage_path: '/f.txt',
+                folder_path: 'shared',
+            });
+            const collaboratorId = await seedTestUser(db, { email: 'collab@test.local', user_id: 'collab' });
+            await addCollaborator(db, testProjectId, collaboratorId);
+            const req = jsonRequest('PATCH', '/folder', { oldPath: 'shared', newPath: 'renamed' });
+            req.headers.set('authorization', `Bearer ${await signTestToken(collaboratorId)}`);
+
+            const response = await handle(req);
+
+            expect(response.status).toBe(200);
+            expect(await response.json()).toEqual({ success: true, updatedCount: 1 });
+            const rows = await db.selectFrom('assets').select('folder_path').execute();
+            expect(rows.map(r => r.folder_path)).toEqual(['renamed']);
+        });
+
+        it('returns 403 for the validation helpers when the caller has no project access', async () => {
+            const strangerId = await seedTestUser(db, { email: 'stranger3@test.local', user_id: 'stranger3' });
+            const req = jsonRequest('POST', '/validate-name', { name: 'ok' });
+            req.headers.set('authorization', `Bearer ${await signTestToken(strangerId)}`);
+
+            const response = await handle(req);
+
+            expect(response.status).toBe(403);
         });
     });
 });
