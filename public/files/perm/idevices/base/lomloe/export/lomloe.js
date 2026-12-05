@@ -245,7 +245,7 @@ var $Lomloe = {
                     if (hasSaberes && isFirstCriterioRow) {
                         html += '<td rowspan="' + totalCriterioRows + '" class="lomloe-saberes-cell">';
                         saberes.forEach(function (sab) {
-                            var sabTip = (sab.subtitulo1 || '') + (sab.subtitulo2 ? ' — ' + sab.subtitulo2 : '');
+                            var sabTip = self._saberTip(sab);
                             html += '<span class="lomloe-saber-link-badge" data-lomloe-tip="' + self._esc(sabTip) + '">';
                             html += self._esc(sab.nombre);
                             html += '</span>';
@@ -268,7 +268,7 @@ var $Lomloe = {
             html += '</tr></thead><tbody>';
 
             saberes.forEach(function (sel) {
-                var sabTip = (sel.subtitulo1 || '') + (sel.subtitulo2 ? ' — ' + sel.subtitulo2 : '');
+                var sabTip = self._saberTip(sel);
                 html += '<tr>';
                 html += '<td><span class="lomloe-saber-link-badge" data-lomloe-tip="' + self._esc(sabTip) + '">' + self._esc(sel.nombre) + '</span></td>';
                 html += '</tr>';
@@ -281,6 +281,11 @@ var $Lomloe = {
     },
 
     /** HTML-escapes a string. */
+    // Saber tooltip: its heading texts joined, from the first level down to its own.
+    _saberTip: function (saber) {
+        return [saber.subtitulo1, saber.subtitulo2, saber.subtitulo3].filter(Boolean).join(' — ');
+    },
+
     _esc: function (str) {
         if (!str) return '';
         return String(str)
