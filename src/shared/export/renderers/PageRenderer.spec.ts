@@ -2265,4 +2265,41 @@ describe('PageRenderer', () => {
             expect(renderer.replaceSinglePageInternalLinks('', allPages)).toBe('');
         });
     });
+
+    describe('renderHead Open Graph metadata', () => {
+        it('renders Open Graph tags when title, description, and image are provided', () => {
+            const head = renderer.renderHead({
+                pageTitle: 'Unit 1',
+                basePath: '',
+                usedIdevices: [],
+                ogTitle: 'Course "Alpha" & <Beta>',
+                description: 'Learn "HTML" & CSS',
+                ogImage: 'screenshot.png',
+            });
+
+            expect(head).toContain('<meta property="og:title" content="Course &quot;Alpha&quot; &amp; &lt;Beta&gt;">');
+            expect(head).toContain('<meta property="og:description" content="Learn &quot;HTML&quot; &amp; CSS">');
+            expect(head).toContain('<meta property="og:type" content="website">');
+            expect(head).toContain('<meta property="og:image" content="screenshot.png">');
+            expect(head).toContain('<meta property="og:image:type" content="image/png">');
+            expect(head).toContain('<meta property="og:image:width" content="1280">');
+            expect(head).toContain('<meta property="og:image:height" content="720">');
+            expect(head).toContain('<meta property="og:image:alt" content="Course &quot;Alpha&quot; &amp; &lt;Beta&gt;">');
+        });
+
+        it('omits Open Graph tags when optional metadata is empty or missing', () => {
+            const head = renderer.renderHead({
+                pageTitle: 'Unit 1',
+                basePath: '',
+                usedIdevices: [],
+                ogTitle: '   ',
+                description: '',
+            });
+
+            expect(head).not.toContain('og:title');
+            expect(head).not.toContain('og:description');
+            expect(head).not.toContain('og:type');
+            expect(head).not.toContain('og:image');
+        });
+    });
 });

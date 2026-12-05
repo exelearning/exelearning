@@ -654,6 +654,8 @@ export interface PageRenderOptions {
     license: string;
     description?: string;
     licenseUrl?: string;
+    ogTitle?: string;
+    ogImage?: string;
 
     /** Application version string (e.g., "v3.0.0") for generator meta tag */
     version?: string;
