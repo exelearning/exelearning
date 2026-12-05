@@ -490,6 +490,15 @@ describe('generateStaticHtml', () => {
         expect(html).not.toContain('{{BUILD_VERSION}}');
         expect(html).toContain(`?v=${getBuildVersion()}`);
     });
+
+    it('inlines the UI locales so the document language is set before the page finishes parsing (#2857)', () => {
+        const html = generateStaticHtml({ version: 'test' });
+        expect(html).not.toContain('{{UI_LOCALES_JSON}}');
+        expect(html).toContain(`const BUILD_UI_LOCALES = ${JSON.stringify(LOCALES)};`);
+        // The language is declared synchronously, from the locales known at build
+        // time, and never left at the hard-coded template default.
+        expect(html).toContain('document.documentElement.lang = getValidatedLocale(BUILD_UI_LOCALES);');
+    });
 });
 
 describe('generatePwaManifest / generateServiceWorker', () => {

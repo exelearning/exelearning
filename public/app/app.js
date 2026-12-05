@@ -37,6 +37,13 @@ import { dismissStartScreen, maybeShowStartScreen } from './workarea/start/start
 import { rememberDroppedFile } from './workarea/start/recentHandles.js';
 // Mermaid max-size utilities — exposed on window.eXeLearning for TinyMCE plugins
 import * as mermaidMaxSize from './common/mermaidMaxSize.js';
+// Keep icon ligatures out of browser page translation
+import { startIconTranslationGuard } from './utils/iconTranslationGuard.js';
+
+// Started as soon as the bundle is evaluated, not from init(): browser
+// translators begin when the page finishes loading, and an icon that has
+// already been translated cannot be recovered (#2857).
+startIconTranslationGuard();
 
 /** Error code set on the rejection when the preview worker never confirms SET_CONTENT. */
 const PREVIEW_SW_TIMEOUT_CODE = 'PREVIEW_SW_TIMEOUT';
@@ -162,8 +169,6 @@ export default class App {
         // await this.showProvisionalToDoWarning();
         // Missing strings (not extracted). See #428 (to do)
         await this.tmpStringList();
-        // Add the notranslate class to some elements
-        await this.addNoTranslateForGoogle();
         // Compose and initialize shortcuts
         await this.initializedShortcuts();
 
@@ -1455,16 +1460,6 @@ export default class App {
             _('Show when the mouse is over the icon or active area.'),
             _('Hide areas'),
         ];
-    }
-
-    /**
-     * Add the notranslate class to some elements (see #43)
-     *
-     */
-    async addNoTranslateForGoogle() {
-        $('.exe-icon, .auto-icon, #nav_list .root-icon').each(function () {
-            $(this).addClass('notranslate');
-        });
     }
 
     /**
