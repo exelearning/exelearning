@@ -502,9 +502,13 @@ describe('generateStaticHtml', () => {
 });
 
 describe('generatePwaManifest / generateServiceWorker', () => {
-    it('generates a manifest carrying the current version and hash', () => {
-        const manifest = JSON.parse(generatePwaManifest());
-        expect(manifest.id).toBe(`exelearning-${getBuildVersion()}-${getBuildHash()}`);
+    it('generates a manifest that does not change with the release (#2858)', () => {
+        // An installed PWA only receives the new manifest when its identity is the
+        // same as before, so nothing identifying the release may end up in it.
+        const raw = generatePwaManifest();
+        expect(raw).not.toContain(getBuildVersion());
+        expect(raw).not.toContain(getBuildHash());
+        expect(JSON.parse(raw)).not.toHaveProperty('id');
     });
 
     it('generates a service worker whose cache name carries version and hash', () => {
