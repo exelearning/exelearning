@@ -40,7 +40,7 @@ describe('Preview Service Worker', () => {
 
     describe('Constants', () => {
         it('should have SW_VERSION defined', () => {
-            expect(SW_VERSION).toBe('1.2.1');
+            expect(SW_VERSION).toBe('1.2.2');
         });
 
         it('should report the app version as unversioned when no version query is present', () => {
@@ -120,6 +120,53 @@ describe('Preview Service Worker', () => {
             expect(PREVIEW_REFRESH_SCRIPT).toContain('data-injected-by="eXeLearning-Preview"');
             expect(PREVIEW_REFRESH_SCRIPT).toContain('CONTENT_UPDATED');
             expect(PREVIEW_REFRESH_SCRIPT).toContain('window.location.reload()');
+        });
+
+        describe('PREVIEW_REFRESH_SCRIPT reload on CONTENT_UPDATED', () => {
+            const runRefreshScript = (pathname) => {
+                const code = PREVIEW_REFRESH_SCRIPT.replace(/^\s*<script[^>]*>/, '').replace(/<\/script>\s*$/, '');
+                let onMessage = null;
+                const reload = vi.fn();
+                const fakeNavigator = {
+                    serviceWorker: {
+                        addEventListener: (type, handler) => {
+                            if (type === 'message') onMessage = handler;
+                        },
+                    },
+                };
+                const fakeWindow = { location: { pathname, reload } };
+                new Function('navigator', 'window', 'BroadcastChannel', code)(fakeNavigator, fakeWindow, undefined);
+                return {
+                    reload,
+                    send: (updatedPaths) => onMessage({ data: { type: 'CONTENT_UPDATED', updatedPaths } }),
+                };
+            };
+
+            it.each([
+                ['/viewer/index.html', 'index.html'],
+                ['/viewer/', 'index.html'],
+                ['/viewer/html/page2.html', 'html/page2.html'],
+                ['/exelearning/viewer/html/page2.html', 'html/page2.html'],
+                ['/modules/ExeLearning/dist/static/viewer/index.html', 'index.html'],
+                ['/custom_apps/exelearning/js/editor/viewer/', 'index.html'],
+                ['/mod/exescorm/editor/static.php/2/viewer/html/p%C3%A1gina.html', 'html/página.html'],
+            ])('reloads %s when %s is updated', (pathname, updated) => {
+                const page = runRefreshScript(pathname);
+                page.send(['other.html', updated]);
+                expect(page.reload).toHaveBeenCalledTimes(1);
+            });
+
+            it('does not reload a page that was not updated', () => {
+                const page = runRefreshScript('/modules/ExeLearning/dist/static/viewer/html/page2.html');
+                page.send(['index.html']);
+                expect(page.reload).not.toHaveBeenCalled();
+            });
+
+            it('reloads on an update without a path list', () => {
+                const page = runRefreshScript('/app/viewer/html/page2.html');
+                page.send([]);
+                expect(page.reload).toHaveBeenCalledTimes(1);
+            });
         });
 
         it('should have PREVIEW_REFRESH_SCRIPT handle CONTENT_NEEDED via BroadcastChannel', () => {

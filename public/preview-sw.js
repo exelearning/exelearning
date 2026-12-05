@@ -21,7 +21,7 @@ function resolveServiceWorkerVersion(search) {
 }
 
 /** Revision of this script. Bump it whenever preview-sw.js changes. */
-const SW_VERSION = '1.2.1';
+const SW_VERSION = '1.2.2';
 
 /** App version the worker was registered with (?v=), reported by GET_STATUS. */
 const SW_APP_VERSION = resolveServiceWorkerVersion(
@@ -160,9 +160,16 @@ const PREVIEW_REFRESH_SCRIPT = `
     if (navigator.serviceWorker) {
         navigator.serviceWorker.addEventListener('message', function(event) {
             if (event.data && event.data.type === 'CONTENT_UPDATED') {
-                // Check if current page was updated
-                var currentPath = window.location.pathname.replace(/^\\/viewer\\//, '');
-                if (!currentPath || currentPath === '/') currentPath = 'index.html';
+                // Check if current page was updated. Resolve its path the way the
+                // worker does (extractFilePath): relative to the first /viewer/
+                // segment, so it also matches under an embedding base path such as
+                // /modules/ExeLearning/dist/static/viewer/, and URL-decoded.
+                var pathname = window.location.pathname;
+                var viewerIndex = pathname.indexOf('/viewer/');
+                var currentPath = viewerIndex === -1 ? '' : pathname.substring(viewerIndex + 8);
+                currentPath = currentPath.replace(/^\\/+/, '');
+                try { currentPath = decodeURIComponent(currentPath); } catch (e) { /* keep raw */ }
+                if (!currentPath) currentPath = 'index.html';
 
                 var updatedPaths = event.data.updatedPaths || [];
                 if (updatedPaths.includes(currentPath) || updatedPaths.length === 0) {
