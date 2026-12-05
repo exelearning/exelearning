@@ -1450,6 +1450,42 @@ window.__ELPX_MANIFEST__=${JSON.stringify(manifest, null, 2)};
     // =========================================================================
 
     /**
+     * Decode a base64 / data-URL PNG screenshot into raw bytes.
+     * Returns null when the input is invalid or lacks a PNG signature.
+     */
+    protected decodeScreenshotToBuffer(screenshot: string): Uint8Array | null {
+        try {
+            let base64Data = screenshot;
+            if (base64Data.startsWith('data:')) {
+                const commaIndex = base64Data.indexOf(',');
+                if (commaIndex === -1) return null;
+                base64Data = base64Data.substring(commaIndex + 1);
+            }
+            const binaryString = atob(base64Data);
+            const bytes = new Uint8Array(binaryString.length);
+            for (let i = 0; i < binaryString.length; i++) {
+                bytes[i] = binaryString.charCodeAt(i);
+            }
+            if (
+                bytes.length >= 8 &&
+                bytes[0] === 0x89 &&
+                bytes[1] === 0x50 &&
+                bytes[2] === 0x4e &&
+                bytes[3] === 0x47 &&
+                bytes[4] === 0x0d &&
+                bytes[5] === 0x0a &&
+                bytes[6] === 0x1a &&
+                bytes[7] === 0x0a
+            ) {
+                return bytes;
+            }
+            return null;
+        } catch {
+            return null;
+        }
+    }
+
+    /**
      * Get fallback theme CSS
      */
     getFallbackThemeCss(): string {

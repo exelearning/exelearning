@@ -223,6 +223,12 @@ export class Html5Exporter extends BaseExporter {
             // Fetch translated nav button labels for the content language
             const navLabels = await this.fetchNavLabels(meta.language || 'en', meta.license);
 
+            const screenshotBuffer = meta.screenshot ? this.decodeScreenshotToBuffer(meta.screenshot) : null;
+            const hasScreenshot = screenshotBuffer !== null;
+            if (screenshotBuffer) {
+                addFile('screenshot.png', screenshotBuffer);
+            }
+
             // 1. Generate HTML pages, pre-render LaTeX/Mermaid, and add directly to ZIP
             // Pages are added to ZIP immediately to avoid storing all HTML in memory
             // Manifest script tags are injected inline (they reference the file, not its content)
@@ -243,6 +249,7 @@ export class Html5Exporter extends BaseExporter {
                     assetExportPathMap,
                     materialIconDataUris,
                     navLabels,
+                    hasScreenshot,
                 );
 
                 // Pre-render LaTeX to SVG unless the author explicitly requested MathJax.
@@ -465,6 +472,7 @@ export class Html5Exporter extends BaseExporter {
         assetExportPathMap?: Map<string, string>,
         materialIconDataUris?: Map<string, string>,
         navLabels?: { previous: string; next: string; page: string },
+        hasScreenshot = false,
     ): string {
         const basePath = isIndex ? '' : '../';
         const usedIdevices = this.getUsedIdevicesForPage(page);
@@ -501,6 +509,8 @@ export class Html5Exporter extends BaseExporter {
             license: meta.license || '',
             description: meta.description || '',
             licenseUrl: meta.licenseUrl || '',
+            ogTitle: meta.title?.trim() || '',
+            ogImage: hasScreenshot ? `${basePath}screenshot.png` : undefined,
             // Page counter options
             totalPages: allPages.length,
             currentPageIndex,

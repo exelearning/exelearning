@@ -213,10 +213,12 @@ export class PageRenderer {
             ? ''
             : this.renderNavButtons(page, allPages, basePath, options.navLabels, pageFilenameMap);
 
+        const ogTitle = options.ogTitle ?? (projectTitle?.trim() || undefined);
+
         return `<!DOCTYPE html>
 <html lang="${language}" id="exe-${isIndex ? 'index' : page.id}">
 <head>
-${this.renderHead({ pageTitle, basePath, usedIdevices, customStyles, extraHeadScripts, isScorm, scormVersion, description, licenseUrl, addAccessibilityToolbar, addMathJax, passScore, passScoreEveryActivity, extraHeadContent, addSearchBox, detectedLibraries, themeFiles, faviconPath: options.faviconPath, faviconType: options.faviconType, version })}
+${this.renderHead({ pageTitle, basePath, usedIdevices, customStyles, extraHeadScripts, isScorm, scormVersion, description, licenseUrl, ogTitle, ogImage: options.ogImage, addAccessibilityToolbar, addMathJax, passScore, passScoreEveryActivity, extraHeadContent, addSearchBox, detectedLibraries, themeFiles, faviconPath: options.faviconPath, faviconType: options.faviconType, version })}
 </head>
 <body class="${bodyClassStr}"${onLoadAttr}${onUnloadAttr}>
 <script>document.body.className+=" js"</script>
@@ -247,6 +249,8 @@ ${madeWithExeHtml}
         scormVersion?: string;
         description?: string;
         licenseUrl?: string;
+        ogTitle?: string;
+        ogImage?: string;
         addAccessibilityToolbar?: boolean;
         addMathJax?: boolean;
         extraHeadContent?: string;
@@ -269,6 +273,8 @@ ${madeWithExeHtml}
             isScorm: _isScorm = false,
             description = '',
             licenseUrl = '',
+            ogTitle = '',
+            ogImage = '',
             addAccessibilityToolbar = false,
             addMathJax = false,
             extraHeadContent = '',
@@ -300,6 +306,29 @@ ${this.renderPassScoreEveryActivityMeta(passScoreEveryActivity)}${licenseUrl ? `
         // Description meta if provided
         if (description) {
             head += `\n<meta name="description" content="${this.escapeAttr(description)}">`;
+        }
+
+        const trimmedOgTitle = ogTitle.trim();
+        const trimmedOgDescription = description.trim();
+        const trimmedOgImage = ogImage.trim();
+        if (trimmedOgTitle || trimmedOgDescription || trimmedOgImage) {
+            if (trimmedOgTitle) {
+                head += `\n<meta property="og:title" content="${this.escapeAttr(trimmedOgTitle)}">`;
+            }
+            if (trimmedOgDescription) {
+                head += `\n<meta property="og:description" content="${this.escapeAttr(trimmedOgDescription)}">`;
+            }
+            head += `\n<meta property="og:type" content="website">`;
+            if (trimmedOgImage) {
+                const ogImageAlt = trimmedOgTitle || trimmedOgDescription;
+                head += `\n<meta property="og:image" content="${this.escapeAttr(trimmedOgImage)}">`;
+                head += `\n<meta property="og:image:type" content="image/png">`;
+                head += `\n<meta property="og:image:width" content="1280">`;
+                head += `\n<meta property="og:image:height" content="720">`;
+                if (ogImageAlt) {
+                    head += `\n<meta property="og:image:alt" content="${this.escapeAttr(ogImageAlt)}">`;
+                }
+            }
         }
 
         // SCRIPTS FIRST (legacy order requirement)
