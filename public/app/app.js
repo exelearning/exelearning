@@ -66,8 +66,11 @@ export default class App {
         // Document ready promise — resolves when the project document is fully loaded
         // and ready for interaction (save, export, get state, etc.)
         this._documentReadyResolve = null;
+        this._isDocumentReady = false;
         window.eXeLearning.documentReady = new Promise((resolve) => {
             this._documentReadyResolve = resolve;
+        }).then(() => {
+            this._isDocumentReady = true;
         });
 
         this.api = new ApiCallManager(this);
@@ -1564,17 +1567,9 @@ export default class App {
     async openFileFromPath(filePath) {
         try {
             if (
-                this.runtimeConfig?.isStaticMode?.() &&
-                !this.isYjsBridgeReadyForElectronOpen()
-            ) {
-                this.pendingElectronOpenFiles.push(filePath);
-                void this.flushPendingElectronOpenFilesWhenReady();
-                return;
-            }
-
-            if (
-                !this.modals?.openuserodefiles ||
-                typeof this.modals.openuserodefiles.largeFilesUpload !== 'function'
+                (this.runtimeConfig?.isStaticMode?.() &&
+                    !this.isStaticProjectReadyForOpen()) ||
+                !this._isUploadHandlerReady()
             ) {
                 this.pendingElectronOpenFiles.push(filePath);
                 void this.flushPendingElectronOpenFilesWhenReady();
@@ -1625,10 +1620,15 @@ export default class App {
         if (!(file instanceof File)) return;
         if (!this.runtimeConfig?.isStaticMode?.()) return;
 
+        // Clear any pre-bootstrap reference to the same file so ProjectManager.load()
+        // does not queue or import it a second time.
+        if (window.__pendingImportFile === file) {
+            window.__pendingImportFile = null;
+        }
+
         if (
-            !this.isYjsBridgeReadyForElectronOpen() ||
-            !this.modals?.openuserodefiles ||
-            typeof this.modals.openuserodefiles.largeFilesUpload !== 'function'
+            !this.isStaticProjectReadyForOpen() ||
+            !this._isUploadHandlerReady()
         ) {
             this.pendingStaticOpenFiles.push(file);
             void this.flushPendingStaticOpenFilesWhenReady();
@@ -1646,22 +1646,55 @@ export default class App {
         return !!getDocumentManager.call(bridge);
     }
 
+    /**
+     * In static mode, direct client-side import invokes refreshAfterDirectImport()
+     * and structure.reloadStructureMenu(), so both the Yjs bridge and initial project
+     * load (menus/documentReady) must have completed before opening a file.
+     * @returns {boolean}
+     */
+    isStaticProjectReadyForOpen() {
+        return (
+            this.isYjsBridgeReadyForElectronOpen() &&
+            (this._documentReadyResolve === null || this._isDocumentReady) &&
+            Boolean(this.project?.structure?.menuStructureCompose)
+        );
+    }
+
+    _isUploadHandlerReady() {
+        return (
+            Boolean(this.modals?.openuserodefiles) &&
+            typeof this.modals.openuserodefiles.largeFilesUpload === 'function'
+        );
+    }
+
+    async _waitForStaticOpenReady(
+        hasPending,
+        isReady,
+        maxWaitMs = 20000,
+        pollMs = 150
+    ) {
+        if (!this.runtimeConfig?.isStaticMode?.()) return;
+
+        const start = Date.now();
+        while (hasPending() && !isReady() && Date.now() - start < maxWaitMs) {
+            await new Promise((resolve) => setTimeout(resolve, pollMs));
+        }
+    }
+
     async flushPendingElectronOpenFilesWhenReady(
         maxWaitMs = 20000,
         pollMs = 150
     ) {
         if (this.pendingElectronOpenFiles.length === 0) return;
 
-        if (this.runtimeConfig?.isStaticMode?.()) {
-            const start = Date.now();
-            while (
-                this.pendingElectronOpenFiles.length > 0 &&
-                !this.isYjsBridgeReadyForElectronOpen() &&
-                Date.now() - start < maxWaitMs
-            ) {
-                await new Promise((resolve) => setTimeout(resolve, pollMs));
-            }
-        }
+        await this._waitForStaticOpenReady(
+            () => this.pendingElectronOpenFiles.length > 0,
+            () =>
+                this.isStaticProjectReadyForOpen() &&
+                this._isUploadHandlerReady(),
+            maxWaitMs,
+            pollMs
+        );
 
         await this.flushPendingElectronOpenFiles();
     }
@@ -1669,20 +1702,19 @@ export default class App {
     async flushPendingStaticOpenFilesWhenReady(maxWaitMs = 20000, pollMs = 150) {
         if (this.pendingStaticOpenFiles.length === 0) return;
 
-        if (this.runtimeConfig?.isStaticMode?.()) {
-            const start = Date.now();
-            while (
-                this.pendingStaticOpenFiles.length > 0 &&
-                !this.isYjsBridgeReadyForElectronOpen() &&
-                Date.now() - start < maxWaitMs
-            ) {
-                await new Promise((resolve) => setTimeout(resolve, pollMs));
-            }
-        }
+        await this._waitForStaticOpenReady(
+            () => this.pendingStaticOpenFiles.length > 0,
+            () =>
+                this.isStaticProjectReadyForOpen() &&
+                this._isUploadHandlerReady(),
+            maxWaitMs,
+            pollMs
+        );
 
         if (
-            !this.modals?.openuserodefiles ||
-            typeof this.modals.openuserodefiles.largeFilesUpload !== 'function' ||
+            (this.runtimeConfig?.isStaticMode?.() &&
+                !this.isStaticProjectReadyForOpen()) ||
+            !this._isUploadHandlerReady() ||
             this.pendingStaticOpenFiles.length === 0
         ) {
             return;
@@ -1697,15 +1729,9 @@ export default class App {
 
     async flushPendingElectronOpenFiles() {
         if (
-            this.runtimeConfig?.isStaticMode?.() &&
-            !this.isYjsBridgeReadyForElectronOpen()
-        ) {
-            return;
-        }
-
-        if (
-            !this.modals?.openuserodefiles ||
-            typeof this.modals.openuserodefiles.largeFilesUpload !== 'function' ||
+            (this.runtimeConfig?.isStaticMode?.() &&
+                !this.isStaticProjectReadyForOpen()) ||
+            !this._isUploadHandlerReady() ||
             this.pendingElectronOpenFiles.length === 0
         ) {
             return;

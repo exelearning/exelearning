@@ -544,22 +544,28 @@
         // Route an incoming file (from PWA file handlers) to the app when ready.
         function routeIncomingStaticFile(file) {
             if (!(file instanceof File)) return;
-            window.__pendingImportFile = file;
 
             // Ensure there is a projectId so app bootstrap can proceed.
             if (!window.eXeLearning.projectId) {
                 window.eXeLearning.projectId = generateUUID();
             }
 
+            if (typeof window.__startExeApp === 'function') {
+                const startExeApp = window.__startExeApp;
+                window.__startExeApp = null;
+                startExeApp();
+            }
+
             const app = window.eXeLearning?.app;
             if (app && typeof app.openStaticFile === 'function') {
+                if (window.__pendingImportFile === file) {
+                    window.__pendingImportFile = null;
+                }
                 app.openStaticFile(file);
                 return;
             }
 
-            if (typeof window.__startExeApp === 'function') {
-                window.__startExeApp();
-            }
+            window.__pendingImportFile = file;
         }
 
         // Handle OS-level "Open with PWA" file launches (manifest file_handlers).

@@ -1106,6 +1106,28 @@ describe('App utility methods', () => {
       delete window.electronAPI;
     });
 
+    it('queues file in static mode when Yjs bridge is ready before menus and documentReady finish loading', async () => {
+      appInstance.runtimeConfig = { isStaticMode: () => true };
+      appInstance.project = {
+        _yjsBridge: {
+          getDocumentManager: vi.fn(() => ({})),
+        },
+        structure: {},
+      };
+      appInstance.modals = {
+        openuserodefiles: { largeFilesUpload: vi.fn() },
+      };
+      window.electronAPI = {
+        readFile: vi.fn(),
+      };
+
+      await appInstance.openFileFromPath('/test/static-early.elpx');
+
+      expect(appInstance.pendingElectronOpenFiles).toEqual(['/test/static-early.elpx']);
+      expect(window.electronAPI.readFile).not.toHaveBeenCalled();
+      delete window.electronAPI;
+    });
+
     it('handles file read error', async () => {
       window.electronAPI = {
         readFile: vi.fn().mockResolvedValue({ ok: false, error: 'Read error' }),
@@ -1228,11 +1250,57 @@ describe('App utility methods', () => {
       expect(appInstance.modals.openuserodefiles.largeFilesUpload).not.toHaveBeenCalled();
     });
 
-    it('uploads file when static mode is ready', async () => {
+    it('queues file when Yjs bridge is ready before menus and documentReady finish loading', async () => {
       appInstance.runtimeConfig = { isStaticMode: () => true };
       appInstance.project = {
         _yjsBridge: {
           getDocumentManager: vi.fn(() => ({})),
+        },
+        structure: {},
+      };
+      appInstance.modals = {
+        openuserodefiles: { largeFilesUpload: vi.fn() },
+      };
+
+      const mockFile = new File(['test'], 'test.elpx', { type: 'application/octet-stream' });
+      window.__pendingImportFile = mockFile;
+
+      await appInstance.openStaticFile(mockFile);
+
+      expect(appInstance.pendingStaticOpenFiles).toEqual([mockFile]);
+      expect(window.__pendingImportFile).toBeNull();
+      expect(appInstance.modals.openuserodefiles.largeFilesUpload).not.toHaveBeenCalled();
+    });
+
+    it('queues file when documentReady resolved but menuStructureCompose is missing', async () => {
+      appInstance.runtimeConfig = { isStaticMode: () => true };
+      appInstance._documentReadyResolve = null;
+      appInstance.project = {
+        _yjsBridge: {
+          getDocumentManager: vi.fn(() => ({})),
+        },
+        structure: {},
+      };
+      appInstance.modals = {
+        openuserodefiles: { largeFilesUpload: vi.fn() },
+      };
+
+      const mockFile = new File(['test'], 'test.elpx', { type: 'application/octet-stream' });
+      await appInstance.openStaticFile(mockFile);
+
+      expect(appInstance.pendingStaticOpenFiles).toEqual([mockFile]);
+      expect(appInstance.modals.openuserodefiles.largeFilesUpload).not.toHaveBeenCalled();
+    });
+
+    it('uploads file when static mode is ready', async () => {
+      appInstance.runtimeConfig = { isStaticMode: () => true };
+      appInstance._documentReadyResolve = null;
+      appInstance.project = {
+        _yjsBridge: {
+          getDocumentManager: vi.fn(() => ({})),
+        },
+        structure: {
+          menuStructureCompose: {},
         },
       };
       const largeFilesUploadSpy = vi.fn();
@@ -1241,9 +1309,80 @@ describe('App utility methods', () => {
       };
 
       const mockFile = new File(['test'], 'test.elpx', { type: 'application/octet-stream' });
+      window.__pendingImportFile = mockFile;
       await appInstance.openStaticFile(mockFile);
 
       expect(largeFilesUploadSpy).toHaveBeenCalledWith(mockFile);
+      expect(window.__pendingImportFile).toBeNull();
+    });
+  });
+
+  describe('flushPendingStaticOpenFilesWhenReady', () => {
+    it('waits for menus and documentReady even after Yjs bridge is ready', async () => {
+      vi.useFakeTimers();
+      appInstance.runtimeConfig = { isStaticMode: () => true };
+      appInstance.project = {
+        _yjsBridge: {
+          getDocumentManager: vi.fn(() => ({})),
+        },
+        structure: {},
+      };
+      const largeFilesUploadSpy = vi.fn();
+      appInstance.modals = {
+        openuserodefiles: { largeFilesUpload: largeFilesUploadSpy },
+      };
+
+      const mockFile = new File(['test'], 'course.elpx', { type: 'application/octet-stream' });
+      appInstance.pendingStaticOpenFiles = [mockFile];
+
+      const flushPromise = appInstance.flushPendingStaticOpenFilesWhenReady(500, 50);
+
+      // Advance one poll: Yjs bridge is ready, but menus and documentReady are not.
+      await vi.advanceTimersByTimeAsync(60);
+      expect(largeFilesUploadSpy).not.toHaveBeenCalled();
+      expect(appInstance.pendingStaticOpenFiles).toEqual([mockFile]);
+
+      // Menus load, but _resolveDocumentReady has not run yet.
+      appInstance.project.structure.menuStructureCompose = {};
+      await vi.advanceTimersByTimeAsync(60);
+      expect(largeFilesUploadSpy).not.toHaveBeenCalled();
+
+      // Project finishes loading and resolves documentReady.
+      appInstance._documentReadyResolve();
+      appInstance._documentReadyResolve = null;
+      await vi.advanceTimersByTimeAsync(60);
+      await flushPromise;
+
+      expect(largeFilesUploadSpy).toHaveBeenCalledTimes(1);
+      expect(largeFilesUploadSpy).toHaveBeenCalledWith(mockFile);
+      expect(appInstance.pendingStaticOpenFiles).toEqual([]);
+      vi.useRealTimers();
+    });
+
+    it('does not upload when timeout expires before project finishes loading', async () => {
+      vi.useFakeTimers();
+      appInstance.runtimeConfig = { isStaticMode: () => true };
+      appInstance.project = {
+        _yjsBridge: {
+          getDocumentManager: vi.fn(() => ({})),
+        },
+        structure: {},
+      };
+      const largeFilesUploadSpy = vi.fn();
+      appInstance.modals = {
+        openuserodefiles: { largeFilesUpload: largeFilesUploadSpy },
+      };
+
+      const mockFile = new File(['test'], 'course.elpx', { type: 'application/octet-stream' });
+      appInstance.pendingStaticOpenFiles = [mockFile];
+
+      const flushPromise = appInstance.flushPendingStaticOpenFilesWhenReady(100, 30);
+      await vi.advanceTimersByTimeAsync(150);
+      await flushPromise;
+
+      expect(largeFilesUploadSpy).not.toHaveBeenCalled();
+      expect(appInstance.pendingStaticOpenFiles).toEqual([mockFile]);
+      vi.useRealTimers();
     });
   });
 
