@@ -176,13 +176,17 @@ class NewPageStalled extends Error {
 function contextSettings(
     testInfo: TestInfo,
     contextOptions: BrowserContextOptions,
+    storageState: BrowserContextOptions['storageState'],
     guestStorageStatePath: string | null,
 ): BrowserContextOptions {
     const baseURL = String(testInfo.project.use.baseURL || process.env.E2E_BASE_URL || 'http://localhost:3001');
     return {
         ...contextOptions,
         baseURL,
-        storageState: isStaticProject(testInfo) ? contextOptions.storageState : (guestStorageStatePath ?? undefined),
+        // Static: the project's own storage state (it carries the start-screen
+        // "skip" preference, see playwright.config.ts). `contextOptions` does not
+        // include it: `storageState` is a separate option.
+        storageState: isStaticProject(testInfo) ? storageState : (guestStorageStatePath ?? undefined),
     };
 }
 
@@ -370,8 +374,8 @@ export const test = base.extend<AuthFixtures, AuthWorkerFixtures>({
      * return, then gives both fixtures that live pair. The time spent recovering
      * is added back onto the test timeout so the body keeps its 45s.
      */
-    openedBrowser: async ({ workerBrowser, contextOptions, guestStorageStatePath }, use, testInfo) => {
-        const settings = contextSettings(testInfo, contextOptions, guestStorageStatePath);
+    openedBrowser: async ({ workerBrowser, contextOptions, storageState, guestStorageStatePath }, use, testInfo) => {
+        const settings = contextSettings(testInfo, contextOptions, storageState, guestStorageStatePath);
         let context: BrowserContext | undefined;
         try {
             if (testInfo.project.name === 'firefox') {
@@ -422,7 +426,7 @@ export const test = base.extend<AuthFixtures, AuthWorkerFixtures>({
         }
 
         // Server mode: guest auth already loaded via worker storage state
-        await page.goto('/workarea');
+        await page.goto('/workarea?new=1');
 
         // Wait for workarea to load
         await page.waitForURL(/\/workarea/, { timeout: 30000 });
