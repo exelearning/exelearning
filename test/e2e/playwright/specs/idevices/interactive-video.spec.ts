@@ -1,4 +1,4 @@
-import { test, expect } from '../../fixtures/auth.fixture';
+import { test, expect, skipWithoutPreviewRouting } from '../../fixtures/auth.fixture';
 import { openPage, storedIdevice } from '../../helpers/idevice-clock-helpers';
 import {
     waitForAppReady,
@@ -797,7 +797,8 @@ test.describe('Interactive Video iDevice', () => {
         test(`keeps one YouTube tracking timer and cancels it on cleanup in ${view}`, async ({
             authenticatedPage: page,
             createProject,
-        }) => {
+        }, testInfo) => {
+            if (view === 'preview') skipWithoutPreviewRouting(test, testInfo);
             await fakeYouTubeApi(page);
             const uuid = await createProject(page, `YouTube timer ${view}`);
             await gotoWorkarea(page, uuid);

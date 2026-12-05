@@ -3959,9 +3959,9 @@ test.describe('Print: when printing does not start', () => {
 
     test('stays quiet when printing starts', async ({ authenticatedPage: page, createProject, browserName }) => {
         const { frame } = await openPreview(page, createProject);
-        if (browserName === 'firefox') {
-            // Firefox holds the page while its print dialog is open, so the click would never
-            // return. There print stands in for what it does first: firing beforeprint.
+        if (browserName !== 'chromium') {
+            // Firefox and WebKit hold the page while their print dialog is open, so the click would
+            // never return. There print stands in for what it does first: firing beforeprint.
             await frame.locator('body').evaluate(() => {
                 window.print = () => {
                     window.dispatchEvent(new Event('beforeprint'));
@@ -4068,14 +4068,18 @@ test.describe('Print: a formula shows once', () => {
      * screen and on paper. Shown, it repeats the formula the SVG already draws.
      */
     async function mathmlHidden(page: Page, frame: FrameLocator) {
+        // WebKit sizes <math> by its content whatever `width` says: there the clip hides it.
+        const widthApplies = page.context().browser()?.browserType().name() !== 'webkit';
         const hidden = () =>
             frame
                 .locator('.exe-math-rendered math')
                 .first()
-                .evaluate(math => {
+                .evaluate((math, widthApplies) => {
                     const box = math.getBoundingClientRect();
-                    return getComputedStyle(math).position === 'absolute' && box.width <= 1 && box.height <= 1;
-                });
+                    const style = getComputedStyle(math);
+                    const narrow = widthApplies ? box.width <= 1 : style.clipPath === 'inset(50%)';
+                    return style.position === 'absolute' && narrow && box.height <= 1;
+                }, widthApplies);
         const screen = await hidden();
         await page.emulateMedia({ media: 'print' });
         const paper = await hidden();

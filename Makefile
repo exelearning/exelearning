@@ -614,6 +614,14 @@ test-e2e-ui: check-env ## Run Playwright E2E tests with UI
 test-e2e-firefox: check-env bundle ## Run Playwright E2E tests with Firefox
 	bun x --bun playwright test --project=firefox
 
+.PHONY: test-e2e-webkit
+test-e2e-webkit: check-env bundle ## Run Playwright E2E tests with WebKit
+	bun x --bun playwright test --project=webkit
+
+.PHONY: test-e2e-webkit-smoke
+test-e2e-webkit-smoke: check-env bundle ## Run the E2E tests tagged @smoke with WebKit
+	bun x --bun playwright test --project=webkit --grep @smoke
+
 .PHONY: test-e2e-static
 test-e2e-static: check-bun bundle build-static fail-on-windows ## Run E2E tests against static build
 	@echo ""
@@ -983,6 +991,8 @@ help:
 	@echo "  make test-e2e           Run E2E tests (Chromium)"
 	@echo "  make test-e2e-chromium  Run E2E tests with Chromium"
 	@echo "  make test-e2e-firefox   Run E2E tests with Firefox"
+	@echo "  make test-e2e-webkit    Run E2E tests with WebKit"
+	@echo "  make test-e2e-webkit-smoke  Run the @smoke E2E tests with WebKit"
 	@echo "  make test-e2e-static    Run E2E tests against static build"
 	@echo "  make test-e2e-mariadb   Run E2E tests with MariaDB backend"
 	@echo "  make test-e2e-postgres  Run E2E tests with PostgreSQL backend"

@@ -153,7 +153,13 @@ export async function projectWithTwoCopies(
     game: StoredCopies,
 ): Promise<string[]> {
     const errors: string[] = [];
-    page.on('pageerror', error => errors.push(error.message));
+    page.on('pageerror', error => {
+        // A stored game can embed another site (the challenge has a Genially). What that site's own
+        // scripts throw in their frame is not the page's: WebKit on macOS reports one such error.
+        const scripts: string[] = error.stack?.match(/https?:\/\/[^/\s)]+/g) ?? [];
+        const ours = new URL(page.url()).origin;
+        if (scripts.length === 0 || scripts.includes(ours)) errors.push(error.message);
+    });
 
     const uuid = await createProject(page, `${game.type} copies`);
     await gotoWorkarea(page, uuid);

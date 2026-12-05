@@ -375,6 +375,7 @@ describe('YjsProjectBridge', () => {
     // into it. allow-same-origin is kept so html2canvas can read its DOM.
     const setupDom = () => {
       const written = [];
+      const listeners = {};
       const iframe = {
         style: {},
         contentDocument: {
@@ -383,6 +384,10 @@ describe('YjsProjectBridge', () => {
           open: vi.fn(),
           write: vi.fn((html) => written.push(html)),
           close: vi.fn(),
+          addEventListener: vi.fn((type, listener) => {
+            listeners[type] = listener;
+          }),
+          dispatchEvent: vi.fn((event) => listeners[event.type]?.(event)),
         },
       };
       const canvas = { width: 0, height: 0, getContext: () => ({ fillRect: vi.fn(), drawImage: vi.fn() }), toDataURL: () => 'data:image/png;base64,ok' };
@@ -421,6 +426,19 @@ describe('YjsProjectBridge', () => {
       expect(dom.written).toHaveLength(1);
       expect(window.html2canvas).toHaveBeenCalledWith(dom.iframe.contentDocument.body, expect.any(Object));
       expect(result).toBe('data:image/png;base64,ok');
+      expect(global.document.body.removeChild).toHaveBeenCalledWith(dom.iframe);
+    });
+
+    it('gives up where the render frame runs no listener, as html2canvas would wait for ever', async () => {
+      // WebKit runs no listener on a document that may not run scripts, and
+      // html2canvas waits for the load event of a frame it creates in it.
+      const dom = setupDom();
+      dom.iframe.contentDocument.dispatchEvent = vi.fn();
+
+      const result = await bridge._captureHtmlAsScreenshot('<p>x</p>');
+
+      expect(result).toBeNull();
+      expect(window.html2canvas).not.toHaveBeenCalled();
       expect(global.document.body.removeChild).toHaveBeenCalledWith(dom.iframe);
     });
 
@@ -8397,10 +8415,15 @@ describe('YjsProjectBridge', () => {
         if (tag === 'canvas') return mockResized;
         if (tag === 'iframe') {
           // Return an iframe whose contentDocument supports open/write/close
+          const listeners = {};
           const mockIframeDoc = {
             open: mock(() => {}),
             write: mock(() => {}),
             close: mock(() => {}),
+            addEventListener: mock((type, listener) => {
+              listeners[type] = listener;
+            }),
+            dispatchEvent: mock((event) => listeners[event.type]?.(event)),
             readyState: 'complete',
             body: { appendChild: mock(() => {}) },
           };

@@ -964,8 +964,8 @@ made about them:
   a cache entry is unusable in tests, so the E2E harness dispatches
   `PageTransitionEvent`s with the real `persisted` flag and the semantics are
   asserted at unit level.
-- WebKit/Safari: this repository configures only the `chromium`, `firefox` and
-  `static` Playwright projects.
+- Safari itself: the `webkit` Playwright project runs these specs against the
+  WebKit engine in the nightly run, which is not the Safari application.
 - Mobile browsers, and the case where a hidden page is killed without firing
   `pagehide`.
 - SCORM 2004 behaviour beyond the shared-file changes: the 2004 exporter, its

@@ -13,7 +13,7 @@
  * `pr2192-actividades-sin-preguntas.elpx`.
  */
 import { test, expect } from '../fixtures/auth.fixture';
-import { gotoWorkarea, waitForAppReady } from '../helpers/workarea-helpers';
+import { gotoWorkarea, waitForAppReady, selectNavNode } from '../helpers/workarea-helpers';
 
 const MISSING_ID = 'idevice-tof-missing-questions';
 const NONARRAY_ID = 'idevice-tof-nonarray-questions';
@@ -91,7 +91,7 @@ test.describe('Editing a game iDevice saved without questions', () => {
             },
         );
 
-        await page.locator(`#menu_nav_content .nav-element[nav-id="${pageId}"]`).click();
+        await selectNavNode(page, pageId);
         await expect(page.locator(`.idevice_node#${MISSING_ID}`)).toBeVisible();
 
         // Opening the editor is what used to throw and leave the form dead.

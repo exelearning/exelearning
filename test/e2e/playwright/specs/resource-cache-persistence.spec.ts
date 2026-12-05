@@ -4,7 +4,11 @@ import { gotoWorkarea, waitForAppReady } from '../helpers/workarea-helpers';
 test('startup preserves current resource cache entries across reloads', async ({
     authenticatedPage,
     createProject,
+    browserName,
 }) => {
+    // A Playwright context does not persist, like a private window, and WebKit refuses to store a
+    // Blob in IndexedDB there: the resource cache stays empty and the editor fetches again (#2804).
+    test.skip(browserName === 'webkit', 'WebKit stores no Blob in IndexedDB in a session that does not persist');
     const page = authenticatedPage;
     const projectId = await createProject(page, 'Resource cache persistence');
     await gotoWorkarea(page, projectId);
@@ -51,7 +55,14 @@ test('startup preserves current resource cache entries across reloads', async ({
     });
 });
 
-test('startup keeps only the newest cache entry per resource', async ({ authenticatedPage, createProject }) => {
+test('startup keeps only the newest cache entry per resource', async ({
+    authenticatedPage,
+    createProject,
+    browserName,
+}) => {
+    // A Playwright context does not persist, like a private window, and WebKit refuses to store a
+    // Blob in IndexedDB there: the resource cache stays empty and the editor fetches again (#2804).
+    test.skip(browserName === 'webkit', 'WebKit stores no Blob in IndexedDB in a session that does not persist');
     const page = authenticatedPage;
     const projectId = await createProject(page, 'Resource cache pruning');
     await gotoWorkarea(page, projectId);

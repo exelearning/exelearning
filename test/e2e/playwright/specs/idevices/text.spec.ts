@@ -15,7 +15,10 @@ import { addTextIdevice } from '../../helpers/workarea-helpers';
 
 test.describe('Text iDevice', () => {
     test.describe('Basic Operations', () => {
-        test('should add text iDevice and edit content', async ({ authenticatedPage, createProject }) => {
+        test('should add text iDevice and edit content', { tag: '@smoke' }, async ({
+            authenticatedPage,
+            createProject,
+        }) => {
             const page = authenticatedPage;
             const workarea = new WorkareaPage(page);
 
@@ -48,7 +51,10 @@ test.describe('Text iDevice', () => {
             );
         });
 
-        test('should save and persist text content', async ({ authenticatedPage, createProject }) => {
+        test('should save and persist text content', { tag: '@smoke' }, async ({
+            authenticatedPage,
+            createProject,
+        }) => {
             const page = authenticatedPage;
             const workarea = new WorkareaPage(page);
 
@@ -1407,7 +1413,13 @@ test.describe('Text iDevice', () => {
     });
 
     test.describe('PDF Preview', () => {
-        test('should render PDF inline in preview', async ({ authenticatedPage, createProject }) => {
+        test('should render PDF inline in preview', async ({ authenticatedPage, createProject, browserName }) => {
+            // WebKit on macOS shows the PDF with its own viewer, and Playwright never sees that frame
+            // finish loading: every later click waits on it. WebKit on Linux has no viewer (#2804).
+            test.skip(
+                browserName === 'webkit' && process.platform === 'darwin',
+                'Playwright waits for ever on an inline PDF frame in WebKit on macOS',
+            );
             const page = authenticatedPage;
             const workarea = new WorkareaPage(page);
 
@@ -1724,7 +1736,10 @@ test.describe('Text iDevice', () => {
             expect(naturalWidth).toBeGreaterThan(0);
         });
 
-        test('should show image in preview after insert', async ({ authenticatedPage, createProject }) => {
+        test('should show image in preview after insert', { tag: '@smoke' }, async ({
+            authenticatedPage,
+            createProject,
+        }) => {
             const page = authenticatedPage;
             const workarea = new WorkareaPage(page);
 

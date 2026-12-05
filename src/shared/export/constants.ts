@@ -877,8 +877,10 @@ export const PRERENDERED_LATEX_CSS = `/* Pre-rendered LaTeX (SVG+MathML) - MathJ
 .exe-math-rendered svg line.mjx-solid { stroke-width: 60 !important; }
 .exe-math-rendered svg rect[data-frame="true"] { fill: none; stroke-width: 60 !important; }
 /* Hide assistive MathML visually but keep it accessible for screen readers.
-   position:absolute removes it from layout so it never shifts the SVG baseline. */
-.exe-math-rendered math { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); clip-path: inset(50%); }`;
+   position:absolute removes it from layout so it never shifts the SVG baseline.
+   left:0 because WebKit sizes <math> by its content whatever width says: left where
+   the formula ends, it hangs past the right edge and the page scrolls sideways. */
+.exe-math-rendered math { position: absolute; left: 0; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); clip-path: inset(50%); }`;
 
 // =============================================================================
 // iDevice Type Mappings

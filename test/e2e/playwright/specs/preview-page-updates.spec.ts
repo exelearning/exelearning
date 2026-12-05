@@ -153,7 +153,10 @@ test.describe('Preview Page Updates', () => {
         expect(fields!.pageName).toBe(newName);
     });
 
-    test('should reflect page order in Preview navigation', async ({ authenticatedPage, createProject }) => {
+    test('should reflect page order in Preview navigation', { tag: '@smoke' }, async ({
+        authenticatedPage,
+        createProject,
+    }) => {
         const page = authenticatedPage;
 
         // Create a new project

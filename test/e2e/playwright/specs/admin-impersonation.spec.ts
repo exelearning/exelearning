@@ -1,10 +1,11 @@
-import { test, expect } from '@playwright/test';
+import { baseTest as test, expect, skipWithoutBrowserSetSecureCookies } from '../fixtures/auth.fixture';
 
 test.describe('Admin Impersonation', () => {
     test('should impersonate a user, keep banner visible, and return to admin', async ({ page }, testInfo) => {
         if (testInfo.project.name.includes('static')) {
             test.skip(true, 'Impersonation requires server routes');
         }
+        skipWithoutBrowserSetSecureCookies(test, testInfo);
 
         const adminEmail = 'admin@exelearning.test';
         const adminPassword = 'AdminPass123!';

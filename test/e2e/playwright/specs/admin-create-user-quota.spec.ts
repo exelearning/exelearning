@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { baseTest as test, expect } from '../fixtures/auth.fixture';
 
 /**
  * The create-user modal in /admin says "Leave empty for unlimited quota". Clearing the field

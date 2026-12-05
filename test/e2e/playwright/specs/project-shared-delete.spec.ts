@@ -1,7 +1,7 @@
-import { test, expect, Browser, Page } from '@playwright/test';
+import { expect, Browser, Page } from '@playwright/test';
 import { OpenProjectModalPage } from '../pages/open-project-modal.page';
 import { ShareModalPage } from '../pages/share-modal.page';
-import { waitForLoadingScreenHidden } from '../fixtures/auth.fixture';
+import { baseTest as test, waitForLoadingScreenHidden } from '../fixtures/auth.fixture';
 
 async function loginAsUser(browser: Browser, baseURL: string, email: string, password: string) {
     const context = await browser.newContext({ baseURL });

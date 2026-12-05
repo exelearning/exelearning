@@ -3447,6 +3447,17 @@ class YjsProjectBridge {
       iframeDoc.write(html);
       iframeDoc.close();
 
+      // html2canvas waits for the load event of a frame it creates in this
+      // document. WebKit runs no listener on a document that may not run
+      // scripts, so there the capture would never end: go without a screenshot.
+      let listens = false;
+      iframeDoc.addEventListener('exe-capture-probe', () => { listens = true; }, { once: true });
+      iframeDoc.dispatchEvent(new Event('exe-capture-probe'));
+      if (!listens) {
+        Logger.log('[YjsProjectBridge] Screenshot: this browser cannot capture a frame without scripts');
+        return null;
+      }
+
       // Wait for content to render
       await new Promise((resolve) => {
         if (iframeDoc.readyState === 'complete') {
