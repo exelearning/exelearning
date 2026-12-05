@@ -19,6 +19,7 @@ import type {
 } from '../interfaces';
 import { getIdeviceConfig, getIdeviceExportFiles, isIdeviceJsModule } from '../../../services/idevice-config';
 import { isComponentVisible, isTeacherOnly } from '../utils/visibility';
+import { rewriteFilesTmpPaths } from '../adapters/ExportAssetResolver';
 import { deriveBlockIcon, resolveRenamedThemeIcon } from '../../block-icon';
 import { HELP_ICON_FALLBACK_DATA_URI, MATERIAL_ICON_FALLBACK } from '../../material-icons/spriteParser';
 
@@ -482,22 +483,8 @@ ${contentHtml}
             });
         }
 
-        // Fix files/tmp/ paths (from server temp paths)
-        // Skip blob: URLs that might be embedded in paths
-        result = result.replace(/files\/tmp\/[^"'\s]+\/([^/]+\/[^"'\s]+)/g, (_match, relativePath) => {
-            if (relativePath.startsWith('blob:') || relativePath.startsWith('data:')) {
-                return _match;
-            }
-            return `${basePath}content/resources/${relativePath}`;
-        });
-
-        // Fix relative paths that start with /files/
-        result = result.replace(/["']\/files\/tmp\/[^"']+\/([^"']+)["']/g, (_match, path) => {
-            if (path.startsWith('blob:') || path.startsWith('data:')) {
-                return _match;
-            }
-            return `"${basePath}content/resources/${path}"`;
-        });
+        // Fix server temp paths (files/tmp/... and quoted /files/tmp/...), shared with ExportAssetResolver
+        result = rewriteFilesTmpPaths(result, `${basePath}content/resources/`);
 
         // Fix legacy ELP format: src="resources/filename.png"
         // These are relative paths without asset:// or {{context_path}} prefix

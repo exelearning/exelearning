@@ -118,6 +118,7 @@ export {
     getUpdateStats,
     saveIncrementalUpdate,
     deleteUpdatesUpToVersion,
+    deleteUpdatesByIds,
     loadDocumentWithUpdates,
     // Version history operations
     createVersionSnapshot,

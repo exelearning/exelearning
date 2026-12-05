@@ -2,7 +2,7 @@
  * ImsExporter tests (IMS Content Package)
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'bun:test';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, spyOn } from 'bun:test';
 import { loadIdeviceConfigs, resetIdeviceConfigCache } from '../../../services/idevice-config';
 import { ImsExporter } from './ImsExporter';
 import { unzipSync } from 'fflate';
@@ -738,6 +738,407 @@ describe('ImsExporter', () => {
             // The hidden page is excluded from the rendered organization/manifest.
             const manifest = zip.files.get('imsmanifest.xml') as string;
             expect(manifest).not.toContain('Secret Draft');
+        });
+    });
+
+    describe('export pipeline: pre-rendering, fallbacks and optional resources', () => {
+        let warnSpy: ReturnType<typeof spyOn>;
+        let logSpy: ReturnType<typeof spyOn>;
+
+        beforeEach(() => {
+            warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+            logSpy = spyOn(console, 'log').mockImplementation(() => {});
+        });
+
+        afterEach(() => {
+            warnSpy.mockRestore();
+            logSpy.mockRestore();
+        });
+
+        const text = (path: string): string => {
+            const content = zip.files.get(path);
+            expect(content).toBeDefined();
+            return typeof content === 'string' ? content : new TextDecoder().decode(content as Uint8Array);
+        };
+
+        const manifest = (): string => text('imsmanifest.xml');
+
+        // The pre-render stylesheets are protected Html5Exporter helpers; read them
+        // through a narrow view so the expectations track their real content.
+        type PreRenderCss = { getPreRenderedLatexCss(): string; getPreRenderedMermaidCss(): string };
+        const latexCss = (): string => (exporter as unknown as PreRenderCss).getPreRenderedLatexCss();
+        const mermaidCss = (): string => (exporter as unknown as PreRenderCss).getPreRenderedMermaidCss();
+
+        describe('LaTeX and Mermaid pre-rendering', () => {
+            it('uses the pre-rendered HTML of every hook and appends both pre-render stylesheets', async () => {
+                const result = await exporter.export({
+                    preRenderDataGameLatex: async html => ({
+                        html: html.replace('</body>', '<i>datagame</i></body>'),
+                        count: 1,
+                    }),
+                    preRenderLatex: async html => ({
+                        html: html.replace('</body>', '<i>latex</i></body>'),
+                        hasLatex: true,
+                        latexRendered: true,
+                        count: 2,
+                    }),
+                    preRenderMermaid: async html => ({
+                        html: html.replace('</body>', '<i>mermaid</i></body>'),
+                        hasMermaid: true,
+                        mermaidRendered: true,
+                        count: 1,
+                    }),
+                });
+
+                expect(result.success).toBe(true);
+                for (const page of ['index.html', 'html/chapter-1.html']) {
+                    const html = text(page);
+                    expect(html).toContain('<i>datagame</i>');
+                    expect(html).toContain('<i>latex</i>');
+                    expect(html).toContain('<i>mermaid</i>');
+                }
+                const baseCss = text('content/css/base.css');
+                expect(baseCss.startsWith('/* base css */\n')).toBe(true);
+                expect(baseCss).toContain(latexCss());
+                expect(baseCss).toContain(mermaidCss());
+                const logs = (logSpy.mock.calls as unknown[][]).map((call: unknown[]) => String(call[0]));
+                expect(logs).toContain('[ImsExporter] Pre-rendered LaTeX in 1 DataGame(s) on page: Introduction');
+                expect(logs).toContain('[ImsExporter] Pre-rendered 2 LaTeX expressions on page: Chapter 1');
+                expect(logs).toContain('[ImsExporter] Pre-rendered 1 Mermaid diagram(s) on page: Introduction');
+            });
+
+            it('keeps the original HTML and base CSS when the hooks render nothing', async () => {
+                const result = await exporter.export({
+                    preRenderDataGameLatex: async html => ({ html: `${html}<!--ignored-->`, count: 0 }),
+                    preRenderLatex: async html => ({
+                        html: `${html}<!--ignored-->`,
+                        hasLatex: false,
+                        latexRendered: false,
+                        count: 0,
+                    }),
+                    preRenderMermaid: async html => ({
+                        html: `${html}<!--ignored-->`,
+                        hasMermaid: false,
+                        mermaidRendered: false,
+                        count: 0,
+                    }),
+                });
+
+                expect(result.success).toBe(true);
+                expect(text('index.html')).not.toContain('<!--ignored-->');
+                expect(text('content/css/base.css')).toBe('/* base css */');
+            });
+
+            it('only adds the LaTeX stylesheet when only LaTeX was rendered', async () => {
+                await exporter.export({
+                    preRenderLatex: async html => ({ html, hasLatex: true, latexRendered: true, count: 1 }),
+                });
+
+                expect(text('content/css/base.css')).toBe(`/* base css */\n${latexCss()}`);
+            });
+
+            it('only adds the Mermaid stylesheet when only Mermaid was rendered', async () => {
+                await exporter.export({
+                    preRenderMermaid: async html => ({ html, hasMermaid: true, mermaidRendered: true, count: 3 }),
+                });
+
+                expect(text('content/css/base.css')).toBe(`/* base css */\n${mermaidCss()}`);
+            });
+
+            it('skips the LaTeX hooks but still runs Mermaid when the author requested MathJax', async () => {
+                let latexCalls = 0;
+                exporter = new ImsExporter(new MockDocument({ addMathJax: true }, samplePages), resources, assets, zip);
+
+                await exporter.export({
+                    preRenderDataGameLatex: async html => {
+                        latexCalls++;
+                        return { html, count: 1 };
+                    },
+                    preRenderLatex: async html => {
+                        latexCalls++;
+                        return { html, hasLatex: true, latexRendered: true, count: 1 };
+                    },
+                    preRenderMermaid: async html => ({
+                        html: html.replace('</body>', '<i>mermaid</i></body>'),
+                        hasMermaid: true,
+                        mermaidRendered: true,
+                        count: 1,
+                    }),
+                });
+
+                expect(latexCalls).toBe(0);
+                expect(text('index.html')).toContain('<i>mermaid</i>');
+                expect(text('content/css/base.css')).toBe(`/* base css */\n${mermaidCss()}`);
+            });
+
+            it('warns and keeps exporting when any pre-render hook throws', async () => {
+                const result = await exporter.export({
+                    preRenderDataGameLatex: async () => {
+                        throw new Error('datagame boom');
+                    },
+                    preRenderLatex: async () => {
+                        throw new Error('latex boom');
+                    },
+                    preRenderMermaid: async () => {
+                        throw new Error('mermaid boom');
+                    },
+                });
+
+                expect(result.success).toBe(true);
+                const warnings = (warnSpy.mock.calls as unknown[][]).map((call: unknown[]) => String(call[0]));
+                expect(warnings.filter((w: string) => w.includes('DataGame LaTeX pre-render failed'))).toHaveLength(2);
+                expect(warnings.filter((w: string) => w.includes('] LaTeX pre-render failed'))).toHaveLength(2);
+                expect(warnings.filter((w: string) => w.includes('Mermaid pre-render failed'))).toHaveLength(2);
+                expect(text('content/css/base.css')).toBe('/* base css */');
+                expect(text('index.html')).toContain('IMS Content Introduction');
+            });
+        });
+
+        describe('missing or failing resources', () => {
+            it('fails the export with a clear error when base.css is unavailable', async () => {
+                resources.fetchContentCss = async () => new Map();
+
+                const result = await exporter.export();
+
+                expect(result).toEqual({ success: false, error: 'Failed to fetch content/css/base.css' });
+            });
+
+            it('reports non-Error throwables as strings', async () => {
+                resources.fetchContentCss = async () => {
+                    throw 'css server offline';
+                };
+
+                const result = await exporter.export();
+
+                expect(result).toEqual({ success: false, error: 'css server offline' });
+            });
+
+            it('writes a fallback theme and lists it in the manifest when the theme cannot be fetched', async () => {
+                resources.fetchTheme = async () => {
+                    throw new Error('theme missing');
+                };
+
+                const result = await exporter.export();
+
+                expect(result.success).toBe(true);
+                expect(text('theme/style.css')).toBe(exporter.getFallbackThemeCss());
+                expect(text('theme/style.js')).toBe(exporter.getFallbackThemeJs());
+                expect(manifest()).toContain('theme/style.css');
+                expect(manifest()).toContain('theme/style.js');
+            });
+
+            it('continues without base or extra libraries when their fetch fails', async () => {
+                resources.fetchBaseLibraries = async () => {
+                    throw new Error('no base libs');
+                };
+                resources.fetchLibraryFiles = async () => {
+                    throw new Error('no libs');
+                };
+
+                const result = await exporter.export();
+
+                expect(result.success).toBe(true);
+                expect(zip.files.has('libs/jquery/jquery.min.js')).toBe(false);
+                expect(zip.files.has('libs/common_i18n.js')).toBe(true);
+                expect(zip.files.has('index.html')).toBe(true);
+            });
+
+            it('adds new extra libraries but never overwrites a base library with the same path', async () => {
+                resources.fetchLibraryFiles = async () =>
+                    new Map([
+                        ['jquery/jquery.min.js', Buffer.from('// other')],
+                        ['extra/extra.js', Buffer.from('// extra')],
+                    ]);
+
+                await exporter.export();
+
+                expect(text('libs/jquery/jquery.min.js')).toBe('// jquery');
+                expect(text('libs/extra/extra.js')).toBe('// extra');
+                expect(manifest()).toContain('libs/extra/extra.js');
+                expect(manifest().match(/libs\/jquery\/jquery\.min\.js/g)?.length).toBe(1);
+            });
+
+            it('packages iDevice resources under their normalized type', async () => {
+                const requested: string[] = [];
+                resources.fetchIdeviceResources = async (type: string) => {
+                    requested.push(type);
+                    return new Map([['text.js', Buffer.from('// idevice js')]]);
+                };
+
+                const result = await exporter.export();
+
+                expect(result.success).toBe(true);
+                expect(requested.length).toBeGreaterThan(0);
+                const normalized = resources.normalizeIdeviceType(requested[0]);
+                expect(text(`idevices/${normalized}/text.js`)).toBe('// idevice js');
+                expect(manifest()).toContain(`idevices/${normalized}/text.js`);
+            });
+
+            it('ignores iDevices whose resources cannot be fetched', async () => {
+                resources.fetchIdeviceResources = async () => {
+                    throw new Error('no idevice files');
+                };
+
+                const result = await exporter.export();
+
+                expect(result.success).toBe(true);
+                expect([...zip.files.keys()].some(path => path.startsWith('idevices/'))).toBe(false);
+            });
+        });
+
+        describe('global font', () => {
+            const fontDocument = () => new MockDocument({ globalFont: 'opendyslexic' }, samplePages);
+
+            it('packages the font files, lists them in the manifest and styles every page', async () => {
+                const requested: string[] = [];
+                resources.fetchGlobalFontFiles = async (font: string) => {
+                    requested.push(font);
+                    return new Map([['fonts/global/opendyslexic/OpenDyslexic-Regular.woff', Buffer.from('woff')]]);
+                };
+                exporter = new ImsExporter(fontDocument(), resources, assets, zip);
+
+                const result = await exporter.export();
+
+                expect(result.success).toBe(true);
+                expect(requested).toEqual(['opendyslexic']);
+                expect(text('fonts/global/opendyslexic/OpenDyslexic-Regular.woff')).toBe('woff');
+                expect(manifest()).toContain('fonts/global/opendyslexic/OpenDyslexic-Regular.woff');
+                expect(text('index.html')).toContain('exe-global-font-opendyslexic');
+                expect(text('html/chapter-1.html')).toContain('exe-global-font-opendyslexic');
+            });
+
+            it('still styles the pages when the font provider returns no files', async () => {
+                exporter = new ImsExporter(fontDocument(), resources, assets, zip);
+
+                const result = await exporter.export();
+
+                expect(result.success).toBe(true);
+                expect([...zip.files.keys()].some(path => path.startsWith('fonts/'))).toBe(false);
+                expect(text('index.html')).toContain('exe-global-font-opendyslexic');
+            });
+
+            it('resolves font URLs relative to each page depth', () => {
+                const exporterWithFont = new ImsExporter(fontDocument(), resources, assets, zip);
+                const meta = fontDocument().getMetadata();
+
+                const indexHtml = exporterWithFont.generateImsPageHtml(samplePages[0], samplePages, meta, true);
+                const subHtml = exporterWithFont.generateImsPageHtml(samplePages[1], samplePages, meta, false);
+
+                expect(indexHtml).toMatch(/url\(["']?fonts\/global\/opendyslexic\//);
+                expect(subHtml).toMatch(/url\(["']?\.\.\/fonts\/global\/opendyslexic\//);
+                expect(indexHtml).toMatch(/<body[^>]*class="[^"]*exe-ims[^"]*exe-global-font-opendyslexic/);
+            });
+
+            it('does not request font files or add a font class for the default font', async () => {
+                let requested = false;
+                resources.fetchGlobalFontFiles = async () => {
+                    requested = true;
+                    return null;
+                };
+                exporter = new ImsExporter(
+                    new MockDocument({ globalFont: 'default' }, samplePages),
+                    resources,
+                    assets,
+                    zip,
+                );
+
+                await exporter.export();
+
+                expect(requested).toBe(false);
+                expect(text('index.html')).not.toContain('exe-global-font-');
+            });
+
+            it('warns and still exports when the font files cannot be fetched', async () => {
+                resources.fetchGlobalFontFiles = async () => {
+                    throw new Error('font CDN down');
+                };
+                exporter = new ImsExporter(fontDocument(), resources, assets, zip);
+
+                const result = await exporter.export();
+
+                expect(result.success).toBe(true);
+                expect(warnSpy).toHaveBeenCalledWith(
+                    '[ImsExporter] Failed to fetch global font files: opendyslexic',
+                    expect.any(Error),
+                );
+            });
+        });
+
+        describe('download-source-file (ELPX) support', () => {
+            const downloadPages = (): ExportPage[] => [
+                samplePages[0],
+                {
+                    ...samplePages[1],
+                    blocks: [
+                        {
+                            id: 'block-download',
+                            name: 'Download',
+                            order: 0,
+                            components: [
+                                {
+                                    id: 'comp-download',
+                                    type: 'FreeTextIdevice',
+                                    order: 0,
+                                    content: '<a href="exe-package:elp">Download the source</a>',
+                                    properties: {},
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ];
+
+            beforeEach(() => {
+                resources.fetchLibraryFiles = async (files: string[]) =>
+                    new Map(
+                        files
+                            .filter(f => f.includes('elpx') || f.includes('fflate'))
+                            .map(f => [f, Buffer.from(`// ${f}`)]),
+                    );
+                exporter = new ImsExporter(new MockDocument({}, downloadPages()), resources, assets, zip);
+            });
+
+            it('bundles the download libraries and an ELPX manifest listing every packaged file', async () => {
+                const result = await exporter.export();
+
+                expect(result.success).toBe(true);
+                expect(zip.files.has('libs/fflate/fflate.umd.js')).toBe(true);
+                expect(zip.files.has('libs/exe_elpx_download/exe_elpx_download.js')).toBe(true);
+                const elpxManifest = text('libs/elpx-manifest.js');
+                const listed = JSON.parse(
+                    elpxManifest.slice(elpxManifest.indexOf('{'), elpxManifest.lastIndexOf('}') + 1),
+                );
+                expect(listed.projectTitle).toBe('Test IMS Project');
+                expect(listed.files).toEqual(
+                    expect.arrayContaining([
+                        'index.html',
+                        'html/chapter-1.html',
+                        'content/css/base.css',
+                        'content.xml',
+                        'libs/fflate/fflate.umd.js',
+                        'libs/elpx-manifest.js',
+                    ]),
+                );
+                expect(manifest()).toContain('libs/elpx-manifest.js');
+            });
+
+            it('injects the download scripts only into pages with a download link, using the page depth', async () => {
+                await exporter.export();
+
+                const subpage = text('html/chapter-1.html');
+                expect(subpage).toContain('<script src="../libs/fflate/fflate.umd.js"> </script>');
+                expect(subpage).toContain('<script src="../libs/exe_elpx_download/exe_elpx_download.js"> </script>');
+                expect(subpage).toContain('<script src="../libs/elpx-manifest.js"> </script>');
+                expect(text('index.html')).not.toContain('elpx-manifest.js');
+            });
+
+            it('does not write an ELPX manifest for projects without download links', async () => {
+                exporter = new ImsExporter(document, resources, assets, zip);
+
+                await exporter.export();
+
+                expect(zip.files.has('libs/elpx-manifest.js')).toBe(false);
+            });
         });
     });
 });
