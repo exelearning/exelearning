@@ -31,7 +31,7 @@ import {
     remove,
 } from '../../../services/file-helper';
 import { buildAssetStoragePath } from '../../../utils/asset-paths';
-import { isSafePathSegment, sanitizeFileExtension } from '../../../utils/safe-path';
+import { isSafePathSegment, sanitizeFileExtension, sanitizeFolderPath } from '../../../utils/safe-path';
 import { withDocument, setAssetMetadata, deleteAssetMetadata, type AssetMetadata } from '../../../yjs';
 import { castRequestBody } from '../../types/request-payloads';
 import { authenticateRequest, errorResponse, successResponse, checkProjectAccess } from './types';
@@ -72,17 +72,6 @@ function serializeAsset(asset: Asset): SerializedAsset {
         createdAt: asset.created_at,
         updatedAt: asset.updated_at,
     };
-}
-
-/**
- * Sanitize folder path to prevent path traversal
- */
-function sanitizeFolderPath(folderPath: string | undefined | null): string {
-    if (!folderPath) return '';
-    let sanitized = folderPath.trim().replace(/^\/+|\/+$/g, '');
-    sanitized = sanitized.replace(/\.\./g, '').replace(/\/+/g, '/');
-    sanitized = sanitized.replace(/[^a-zA-Z0-9\-_./]/g, '_');
-    return sanitized;
 }
 
 // ============================================================================
