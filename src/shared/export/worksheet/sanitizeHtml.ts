@@ -147,6 +147,18 @@ export interface SanitizeOptions {
 function renderNode(node: HtmlNode, options: SanitizeOptions, insideLink = false): Rendered {
     if ('value' in node) return { html: escapeText(node.value), stripped: false };
     if (!('tagName' in node)) return { html: '', stripped: false };
+    // A saved SVG formula cannot pass the worksheet sanitizer, but its source can. Render it
+    // again only after the activity has been converted, preserving the sanitizer's SVG boundary.
+    const latex = attributeOf(node, 'data-latex');
+    if (node.tagName === 'span' && latex && attributeOf(node, 'class')?.split(/\s+/).includes('exe-math-rendered')) {
+        const display = attributeOf(node, 'data-display') === 'block';
+        const source = /^(?:\\\(|\\\[|\$\$|\\begin\{)/.test(latex)
+            ? latex
+            : display
+              ? `\\[${latex}\\]`
+              : `\\(${latex}\\)`;
+        return { html: escapeText(source), stripped: false };
+    }
     if (STRIPPED_WITH_CONTENT.has(node.tagName)) {
         // Paper cannot play what was embedded from the web, but it can say where to find it, in
         // the place it was. Content from anywhere else leaves nothing a reader could follow, and

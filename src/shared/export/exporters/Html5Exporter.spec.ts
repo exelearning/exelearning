@@ -2,9 +2,11 @@
  * Html5Exporter tests
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'bun:test';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, spyOn } from 'bun:test';
 import { loadIdeviceConfigs, resetIdeviceConfigCache } from '../../../services/idevice-config';
 import { Html5Exporter } from './Html5Exporter';
+import { ServerLatexPreRenderer } from '../prerender/ServerLatexPreRenderer';
+import { FflateZipProvider } from '../providers/FflateZipProvider';
 import { unzipSync } from 'fflate';
 import type {
     ExportDocument,
@@ -104,6 +106,9 @@ class MockResourceProvider implements ResourceProvider {
 
     async fetchLibraryFiles(_files: string[]): Promise<Map<string, Uint8Array>> {
         const files = new Map<string, Buffer>();
+        for (const name of _files.filter(file => file.startsWith('exe_print/'))) {
+            files.set(name, Buffer.from(name.endsWith('strings.json') ? '["Print"]' : '// print resource'));
+        }
         if (_files.includes('material-icons/material-icons.svg')) {
             files.set(
                 'material-icons/material-icons.svg',
@@ -285,6 +290,65 @@ describe('Html5Exporter', () => {
     });
 
     describe('Export Process', () => {
+        it('prepares generated print formulas in the server ZIP while preserving editable source', async () => {
+            const pages = structuredClone(samplePages);
+            const content =
+                '<div class="mathoperations-DataGame">{"mode":1,"number":2,"min":4,"max":4,"operations":"1000"}</div>';
+            pages[0].blocks[0].components = [
+                { id: 'fractions', type: 'mathematicaloperations', order: 0, content, properties: {} },
+            ];
+            const source = JSON.stringify(pages);
+            const renderer = new ServerLatexPreRenderer();
+            const result = await new Html5Exporter(
+                new MockDocument({ addPrintButton: true, addMathJax: false }, pages),
+                resources,
+                assets,
+                new FflateZipProvider(),
+            ).export({
+                preRenderLatex: html => renderer.preRender(html),
+                preRenderDataGameLatex: html => renderer.preRenderDataGameLatex(html),
+            });
+            expect(result.success).toBe(true);
+            const files = unzipSync(new Uint8Array(result.data!));
+            expect(files['print.html']).toBeDefined();
+            expect(Object.keys(files).filter(name => name.startsWith('libs/exe_math/'))).toEqual([]);
+            const printData = new TextDecoder().decode(files['libs/exe_print/data.js']);
+            expect(printData).toContain('preRenderedBody');
+            const snapshot = JSON.parse(printData.slice('window.__exePrintPackage='.length, -1));
+            expect(snapshot.math.activities.fractions.document.activity.preRenderedBody).toContain('<svg');
+            expect(snapshot.math.activities.fractions.worksheet.activity.preRenderedBody).toContain('<math');
+            expect(new TextDecoder().decode(files['content.xml'])).toContain('mathoperations-DataGame');
+            expect(JSON.stringify(pages)).toBe(source);
+        });
+
+        it('still exports with a print button when a formula cannot be pre-rendered', async () => {
+            const pages = structuredClone(samplePages);
+            // The renderer leaves a formula with formatting inside it as source, on the pages too.
+            const kept = String.raw`<p>\(x <strong>+</strong> y\)</p>`;
+            pages[0].blocks[0].components = [{ id: 'text', type: 'text', order: 0, content: kept, properties: {} }];
+            const renderer = new ServerLatexPreRenderer();
+            const warn = spyOn(console, 'warn').mockImplementation(() => {});
+            try {
+                const result = await new Html5Exporter(
+                    new MockDocument({ addPrintButton: true, addMathJax: false }, pages),
+                    resources,
+                    assets,
+                    new FflateZipProvider(),
+                ).export({
+                    preRenderLatex: html => renderer.preRender(html),
+                    preRenderDataGameLatex: html => renderer.preRenderDataGameLatex(html),
+                });
+                expect(result.success).toBe(true);
+                const printData = new TextDecoder().decode(
+                    unzipSync(new Uint8Array(result.data!))['libs/exe_print/data.js'],
+                );
+                const snapshot = JSON.parse(printData.slice('window.__exePrintPackage='.length, -1));
+                expect(snapshot.pages[0].blocks[0].components[0].content).toBe(kept);
+            } finally {
+                warn.mockRestore();
+            }
+        });
+
         it('should export successfully', async () => {
             const result = await exporter.export();
 
@@ -1952,6 +2016,57 @@ describe('Html5Exporter', () => {
 
             // Should NOT have search_index.js file
             expect(zip.files.has('search_index.js')).toBe(false);
+        });
+    });
+
+    describe('Print Button and print.html Support', () => {
+        it('should not include print.html or print button when addPrintButton is disabled (default)', async () => {
+            document = new MockDocument({ addPrintButton: false }, [
+                {
+                    id: 'page1',
+                    title: 'Page 1',
+                    parentId: null,
+                    order: 0,
+                    blocks: [],
+                },
+            ]);
+            exporter = new Html5Exporter(document, resources, assets, zip);
+
+            await exporter.export();
+
+            expect(zip.files.has('print.html')).toBe(false);
+            const indexHtml = zip.files.get('index.html') as string;
+            expect(indexHtml).not.toContain('id="exe-print-btn"');
+
+            const previewFiles = await exporter.generateForPreview();
+            expect(previewFiles.has('print.html')).toBe(false);
+        });
+
+        it('should include print.html and print button when addPrintButton is enabled', async () => {
+            document = new MockDocument({ addPrintButton: true }, [
+                {
+                    id: 'page1',
+                    title: 'Page 1',
+                    parentId: null,
+                    order: 0,
+                    blocks: [],
+                },
+            ]);
+            exporter = new Html5Exporter(document, resources, assets, zip);
+
+            const result = await exporter.export();
+            expect(result.success).toBe(true);
+
+            expect(zip.files.has('print.html')).toBe(true);
+            const indexHtml = zip.files.get('index.html') as string;
+            expect(indexHtml).toContain('id="exe-print-btn"');
+            const printHtml = zip.files.get('print.html') as string;
+            expect(printHtml).toContain('id="printPreviewMount"');
+            expect(printHtml).toContain('libs/exe_print/runtime.js');
+            expect(zip.files.has('libs/exe_print/data.js')).toBe(true);
+
+            const previewFiles = await exporter.generateForPreview();
+            expect(previewFiles.has('print.html')).toBe(true);
         });
     });
 

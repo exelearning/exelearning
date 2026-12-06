@@ -15,12 +15,14 @@
  */
 
 import { mathjax } from '@mathjax/src/js/mathjax.js';
+import { SerializedMmlVisitor } from '@mathjax/src/js/core/MmlTree/SerializedMmlVisitor.js';
 import { TeX } from '@mathjax/src/js/input/tex.js';
 import { SVG } from '@mathjax/src/js/output/svg.js';
 import { liteAdaptor } from '@mathjax/src/js/adaptors/liteAdaptor.js';
 import { RegisterHTMLHandler } from '@mathjax/src/js/handlers/html.js';
 import type { LatexPreRenderResult, ServerLatexPreRendererInterface } from './interfaces';
 import { TEX_PACKAGES } from './mathjax-packages';
+import { NON_RENDERABLE_JSON_KEYS } from './jsonLatexPolicy';
 import { decryptDataGame, encryptDataGame } from '../utils/dataGameCipher';
 
 // LaTeX detection patterns (for hasLatex quick check)
@@ -50,17 +52,6 @@ const SKIP_CONTENT_TAGS = new Set(['script', 'style', 'code', 'pre', 'textarea',
 // and must be pre-rendered recursively inside data-idevice-json-data. Mirrors
 // RECURSIVE_JSON_LATEX_IDEVICES in public/app/common/LatexPreRenderer.js.
 const RECURSIVE_JSON_LATEX_IDEVICES = new Set(['trueorfalse', 'adaptative-quiz', 'scrambled-list', 'form']);
-
-// JSON keys whose values are compared/used verbatim at runtime, or rendered in a
-// context that cannot show an SVG (access codes, identifiers, button labels placed
-// in an <input value="">). These must never be turned into pre-rendered <span>
-// markup -- even if they contain LaTeX-like delimiters. Otherwise the substituted
-// SVG would change the literal (e.g. adaptative-quiz enterCodeAccess() matches
-// itinerary.codeAccess), appear as raw markup (scrambled-list buttonText), or
-// corrupt an <option value=""> while breaking the value/answer comparison
-// (form dropdown wrongAnswersValue).
-// Mirrors NON_RENDERABLE_JSON_KEYS in public/app/common/LatexPreRenderer.js.
-const NON_RENDERABLE_JSON_KEYS = new Set(['codeAccess', 'buttonText', 'wrongAnswersValue']);
 
 /**
  * Clean LaTeX string by removing HTML tags and decoding entities
@@ -306,24 +297,9 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
             const svgMatch = svgOutput.match(/<svg[^>]*>[\s\S]*?<\/svg>/i);
             const svgHtml = svgMatch ? svgMatch[0] : '';
 
-            // Generate MathML using tex2mml
-            let mathmlHtml = '';
-            try {
-                const mmlNode = await this.htmlDoc.convertPromise(cleanLatex, {
-                    display: display === 'block',
-                    em: 16,
-                    ex: 8,
-                    containerWidth: 80 * 16,
-                });
-                // Try to extract MathML from assistive-mml if present
-                const assistiveMml = this.adaptor.innerHTML(mmlNode);
-                const mathMatch = assistiveMml.match(/<math[^>]*>[\s\S]*?<\/math>/i);
-                if (mathMatch) {
-                    mathmlHtml = mathMatch[0];
-                }
-            } catch {
-                // MathML generation failed, continue without it
-            }
+            // Serialize the compiled tree from this same conversion. Converting a second time
+            // neither enables assistive MathML nor preserves equation numbering.
+            const mathmlHtml = new SerializedMmlVisitor().visitTree(this.tex.parseOptions.root);
 
             return { svg: svgHtml, mathml: mathmlHtml };
         } catch (error) {
