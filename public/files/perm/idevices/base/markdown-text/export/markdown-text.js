@@ -91,14 +91,7 @@ var $markdowntext = {
                 .attr('data-text-a', textA)
                 .attr('data-text-b', textB);
             $btn.off('click').closest('.feedback-button').removeClass('clearfix');
-            const feedbackHelper =
-                typeof $exeDevices !== 'undefined' && $exeDevices.iDevice && $exeDevices.iDevice.feedback
-                    ? $exeDevices.iDevice.feedback
-                    : null;
-            if (feedbackHelper) {
-                const $feedback = $btn.closest('.feedback-button').next('.feedback');
-                feedbackHelper.init($btn[0], $feedback[0], $feedback.is(':visible'));
-            }
+            $markdowntext.initFeedbackState($btn);
 
             $btn.on('click', (event) => {
                 event.preventDefault();
@@ -113,13 +106,13 @@ var $markdowntext = {
 
                 if (feedbackEl.is(':visible')) {
                     btn.val(btn.attr('data-text-a'));
-                    if (feedbackHelper) feedbackHelper.setExpanded(btn[0], false);
+                    $markdowntext.setFeedbackState(btn, false);
                     feedbackEl.fadeOut(() => {
                         $markdowntext.working = false;
                     });
                 } else {
                     btn.val(btn.attr('data-text-b'));
-                    if (feedbackHelper) feedbackHelper.setExpanded(btn[0], true);
+                    $markdowntext.setFeedbackState(btn, true);
                     feedbackEl.fadeIn(() => {
                         $markdowntext.working = false;
                     });
@@ -144,6 +137,39 @@ var $markdowntext = {
     },
 
     init(data, accessibility) {},
+
+    feedbackIdCount: 0,
+
+    /**
+     * Link the feedback button to its feedback and expose its state to
+     * assistive technologies (aria-controls / aria-expanded). Kept inside
+     * the iDevice: the toggler is a candidate shared component for #2769.
+     * @param {jQuery} $btn - The feedback toggle button
+     */
+    initFeedbackState($btn) {
+        const button = $btn[0];
+        const feedbackEl = $btn.closest('.feedback-button').next('.feedback')[0];
+        if (!button || !feedbackEl) return;
+        if (!feedbackEl.id) {
+            let id;
+            do {
+                $markdowntext.feedbackIdCount += 1;
+                id = `exe-markdown-feedback-${$markdowntext.feedbackIdCount}`;
+            } while (document.getElementById(id));
+            feedbackEl.id = id;
+        }
+        button.setAttribute('aria-controls', feedbackEl.id);
+        $markdowntext.setFeedbackState($btn, $(feedbackEl).is(':visible'));
+    },
+
+    /**
+     * Update the state of the feedback button.
+     * @param {jQuery} $btn
+     * @param {boolean} expanded - Whether the feedback is now shown
+     */
+    setFeedbackState($btn, expanded) {
+        if ($btn[0]) $btn[0].setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    },
 
     extractMarkdownHtml(data, rawKey, htmlKey) {
         const html = data[htmlKey];

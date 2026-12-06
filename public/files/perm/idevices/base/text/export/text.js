@@ -180,16 +180,28 @@ var $text = {
         }
     },
 
+    feedbackIdCount: 0,
+
     /**
      * Link the feedback button to its feedback and expose its state to
-     * assistive technologies (aria-controls / aria-expanded).
+     * assistive technologies (aria-controls / aria-expanded). Kept inside
+     * the iDevice: the toggler is a candidate shared component for #2769.
      * @param {jQuery} $btn - The feedback toggle button
      */
     initFeedbackState($btn) {
-        const helper = $text.getFeedbackHelper();
-        if (!helper) return;
-        const feedbackEl = $btn.closest('.feedback-button').next('.feedback');
-        helper.init($btn[0], feedbackEl[0], feedbackEl.is(':visible'));
+        const button = $btn[0];
+        const feedbackEl = $btn.closest('.feedback-button').next('.feedback')[0];
+        if (!button || !feedbackEl) return;
+        if (!feedbackEl.id) {
+            let id;
+            do {
+                $text.feedbackIdCount += 1;
+                id = `exe-text-feedback-${$text.feedbackIdCount}`;
+            } while (document.getElementById(id));
+            feedbackEl.id = id;
+        }
+        button.setAttribute('aria-controls', feedbackEl.id);
+        $text.setFeedbackState($btn, $(feedbackEl).is(':visible'));
     },
 
     /**
@@ -198,20 +210,7 @@ var $text = {
      * @param {boolean} expanded - Whether the feedback is now shown
      */
     setFeedbackState($btn, expanded) {
-        const helper = $text.getFeedbackHelper();
-        if (helper) helper.setExpanded($btn[0], expanded);
-    },
-
-    /**
-     * The shared feedback helper from common.js, if it is loaded.
-     * @returns {object|null}
-     */
-    getFeedbackHelper() {
-        return typeof $exeDevices !== 'undefined' &&
-            $exeDevices.iDevice &&
-            $exeDevices.iDevice.feedback
-            ? $exeDevices.iDevice.feedback
-            : null;
+        if ($btn[0]) $btn[0].setAttribute('aria-expanded', expanded ? 'true' : 'false');
     },
 
     replaceResourceDirectoryPaths(newDir, htmlString) {

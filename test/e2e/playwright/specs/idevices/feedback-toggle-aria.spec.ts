@@ -204,7 +204,7 @@ test.describe('Feedback toggle button state', () => {
         // Wait until addEvents has linked the button to its feedback (it runs
         // after the template is already on screen), then read the generated id
         // from the button. The button points to its feedback and starts collapsed.
-        await expect(button).toHaveAttribute('aria-controls', /^exe-feedback-/);
+        await expect(button).toHaveAttribute('aria-controls', /^exe-casestudy-feedback-/);
         const feedbackId = (await button.getAttribute('aria-controls')) as string;
         await expect(feedback).toHaveAttribute('id', feedbackId);
         await expect(frame.locator(`[id="${feedbackId}"]`)).toHaveCount(1);

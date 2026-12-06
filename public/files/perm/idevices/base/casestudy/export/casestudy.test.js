@@ -156,36 +156,39 @@ describe('casestudy iDevice export', () => {
         });
 
         describe('aria-controls / aria-expanded', () => {
-            let helper;
-            let origHelper;
-
-            beforeEach(() => {
-                origHelper = global.$exeDevices.iDevice.feedback;
-                helper = { init: vi.fn(), setExpanded: vi.fn() };
-                global.$exeDevices.iDevice.feedback = helper;
-            });
-
-            afterEach(() => {
-                global.$exeDevices.iDevice.feedback = origHelper;
-            });
-
             it('links each button to its own feedback, collapsed', () => {
                 buildActivity('Show|Hide');
                 buildActivity('Open|Close');
                 $casestudy.addEvents({});
                 const buttons = document.querySelectorAll('.CSP-FeedbackBtn');
                 const panels = document.querySelectorAll('.CSP-FeedbackText');
-                expect(helper.init).toHaveBeenCalledTimes(2);
-                expect(helper.init).toHaveBeenNthCalledWith(1, buttons[0], panels[0], false);
-                expect(helper.init).toHaveBeenNthCalledWith(2, buttons[1], panels[1], false);
+                expect(panels[0].id).toMatch(/^exe-casestudy-feedback-\d+$/);
+                expect(panels[1].id).not.toBe(panels[0].id);
+                buttons.forEach((button, index) => {
+                    expect(button.getAttribute('aria-controls')).toBe(panels[index].id);
+                    expect(button.getAttribute('aria-expanded')).toBe('false');
+                });
             });
 
             it('does not link a button again on a second addEvents call', () => {
                 buildActivity('Show|Hide');
                 $casestudy.addEvents({});
-                document.querySelector('.CSP-FeedbackBtn').setAttribute('aria-controls', 'x');
+                const panel = document.querySelector('.CSP-FeedbackText');
+                const firstId = panel.id;
                 $casestudy.addEvents({});
-                expect(helper.init).toHaveBeenCalledTimes(1);
+                expect(panel.id).toBe(firstId);
+                expect(document.querySelector('.CSP-FeedbackBtn').getAttribute('aria-controls')).toBe(firstId);
+            });
+
+            it('does not reuse an id already present in the document', () => {
+                const taken = document.createElement('div');
+                taken.id = `exe-casestudy-feedback-${$casestudy.feedbackIdCount + 1}`;
+                document.body.appendChild(taken);
+                buildActivity('Show|Hide');
+                $casestudy.addEvents({});
+                const panel = document.querySelector('.CSP-FeedbackText');
+                expect(panel.id).not.toBe(taken.id);
+                expect(document.querySelectorAll(`[id="${panel.id}"]`).length).toBe(1);
             });
 
             it('reports the state when the feedback is shown and hidden', () => {
@@ -195,19 +198,10 @@ describe('casestudy iDevice export', () => {
                 const $fb = btn.closest('.CSP-ActivityDiv').find('.CSP-FeedbackText');
                 $fb.css('display', 'none');
                 btn.trigger('click');
-                expect(helper.setExpanded).toHaveBeenLastCalledWith(btn[0], true);
-                $fb.css('display', 'block');
+                expect(btn.attr('aria-expanded')).toBe('true');
+                $fb.stop(true, true).css('display', 'block');
                 btn.trigger('click');
-                expect(helper.setExpanded).toHaveBeenLastCalledWith(btn[0], false);
-            });
-
-            it('still works when the shared helper is not loaded', () => {
-                global.$exeDevices.iDevice.feedback = undefined;
-                buildActivity('Show|Hide');
-                $casestudy.addEvents({});
-                const btn = $(`.CSP-FeedbackBtn`);
-                expect(() => btn.trigger('click')).not.toThrow();
-                expect(btn.val()).toBe('Hide');
+                expect(btn.attr('aria-expanded')).toBe('false');
             });
         });
 
