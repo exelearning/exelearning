@@ -581,4 +581,74 @@ describe('quick-questions-multiple-choice minimum score notice', () => {
             /mOption\.main = [^\n]+[\s\S]*?dl\.before\(\w+\)\.remove\(\);\s*\$exeDevices\.iDevice\.gamification\.report\.showPassScoreNotice\(mOption\);/
         );
     });
+
+    describe('end screen in "No score" mode', () => {
+        // showScoreGame(type) receives how the game ended (0: all questions,
+        // 1: no lives left), never 2, so the score mode has to decide whether
+        // the final score, hits and errors are shown.
+        function endGame(gameMode, type) {
+            document.body.innerHTML = `
+                <div id="seleccionaGameContainer-0">
+                    <p id="seleccionaPAuthor-0"></p>
+                    <div id="seleccionaGamerOver-0" style="display:none">
+                        <div id="seleccionaHistGame-0"></div>
+                        <div id="seleccionaLostGame-0"></div>
+                        <p id="seleccionaOverScore-0"></p>
+                        <p id="seleccionaOverHits-0"></p>
+                        <p id="seleccionaOverErrors-0"></p>
+                        
+                        <p id="seleccionaPShowClue-0"></p>
+                    </div>
+                </div>`;
+            $quickquestionsmultiplechoice.options[0] = {
+                gameMode,
+                score: 3.333,
+                hits: 1,
+                errors: 2,
+                questionsGame: [{}, {}, {}],
+                itinerary: { showClue: false, clueGame: '', percentageClue: 0 },
+                msgs: {
+                    msgScore: 'Score',
+                    msgHits: 'Hits',
+                    msgErrors: 'Errors',
+                    msgCool: 'Cool!',
+                    msgAllQuestions: 'All questions answered',
+                    msgLostLives: 'You lost all your lives',
+                    msgInformationLooking: 'Information',
+                    msgNumQuestions: 'Questions',
+                },
+            };
+            $quickquestionsmultiplechoice.showScoreGame(type, 0);
+            const shown = id => getComputedStyle(document.getElementById(`${id}-0`)).display !== 'none';
+            return {
+                gameOver: shown('seleccionaGamerOver'),
+                score: shown('seleccionaOverScore'),
+                hits: shown('seleccionaOverHits'),
+                errors: shown('seleccionaOverErrors'),
+            };
+        }
+
+        it('hides the score, hits and errors when all the questions are answered', () => {
+            expect(endGame(2, 0)).toEqual({ gameOver: true, score: false, hits: false, errors: false });
+        });
+
+        it('hides them when the game ends with no lives left', () => {
+            expect(endGame(2, 1)).toEqual({ gameOver: true, score: false, hits: false, errors: false });
+        });
+
+        it('still shows them in the "From 0 to 10" and "Points and lives" modes', () => {
+            expect(endGame(1, 0)).toEqual({ gameOver: true, score: true, hits: true, errors: true });
+            expect(endGame(0, 1)).toEqual({ gameOver: true, score: true, hits: true, errors: true });
+            expect(document.getElementById('seleccionaOverScore-0').textContent).toBe('Score: 3.333');
+        });
+
+        it('shows them again on the same end screen once the mode is no longer "No score"', () => {
+            endGame(2, 0);
+            $quickquestionsmultiplechoice.options[0].gameMode = 1;
+            $quickquestionsmultiplechoice.showScoreGame(0, 0);
+            for (const id of ['seleccionaOverScore', 'seleccionaOverHits', 'seleccionaOverErrors']) {
+                expect(getComputedStyle(document.getElementById(`${id}-0`)).display).not.toBe('none');
+            }
+        });
+    });
 });
