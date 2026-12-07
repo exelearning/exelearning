@@ -386,7 +386,7 @@ var $exeDevice = {
 
     updateQuestionsNumber: function () {
         const percentInput = parseInt(
-            $exeDevice.removeTags($('#ccgmEPercentajeQuestions').val())
+            $exeDevicesEdition.iDevice.common.removeTags($('#ccgmEPercentajeQuestions').val())
         );
 
         if (isNaN(percentInput)) return;
@@ -675,6 +675,9 @@ var $exeDevice = {
 
         $exeDevicesEdition.iDevice.gamification.helpers.stopSound();
 
+        // A word has at most 14 letters, by design: the board is 16×16, and a
+        // longer word is hard to place and leaves the others little room to
+        // cross it. It is a usability limit, not a defect.
         if (p.word.length === 0) {
             message = $exeDevice.msgs.msgEProvideWord;
         } else if (p.word.length > 14 || p.word.includes(' ')) {
@@ -705,7 +708,7 @@ var $exeDevice = {
     validateData() {
         $exeDevicesEdition.iDevice.gamification.helpers.stopSound();
 
-        const clear = $exeDevice.removeTags,
+        const clear = $exeDevicesEdition.iDevice.common.removeTags,
             instructions = tinyMCE.get('eXeGameInstructions').getContent(),
             textFeedBack = tinyMCE.get('ccgmEFeedBackEditor').getContent(),
             textAfter = tinyMCE.get('eXeIdeviceTextAfter').getContent(),
@@ -1003,7 +1006,6 @@ var $exeDevice = {
                     !file.type ||
                     !(
                         file.type.match('text/plain') ||
-                        file.type.match('application/json') ||
                         file.type.match('application/xml') ||
                         file.type.match('text/xml')
                     )
@@ -1410,69 +1412,37 @@ var $exeDevice = {
         );
     },
 
+    /**
+     * A line for each word, "word#definition", each written by
+     * writeTextFileField so that a "#" in it separates no fields.
+     *
+     * @param {Object[]} words
+     * @returns {string[]}
+     */
     getLinesQuestions: function (words) {
+        const { writeTextFileField } = $exeDevicesEdition.iDevice.common;
         let lineswords = [];
         for (let i = 0; i < words.length; i++) {
-            let word = `${words[i].word}#${words[i].definition}`;
+            let word = `${writeTextFileField(words[i].word)}#${writeTextFileField(words[i].definition)}`;
             lineswords.push(word);
         }
         return lineswords;
     },
 
     importGame: function (content, filetype) {
-        const game =
-            $exeDevices.iDevice.gamification.helpers.isJsonString(content);
-        let instructions, tAfter, textFeedBack;
-        if (content && content.includes('\u0000')) {
+        if (!content) return;
+        if (content.includes('\u0000')) {
             $exeDevice.showMessage(_('Sorry, wrong file format'));
-            return;
-        } else if (!game && content) {
-            if (filetype.match('text/plain')) {
-                $exeDevice.importText(content);
-            } else if (
-                filetype.match('application/xml') ||
-                filetype.match('text/xml')
-            ) {
-                $exeDevice.importMoodle(content);
-            } else {
-                eXe.app.alert(_('Sorry, wrong file format'));
-            }
-            return;
-        } else if (game && game.typeGame == 'Crucigrama') {
-            game.id = $exeDevice.getIdeviceID();
-            $exeDevice.updateFieldGame(game);
-            instructions = game.instructionsExe || game.instructions;
-            tAfter = game.textAfter || '';
-            textFeedBack = game.textFeedBack || '';
-            if (tinyMCE.get('eXeGameInstructions')) {
-                tinyMCE
-                    .get('eXeGameInstructions')
-                    .setContent(unescape(instructions));
-            } else {
-                $('#eXeGameInstructions').val(unescape(instructions));
-            }
-            if (tinyMCE.get('eXeIdeviceTextAfter')) {
-                tinyMCE.get('eXeIdeviceTextAfter').setContent(unescape(tAfter));
-            } else {
-                $('#eXeIdeviceTextAfter').val(unescape(tAfter));
-            }
-            if (tinyMCE.get('ccgmEFeedBackEditor')) {
-                tinyMCE
-                    .get('ccgmEFeedBackEditor')
-                    .setContent(unescape(textFeedBack));
-            } else {
-                $('#ccgmEFeedBackEditor').val(unescape(textFeedBack));
-            }
-        } else if (game && game.typeGame !== 'Crucigrama') {
-            eXe.app.alert($exeDevice.msgs.msgESelectFile);
-            return;
+        } else if (filetype.match('text/plain')) {
+            $exeDevice.importText(content);
+        } else if (
+            filetype.match('application/xml') ||
+            filetype.match('text/xml')
+        ) {
+            $exeDevice.importMoodle(content);
+        } else {
+            eXe.app.alert(_('Sorry, wrong file format'));
         }
-
-        $exeDevice.active = 0;
-        $exeDevice.showQuestion($exeDevice.active);
-        $exeDevice.deleteEmptyQuestion();
-        $exeDevice.updateQuestionsNumber();
-        //$('.exe-form-tabs li:first-child a').click();
     },
 
     deleteEmptyQuestion: function () {
@@ -1492,12 +1462,18 @@ var $exeDevice = {
     insertWords: function (lines) {
         const lineFormat = /^([^#]+)#([^#]+)(#([^#]+))?(#([^#]+))?$/;
         let words = [];
+        // The definition is HTML. The word stays plain text for the grid and
+        // scoring; the runtime escapes it when building the definitions list.
+        // A "<" that opens no tag, as in "a<b", is part of the word. A "#" in
+        // either is written as &num; (see writeTextFileField).
+        const { removeTags, protectImportedLatex, sanitizeImportedHtml, readTextFileField } =
+            $exeDevicesEdition.iDevice.common;
         lines.forEach((line) => {
             if (lineFormat.test(line)) {
                 const p = $exeDevice.getCuestionDefault();
-                const parts = line.split('#');
-                p.word = parts[0];
-                p.definition = parts[1];
+                const parts = line.split('#').map(readTextFileField);
+                p.word = removeTags(protectImportedLatex(parts[0]));
+                p.definition = sanitizeImportedHtml(parts[1]);
                 if (
                     p.word &&
                     p.definition &&
@@ -1512,8 +1488,9 @@ var $exeDevice = {
     },
 
     importMoodle: function (xmlString) {
-        const xmlDoc = $.parseXML(xmlString),
-            $xml = $(xmlDoc);
+        const xmlDoc = $exeDevicesEdition.iDevice.common.readImportedXml(xmlString);
+        if (!xmlDoc) return false;
+        const $xml = $(xmlDoc);
         if ($xml.find('GLOSSARY').length > 0) {
             $exeDevice.importGlosary(xmlString);
         } else if ($xml.find('quiz').length > 0) {
@@ -1534,12 +1511,12 @@ var $exeDevice = {
         if ($entries.length === 0) return false;
 
         const words = [];
+        // Words are plain text for the grid; definitions are written for HTML,
+        // with the "<" of a formula kept.
+        const { removeTags, escapeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         $entries.find('ENTRY').each(function () {
-            const concept = $(this).find('CONCEPT').text(),
-                definition = $(this)
-                    .find('DEFINITION')
-                    .text()
-                    .replace(/<[^>]*>/g, '');
+            const concept = removeTags(protectImportedLatex($(this).find('CONCEPT').text())),
+                definition = escapeTags(removeTags(protectImportedLatex($(this).find('DEFINITION').text())));
             if (concept && definition) {
                 let wd = {
                     word: concept,
@@ -1566,6 +1543,7 @@ var $exeDevice = {
         }
 
         const words = [];
+        const { removeTags, escapeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         $quiz.find('question').each(function () {
             const $question = $(this),
                 type = $question.attr('type');
@@ -1592,8 +1570,13 @@ var $exeDevice = {
             });
             if (word && questionText) {
                 let wd = {
-                    word: $exeDevice.removeTags(word),
-                    definition: $exeDevice.removeTags(questionText),
+                    // Keep the word plain for the grid, editor and scoring.
+                    // Its text is escaped at the runtime's HTML output.
+                    word: removeTags(protectImportedLatex(word)),
+                    // The definition is shown as HTML: its text is written for
+                    // it, so a tag written as entities shows as written, with
+                    // the "<" of a formula kept.
+                    definition: escapeTags(removeTags(protectImportedLatex(questionText))),
                 };
                 words.push(wd);
             }
@@ -1682,11 +1665,5 @@ var $exeDevice = {
             'z-index': 3,
         });
         $cursor.show();
-    },
-
-    removeTags: function (str) {
-        const wrapper = $('<div></div>');
-        wrapper.html(str);
-        return wrapper.text();
     },
 };

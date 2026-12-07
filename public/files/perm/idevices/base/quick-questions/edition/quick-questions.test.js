@@ -427,3 +427,102 @@ describe('quick-questions edition: a rich-text question', () => {
     expect(question.eText).toBe('wiki/AC%2FDC');
   });
 });
+
+describe('quick-questions Moodle import', () => {
+  it('writes the question and its options for their HTML fields', () => {
+    global.$exeDevice = undefined;
+    const device = global.loadIdevice(join(__dirname, 'quick-questions.js'));
+    const addQuestions = vi.spyOn(device, 'addQuestions').mockImplementation(() => {});
+    device.importCuestionaryXML(`<?xml version="1.0" encoding="UTF-8"?>
+<quiz>
+  <question type="multichoice">
+    <questiontext format="html"><text>What does &amp;lt;p&amp;gt; do?</text></questiontext>
+    <answer fraction="100"><text>It starts a &amp;lt;p&amp;gt;</text></answer>
+    <answer fraction="0"><text>Nothing</text></answer>
+  </question>
+</quiz>`);
+    const [[[question]]] = addQuestions.mock.calls;
+
+    // Shown as HTML, each reads as written: "<p>", not a paragraph.
+    expect(question.quextion).toBe('What does &lt;p> do?');
+    expect(question.options.slice(0, 2)).toEqual(['It starts a &lt;p>', 'Nothing']);
+  });
+
+  it('keeps the "<" of the formulas of the question and of its options', () => {
+    global.$exeDevice = undefined;
+    const device = global.loadIdevice(join(__dirname, 'quick-questions.js'));
+    const addQuestions = vi.spyOn(device, 'addQuestions').mockImplementation(() => {});
+    device.importCuestionaryXML(String.raw`<quiz><question type="multichoice">
+      <questiontext format="html"><text>&lt;p&gt;When is \(x&lt;y\) true?&lt;/p&gt;</text></questiontext>
+      <answer fraction="100"><text>\(a&lt;b\)</text></answer>
+      <answer fraction="0"><text>Never</text></answer>
+    </question></quiz>`);
+    const [[[question]]] = addQuestions.mock.calls;
+
+    expect(question.quextion).toBe(String.raw`When is \(x&lt;y\) true?`);
+    expect(question.options.slice(0, 2)).toEqual([String.raw`\(a&lt;b\)`, 'Never']);
+  });
+});
+
+describe('quick-questions text import', () => {
+  const handler = '<img src="x" onerror="window.ran = true">';
+  let device;
+  let added;
+
+  beforeEach(() => {
+    global.$exeDevice = undefined;
+    device = global.loadIdevice(join(__dirname, 'quick-questions.js'));
+    added = [];
+    vi.spyOn(device, 'addQuestions').mockImplementation(questions => added.push(...questions));
+  });
+
+  afterEach(() => {
+    delete window.SanitizeHtml;
+  });
+
+  it('sanitizes the question and options of each line, which also carries Create with AI output', () => {
+    window.SanitizeHtml = { sanitizeImportedHtml: vi.fn(html => `sanitized:${html}`) };
+
+    device.insertQuestions([`0#Is H<sub>2</sub>O water?${handler}#Yes${handler}#No`]);
+
+    expect(added[0].quextion).toBe(`sanitized:Is H<sub>2</sub>O water?${handler}`);
+    expect(added[0].options.slice(0, 2)).toEqual([`sanitized:Yes${handler}`, 'No']);
+  });
+
+  it('keeps plain text as it is', () => {
+    device.insertQuestions(['1#R&D or Q&A?#R&D#Q&A']);
+
+    expect(added[0].quextion).toBe('R&D or Q&A?');
+    expect(added[0].options.slice(0, 2)).toEqual(['R&D', 'Q&A']);
+    expect(added[0].solution).toBe(1);
+  });
+
+  it('writes a "#" of the question or an option as &num; in the text file and reads it back', () => {
+    const question = { solution: 1, quextion: String.raw`Which one is \(\#A\)?`, options: ['F#', 'C#', '', ''] };
+    const lines = device.getLinesQuestions([question]);
+
+    expect(lines).toEqual([String.raw`1#Which one is \(\&num;A\)?#F&num;#C&num;`]);
+
+    device.insertQuestions(lines);
+
+    expect(added[0]).toMatchObject(question);
+  });
+
+  it('reads a %-escape in a text file as written, even a whole field made of them', () => {
+    device.insertQuestions(['0#100%25#New%20York#%3Cb%3E']);
+
+    expect(added[0].quextion).toBe('100%25');
+    expect(added[0].options.slice(0, 2)).toEqual(['New%20York', '%3Cb%3E']);
+  });
+
+  it('writes a line break and a %-escape so that the text file reads back as written', () => {
+    const question = { solution: 0, quextion: 'Line one\nline two: New%20York', options: ['Yes', 'No', '', ''] };
+    const lines = device.getLinesQuestions([question]);
+
+    expect(lines).toEqual(['0#Line one&NewLine;line two: New&percnt;20York#Yes#No']);
+
+    device.insertQuestions(lines);
+
+    expect(added[0]).toMatchObject(question);
+  });
+});

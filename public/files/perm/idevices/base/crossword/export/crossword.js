@@ -898,6 +898,8 @@ var $eXeCrucigrama = {
 
         const seed = order[0],
             seedLen = seed.wordObj.word.length;
+        // The editor allows 14 letters, so a word longer than the board only
+        // comes from an older project, and then nothing can be laid out.
         if (seedLen > size) {
             return [];
         }
@@ -1617,7 +1619,7 @@ var $eXeCrucigrama = {
         const input = `<span class="CCGMP-InputDefDiv"><label class="sr-av">${mOptions.msgs.msgSolutionWord}:</label> 
                <input data-number="${wordindex}" type="text" class="CCGMP-InputWordDef" 
                value="${wordWithUnderscores}"  /></span>`;
-        const word = `<span  class="CCGMP-WordDef">${item.word}</span>`;
+        const word = $('<span>').addClass('CCGMP-WordDef').text(item.word).prop('outerHTML');
 
         const image =
             item.url.length > 3
