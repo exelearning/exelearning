@@ -561,16 +561,7 @@ var $eXeInforme = {
         try {
             if (typeof window === 'undefined') return [];
 
-            // Order matters:
-            // 1) current window (embedded preview),
-            // 2) parent iframe host,
-            // 3) opener tab (preview-extract-button new tab).
-            const hostWindows = [window, window.parent, window.opener].filter(
-                (host, index, array) => {
-                    if (!host) return false;
-                    return array.indexOf(host) === index;
-                }
-            );
+            const hostWindows = $eXeInforme.getHostWindows();
 
             for (let i = 0; i < hostWindows.length; i++) {
                 const host = hostWindows[i];
@@ -598,6 +589,73 @@ var $eXeInforme = {
         } catch (_) {
             return [];
         }
+    },
+
+    /**
+     * Windows that may hold the editor around this page, in the order to ask
+     * them: the page itself (the workarea, or an embedded preview), the frame
+     * around a preview, and the tab that opened a preview in a new one.
+     * Reading any of them can still throw when it is cross-origin.
+     */
+    getHostWindows: function () {
+        if (typeof window === 'undefined') return [];
+        return [window, window.parent, window.opener].filter(
+            (host, index, array) => host && array.indexOf(host) === index
+        );
+    },
+
+    /**
+     * Name of an iDevice type as the learner should read it.
+     *
+     * The report stores the names in the project's language at its last save
+     * (`typeNames`), so a package with no editor around still shows them. A
+     * type missing there -- a report saved before the names were stored, or
+     * an iDevice installed afterwards -- is named by the editor when there is
+     * one, and otherwise keeps its identifier, as the report always did.
+     *
+     * @param {string} type - iDevice type, e.g. 'classify'
+     * @returns {string} e.g. 'Clasifica'
+     */
+    getTypeName: function (type) {
+        if (!type) return '';
+        const stored = $eXeInforme.options?.typeNames;
+        const name = stored && stored[type];
+        if (typeof name === 'string' && name) return name;
+        return $eXeInforme.getInstalledTypeName(type) || type;
+    },
+
+    /**
+     * Name of an installed iDevice in the project's language, from the editor
+     * hosting this page. Empty when there is none, as in an exported package.
+     */
+    getInstalledTypeName: function (type) {
+        const hosts = $eXeInforme.getHostWindows();
+        for (let i = 0; i < hosts.length; i++) {
+            try {
+                const host = hosts[i];
+                const idevice =
+                    host.eXeLearning?.app?.idevices?.getIdeviceInstalled?.(type);
+                if (idevice?.sourceTitle && typeof host.c_ === 'function') {
+                    return host.c_(idevice.sourceTitle);
+                }
+            } catch (_) {
+                // Cross-origin host window. Try the next one.
+            }
+        }
+        return '';
+    },
+
+    /**
+     * The label shown after an activity for its type, or nothing when the
+     * report hides types or the activity has none.
+     */
+    getTypeLabel: function (type) {
+        if (!$eXeInforme.options.showTypeGame || !type) return '';
+        const name = String($eXeInforme.getTypeName(type))
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+        return `<div class="informeType">(${name})</div>`;
     },
 
     /**
@@ -1331,9 +1389,9 @@ var $eXeInforme = {
                                <div class="IFPP-ComponentScore" style="text-align:right;min-width:1em"></div>
                            </div>`
                         : '';
-                    const typeIdevice = $eXeInforme.options.showTypeGame
-                        ? `<div id="informeType">(${component.odeIdeviceTypeName})</div>`
-                        : '';
+                    const typeIdevice = $eXeInforme.getTypeLabel(
+                        component.odeIdeviceTypeName
+                    );
 
                     const inWeb =
                         !$eXeInforme.isInExe &&
@@ -1469,9 +1527,7 @@ var $eXeInforme = {
                         : '';
 
                     const typeIdevice =
-                        $eXeInforme.options.showTypeGame && odeIdeviceTypeName
-                            ? `<div id="informeType">(${odeIdeviceTypeName})</div>`
-                            : '';
+                        $eXeInforme.getTypeLabel(odeIdeviceTypeName);
 
                     const inWeb =
                         !$eXeInforme.isInExe &&

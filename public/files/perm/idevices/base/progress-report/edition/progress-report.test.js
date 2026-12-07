@@ -670,4 +670,220 @@ describe('progress-report edition iDevice', () => {
             expect(realJQuery('#informeEPages').html()).toBe('<p>ok</p>');
         });
     });
+
+    describe('iDevice type names (#2892)', () => {
+        // Interface in English, project in Spanish: `title` is what the menu
+        // shows, `sourceTitle` the config.xml text c_() translates.
+        const installed = {
+            classify: { sourceTitle: 'Classify', title: 'Classify' },
+            relate: { sourceTitle: 'Relate', title: 'Relate' },
+            odd: { sourceTitle: 'Odd', title: 'Odd' },
+            broken: { title: 'No source title' },
+        };
+        const projectCatalogue = {
+            Classify: 'Clasifica',
+            Relate: 'Relaciona',
+            Odd: 'A <b>B</b> &amp; C',
+        };
+        const pages = () => [
+            {
+                id: 'page-1',
+                title: 'Page <i>1</i> & co',
+                components: [
+                    { ideviceID: 'a', blockName: 'Block <b>A</b>', odeIdeviceTypeName: 'classify' },
+                    { ideviceID: 'b', blockName: 'Block B', odeIdeviceTypeName: 'third-party' },
+                ],
+                children: [
+                    {
+                        id: 'page-2',
+                        title: 'Child',
+                        components: [{ ideviceID: 'c', blockName: 'Block C', odeIdeviceTypeName: 'relate' }],
+                        children: [],
+                    },
+                ],
+            },
+        ];
+        let originalC;
+
+        beforeEach(() => {
+            global.$ = realJQuery;
+            global.jQuery = realJQuery;
+            window.$ = realJQuery;
+            window.jQuery = realJQuery;
+
+            originalC = global.c_;
+            global.c_ = (text) => projectCatalogue[text] || text;
+            global.eXeLearning.app.idevices = { list: { installed } };
+        });
+
+        afterEach(() => {
+            global.c_ = originalC;
+            document.body.innerHTML = '';
+        });
+
+        describe('getTypeNames', () => {
+            test("names every installed type in the project's language", () => {
+                expect($exeDevice.getTypeNames()).toEqual({
+                    classify: 'Clasifica',
+                    relate: 'Relaciona',
+                    odd: 'A <b>B</b> &amp; C',
+                });
+            });
+
+            test('names nothing when no iDevice is installed', () => {
+                global.eXeLearning.app.idevices = undefined;
+
+                expect($exeDevice.getTypeNames()).toEqual({});
+            });
+        });
+
+        describe('generateHtmlFromPagesEdition', () => {
+            const render = (checked) => {
+                document.body.innerHTML = `
+                    <input id="informeEEvaluationID" value="report-1" />
+                    <input type="checkbox" id="informeEShowTypeGame" ${checked ? 'checked' : ''} />`;
+                return $exeDevice.generateHtmlFromPagesEdition(pages());
+            };
+
+            test('shows the translated names down the whole tree', () => {
+                const html = render(true);
+
+                expect(html).toContain('<div class="informeEType">(Clasifica)</div>');
+                expect(html).toContain('<div class="informeEType">(Relaciona)</div>');
+                // Not installed: the identifier, as before.
+                expect(html).toContain('<div class="informeEType">(third-party)</div>');
+                expect(html).not.toContain('id="informeEType"');
+            });
+
+            test('shows no type once the option is unticked', () => {
+                // A checkbox's value is "on" either way, which used to show them.
+                expect(render(false)).not.toContain('informeEType');
+            });
+
+            test('shows a name as text, not markup', () => {
+                $exeDevice.sessionIdevices = null;
+                const tree = pages();
+                tree[0].components[0].odeIdeviceTypeName = 'odd';
+                document.body.innerHTML = `<input type="checkbox" id="informeEShowTypeGame" checked />`;
+
+                const html = $exeDevice.generateHtmlFromPagesEdition(tree);
+
+                expect(html).toContain('(A &lt;b&gt;B&lt;/b&gt; &amp;amp; C)');
+            });
+        });
+
+        describe('saved payload', () => {
+            const formHtml = `
+                <input id="informeEEvaluationID" value="report-1" />
+                <input type="checkbox" id="informeEShowDate" />
+                <input type="checkbox" id="informeEShowTypeGame" checked />
+                <input type="checkbox" id="informeEActiveLinks" />
+                <input type="checkbox" id="informeEUserData" />
+                <input type="radio" name="showtype" value="0" checked />`;
+
+            const reopen = (savedHtml) => {
+                $exeDevice.idevicePreviousData = savedHtml;
+                $exeDevice.updateFieldGame = vi.fn();
+                global.$exeDevicesEdition.iDevice.gamification.common.setLanguageTabValues = vi.fn();
+                $exeDevice.loadPreviousValues();
+                return $exeDevice.updateFieldGame.mock.calls[0][0];
+            };
+
+            beforeEach(() => {
+                document.body.innerHTML = formHtml;
+                $exeDevice.ci18n = {};
+                $exeDevice.msgs = {};
+            });
+
+            test('stores the type names, so a package with no editor can show them', () => {
+                $exeDevice.sessionIdevices = pages();
+
+                const saved = reopen($exeDevice.save());
+
+                expect(saved.typeNames).toEqual({
+                    classify: 'Clasifica',
+                    relate: 'Relaciona',
+                    odd: 'A <b>B</b> &amp; C',
+                });
+            });
+
+            test('reads back names and titles holding markup or entities unchanged', () => {
+                $exeDevice.sessionIdevices = pages();
+
+                const saved = reopen($exeDevice.save());
+
+                expect(saved.typeNames.odd).toBe('A <b>B</b> &amp; C');
+                expect(saved.sessionIdevices).toEqual(pages());
+            });
+
+            test('leaves no markup in the payload', () => {
+                $exeDevice.sessionIdevices = pages();
+
+                const payload = $exeDevice.save().match(/<div class="informe-DataGame js-hidden">([\s\S]*?)<\/div>/)[1];
+
+                expect(payload).not.toMatch(/[<>]/);
+                expect(payload).toContain('&lt;b&gt;');
+            });
+
+            test('still reads a report saved before the payload was escaped', () => {
+                const legacy = `<div class="informe-IDevice"><div class="informe-DataGame js-hidden">${JSON.stringify({
+                    evaluationID: 'report-1',
+                    showTypeGame: true,
+                    sessionIdevices: [{ id: 'p', title: 'Q & A', components: [], children: [] }],
+                })}</div></div>`;
+
+                const saved = reopen(legacy);
+
+                expect(saved.typeNames).toBeUndefined();
+                expect(saved.sessionIdevices[0].title).toBe('Q & A');
+            });
+        });
+
+        describe('show type toggle', () => {
+            let lifecycle;
+
+            beforeEach(() => {
+                lifecycle = global.attachEditionLifecycle($exeDevice);
+                document.body.innerHTML = `
+                    <input type="checkbox" id="informeEShowTypeGame" checked />
+                    <div id="informeEPages">Loading</div>`;
+                $exeDevice.showPages = vi.fn();
+            });
+
+            afterEach(() => {
+                if (!lifecycle.isDestroyed()) lifecycle.destroy();
+            });
+
+            test('redraws the rows with or without the type as the author toggles it', () => {
+                $exeDevice.sessionIdevices = pages();
+                $exeDevice.addEvents();
+                $exeDevice.renderPages();
+                expect(realJQuery('#informeEPages .informeEType')).toHaveLength(3);
+
+                realJQuery('#informeEShowTypeGame').prop('checked', false).trigger('change');
+
+                expect(realJQuery('#informeEPages .informeEType')).toHaveLength(0);
+                expect(realJQuery('#informeEPages .IFPE-ComponentItem')).toHaveLength(3);
+            });
+
+            test('stops redrawing once the edition is closed', () => {
+                $exeDevice.renderPages = vi.fn();
+                $exeDevice.addEvents();
+
+                lifecycle.destroy();
+                realJQuery('#informeEShowTypeGame').trigger('change');
+
+                expect($exeDevice.renderPages).not.toHaveBeenCalled();
+            });
+
+            test('draws nothing before the course map has loaded', () => {
+                $exeDevice.sessionIdevices = null;
+
+                $exeDevice.renderPages();
+
+                expect(realJQuery('#informeEPages').html()).toBe('Loading');
+                expect($exeDevice.showPages).not.toHaveBeenCalled();
+            });
+        });
+    });
 });
