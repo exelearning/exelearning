@@ -1012,7 +1012,7 @@ describe('scrambled-list iDevice export', () => {
       const gamification = global.$exeDevices.iDevice.gamification;
       const originalReport = gamification.report;
       const originalMath = gamification.math;
-      gamification.math = { hasLatex: () => false, updateLatex: () => {} };
+      gamification.math = { ...originalMath, hasLatex: () => false, updateLatex: () => {} };
       gamification.report = Object.assign({}, originalReport, {
         showPassScoreNotice: () => null,
         updateEvaluationIcon: () => {},
