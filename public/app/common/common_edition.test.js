@@ -198,7 +198,8 @@ describe('common_edition.js', () => {
 
       it('returns the content of an element read as text with its tags', () => {
         // A browser reads textarea, title, xmp, iframe, noembed and noframes the same way too (see
-        // the docstring); happy-dom only style and script.
+        // the docstring); happy-dom only style and script. imported-text-helpers.spec.ts checks
+        // those six in real browsers, and noscript, which only Firefox reads that way.
         expect(removeTags('<style><b>x</b></style>')).toBe('<b>x</b>');
         expect(removeTags('<script><b>x</b></script>')).toBe('<b>x</b>');
       });
