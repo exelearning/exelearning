@@ -561,7 +561,16 @@ var $eXeInforme = {
         try {
             if (typeof window === 'undefined') return [];
 
-            const hostWindows = $eXeInforme.getHostWindows();
+            // Order matters:
+            // 1) current window (embedded preview),
+            // 2) parent iframe host,
+            // 3) opener tab (preview-extract-button new tab).
+            const hostWindows = [window, window.parent, window.opener].filter(
+                (host, index, array) => {
+                    if (!host) return false;
+                    return array.indexOf(host) === index;
+                }
+            );
 
             for (let i = 0; i < hostWindows.length; i++) {
                 const host = hostWindows[i];
@@ -592,26 +601,15 @@ var $eXeInforme = {
     },
 
     /**
-     * Windows that may hold the editor around this page, in the order to ask
-     * them: the page itself (the workarea, or an embedded preview), the frame
-     * around a preview, and the tab that opened a preview in a new one.
-     * Reading any of them can still throw when it is cross-origin.
-     */
-    getHostWindows: function () {
-        if (typeof window === 'undefined') return [];
-        return [window, window.parent, window.opener].filter(
-            (host, index, array) => host && array.indexOf(host) === index
-        );
-    },
-
-    /**
      * Name of an iDevice type as the learner should read it.
      *
      * The report stores the names in the project's language at its last save
-     * (`typeNames`), so a package with no editor around still shows them. A
-     * type missing there -- a report saved before the names were stored, or
-     * an iDevice installed afterwards -- is named by the editor when there is
-     * one, and otherwise keeps its identifier, as the report always did.
+     * (`typeNames`), so a package with no editor around still shows them. Only
+     * those names are used, even inside the editor, so the workarea and the
+     * preview show exactly what the learner will read. A type missing there --
+     * a report saved before the names were stored, or an iDevice installed
+     * afterwards -- keeps its identifier, as the report always did, until the
+     * report is saved again.
      *
      * @param {string} type - iDevice type, e.g. 'classify'
      * @returns {string} e.g. 'Clasifica'
@@ -620,29 +618,7 @@ var $eXeInforme = {
         if (!type) return '';
         const stored = $eXeInforme.options?.typeNames;
         const name = stored && stored[type];
-        if (typeof name === 'string' && name) return name;
-        return $eXeInforme.getInstalledTypeName(type) || type;
-    },
-
-    /**
-     * Name of an installed iDevice in the project's language, from the editor
-     * hosting this page. Empty when there is none, as in an exported package.
-     */
-    getInstalledTypeName: function (type) {
-        const hosts = $eXeInforme.getHostWindows();
-        for (let i = 0; i < hosts.length; i++) {
-            try {
-                const host = hosts[i];
-                const idevice =
-                    host.eXeLearning?.app?.idevices?.getIdeviceInstalled?.(type);
-                if (idevice?.sourceTitle && typeof host.c_ === 'function') {
-                    return host.c_(idevice.sourceTitle);
-                }
-            } catch (_) {
-                // Cross-origin host window. Try the next one.
-            }
-        }
-        return '';
+        return typeof name === 'string' && name ? name : type;
     },
 
     /**

@@ -735,21 +735,6 @@ describe('progress-report iDevice (export)', () => {
   });
 
   describe('iDevice type names (#2892)', () => {
-    // A window holding the editor. `titles` are the interface's names and
-    // `content` the catalogue of the project's language.
-    const editorHost = (sourceTitles, content, titles = {}) => ({
-      eXeLearning: {
-        app: {
-          idevices: {
-            getIdeviceInstalled: (type) =>
-              sourceTitles[type]
-                ? { sourceTitle: sourceTitles[type], title: titles[type] || sourceTitles[type] }
-                : null,
-          },
-        },
-      },
-      c_: (text) => content[text] || text,
-    });
     const component = (type) => ({
       ideviceID: `id-${type}`,
       odeIdeviceId: `id-${type}`,
@@ -762,13 +747,6 @@ describe('progress-report iDevice (export)', () => {
       { title: 'Page', name: 'Page', url: 'index', components: types.map(component), children: [] },
     ];
     const msgs = { msgNoPendientes: '%s', msgSeeActivity: 'Go to the activity' };
-    let originalGetHostWindows;
-
-    beforeEach(() => {
-      originalGetHostWindows = $eXeInforme.getHostWindows;
-      // An exported package: no editor in any window around the page.
-      $eXeInforme.getHostWindows = () => [];
-    });
 
     it('names a type with the name the report stored', () => {
       $eXeInforme.options = { typeNames: { classify: 'Clasifica' } };
@@ -782,10 +760,23 @@ describe('progress-report iDevice (export)', () => {
       expect($eXeInforme.getTypeName('scrambled-list')).toBe('scrambled-list');
     });
 
-    it('keeps the identifier in a report saved before the names were stored', () => {
-      $eXeInforme.options = {};
+    it('keeps the identifier in a report saved before the names were stored, even inside the editor', () => {
+      // The workarea and the preview show what the learner will read, so the
+      // editor around the page does not name what the report did not store.
+      const originalApp = window.eXeLearning;
+      const originalContentTranslation = window.c_;
+      window.eXeLearning = {
+        app: { idevices: { getIdeviceInstalled: () => ({ sourceTitle: 'Classify', title: 'Classify' }) } },
+      };
+      window.c_ = (text) => (text === 'Classify' ? 'Clasifica' : text);
+      try {
+        $eXeInforme.options = {};
 
-      expect($eXeInforme.getTypeName('classify')).toBe('classify');
+        expect($eXeInforme.getTypeName('classify')).toBe('classify');
+      } finally {
+        window.eXeLearning = originalApp;
+        window.c_ = originalContentTranslation;
+      }
     });
 
     it('ignores stored entries that are not names', () => {
@@ -800,66 +791,6 @@ describe('progress-report iDevice (export)', () => {
 
       expect($eXeInforme.getTypeName('')).toBe('');
       expect($eXeInforme.getTypeName(null)).toBe('');
-    });
-
-    it('asks the editor for a type missing from the stored names', () => {
-      $eXeInforme.getHostWindows = () => [editorHost({ relate: 'Relate' }, { Relate: 'Relaciona' })];
-      $eXeInforme.options = { typeNames: { classify: 'Clasifica' } };
-
-      expect($eXeInforme.getTypeName('relate')).toBe('Relaciona');
-    });
-
-    it('prefers the stored name, so the preview shows what the learner will read', () => {
-      $eXeInforme.getHostWindows = () => [editorHost({ classify: 'Classify' }, {})];
-      $eXeInforme.options = { typeNames: { classify: 'Clasifica' } };
-
-      expect($eXeInforme.getTypeName('classify')).toBe('Clasifica');
-    });
-
-    it("names a type in the project's language, not the interface's", () => {
-      // Interface in English, project in Spanish.
-      $eXeInforme.getHostWindows = () => [
-        editorHost({ classify: 'Classify' }, { Classify: 'Clasifica' }, { classify: 'Classify' }),
-      ];
-      $eXeInforme.options = {};
-
-      expect($eXeInforme.getTypeName('classify')).toBe('Clasifica');
-    });
-
-    it('keeps the identifier when the editor does not know the type', () => {
-      $eXeInforme.getHostWindows = () => [editorHost({}, {})];
-      $eXeInforme.options = {};
-
-      expect($eXeInforme.getTypeName('third-party')).toBe('third-party');
-    });
-
-    it('skips a window it is not allowed to read', () => {
-      const crossOrigin = {};
-      Object.defineProperty(crossOrigin, 'eXeLearning', {
-        get() {
-          throw new Error('SecurityError: Blocked a frame from accessing a cross-origin frame');
-        },
-      });
-      $eXeInforme.getHostWindows = () => [crossOrigin, editorHost({ classify: 'Classify' }, { Classify: 'Clasifica' })];
-      $eXeInforme.options = {};
-
-      expect($eXeInforme.getTypeName('classify')).toBe('Clasifica');
-    });
-
-    it('skips an editor window that cannot translate content', () => {
-      const host = editorHost({ classify: 'Classify' }, {});
-      delete host.c_;
-      $eXeInforme.getHostWindows = () => [host];
-      $eXeInforme.options = {};
-
-      expect($eXeInforme.getTypeName('classify')).toBe('classify');
-    });
-
-    it('lists each window around the page once', () => {
-      const hosts = originalGetHostWindows.call($eXeInforme);
-
-      expect(hosts).toContain(window);
-      expect(new Set(hosts).size).toBe(hosts.length);
     });
 
     it.each(['generateHtmlFromPages', 'generateHtmlFromJsonPages'])(
