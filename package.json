@@ -127,8 +127,8 @@
     "@types/node": "^26.6.6",
     "@types/nunjucks": "^3.2.6",
     "@types/ws": "^8.18.2",
-    "@vitest/coverage-v8": "^5.1.0",
-    "@vitest/ui": "^5.1.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "@vitest/ui": "^5.1.2",
     "abcjs": "^6.7.3",
     "bootstrap": "^5.3.9",
     "cross-env": "^10.1.0",
@@ -152,7 +152,7 @@
     "simplelightbox": "2.14.3",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
-    "vitest": "^5.1.0",
+    "vitest": "^5.1.2",
     "wait-on": "^9.5.1"
   },
   "build": {
