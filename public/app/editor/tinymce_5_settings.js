@@ -411,8 +411,12 @@ var $exeTinyMCE = {
 
                             // For HTML files, bypass TinyMCE's media dialog and insert iframe directly
                             // TinyMCE's media dialog creates <video> elements for all sources, not <iframe>
+                            // Only for the media dialog: from the link dialog (filetype
+                            // 'file') an HTML file must become a link on the selected text,
+                            // not an embedded iframe replacing it (issue #2686).
                             const filename = result.asset.filename || '';
-                            if (result.asset.mime === 'text/html' || /\.html?$/i.test(filename)) {
+                            const isHtml = result.asset.mime === 'text/html' || /\.html?$/i.test(filename);
+                            if (isHtml && meta?.filetype !== 'file') {
                                 // Get the active TinyMCE editor
                                 const editor = tinymce.activeEditor;
                                 if (editor) {

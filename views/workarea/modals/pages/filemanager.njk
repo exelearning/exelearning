@@ -112,7 +112,7 @@
                             <!-- Compact file header: thumbnail + name + technical summary + preview toggle -->
                             <div class="media-library-file-header">
                                 <div class="media-library-header-thumb" aria-hidden="true">
-                                    <img src="" alt="" class="media-library-header-thumb-img" style="display:none;">
+                                    <img alt="" class="media-library-header-thumb-img" style="display:none;">
                                     <span class="exe-icon media-library-header-thumb-icon">description</span>
                                 </div>
                                 <div class="media-library-header-info">
@@ -127,9 +127,10 @@
                             <!-- Large preview: folded away until the user expands it -->
                             <div class="media-library-preview-wrap" hidden>
                                 <div class="media-library-preview">
-                                    <img src="" alt="" class="media-library-preview-img">
-                                    <video src="" class="media-library-preview-video" controls style="display:none;"></video>
-                                    <audio src="" class="media-library-preview-audio" controls style="display:none;"></audio>
+                                    {# No src="" here: Firefox resolves it against the document base URL and aborts the request (#2691) #}
+                                    <img alt="" class="media-library-preview-img">
+                                    <video class="media-library-preview-video" controls style="display:none;"></video>
+                                    <audio class="media-library-preview-audio" controls style="display:none;"></audio>
                                     <div class="media-library-preview-file" style="display:none;">
                                         <span class="exe-icon file-icon">description</span>
                                     </div>
