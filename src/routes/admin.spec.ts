@@ -2129,6 +2129,79 @@ describe('Admin Routes', () => {
             });
         });
 
+        // The panel previews the values still in its form, so the count is
+        // known before saving and enabling (review of #2673).
+        it('should preview with the retention values in the query', async () => {
+            const token = await generateAdminToken();
+            let received: unknown = null;
+            const app = new Elysia().use(
+                createAdminRoutes(
+                    createCleanupDeps(
+                        {},
+                        {
+                            previewPersistedCleanup: async (_db, _deps, overrides) => {
+                                received = overrides;
+                                return {
+                                    unsaved: 1,
+                                    guest: 0,
+                                    total: 1,
+                                    config: {
+                                        enabled: false,
+                                        intervalMs: 24 * 60 * 60 * 1000,
+                                        unsavedAgeHours: 48,
+                                        guestAgeDays: 14,
+                                    },
+                                };
+                            },
+                        },
+                    ),
+                ),
+            );
+
+            const response = await app.handle(
+                new Request('http://localhost/api/admin/cleanup/preview?unsavedAgeHours=48&guestAgeDays=14', {
+                    headers: { Authorization: `Bearer ${token}` },
+                }),
+            );
+
+            expect(response.status).toBe(200);
+            expect(received).toEqual({ unsavedAgeHours: 48, guestAgeDays: 14 });
+            expect(await response.json()).toMatchObject({ unsavedAgeHours: 48, guestAgeDays: 14, total: 1 });
+        });
+
+        it.each([
+            ['unsavedAgeHours=0', 'CLEANUP_UNSAVED_AGE_HOURS'],
+            ['unsavedAgeHours=1.5', 'CLEANUP_UNSAVED_AGE_HOURS'],
+            ['guestAgeDays=abc', 'CLEANUP_GUEST_AGE_DAYS'],
+            ['guestAgeDays=99999', 'CLEANUP_GUEST_AGE_DAYS'],
+        ])('should reject a preview with an invalid %s', async (query, key) => {
+            const token = await generateAdminToken();
+            let called = false;
+            const app = new Elysia().use(
+                createAdminRoutes(
+                    createCleanupDeps(
+                        {},
+                        {
+                            previewPersistedCleanup: async () => {
+                                called = true;
+                                throw new Error('must not be called');
+                            },
+                        },
+                    ),
+                ),
+            );
+
+            const response = await app.handle(
+                new Request(`http://localhost/api/admin/cleanup/preview?${query}`, {
+                    headers: { Authorization: `Bearer ${token}` },
+                }),
+            );
+
+            expect(response.status).toBe(400);
+            expect((await response.json()).message).toContain(key);
+            expect(called).toBe(false);
+        });
+
         it('should reject the cleanup preview for non-administrators', async () => {
             const token = await generateUserToken();
             const app = new Elysia().use(createAdminRoutes(createCleanupDeps()));

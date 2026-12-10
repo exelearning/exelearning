@@ -1,7 +1,8 @@
 import { test, expect } from '@playwright/test';
 
 /**
- * Automatic project cleanup is configured from /admin > Project cleanup (#2671).
+ * Automatic project cleanup is configured from /admin > Projects, below the
+ * project list (#2671).
  * The spec keeps CLEANUP_ENABLED off: enabling it would run a real cleanup on the
  * shared E2E server and delete the drafts other specs are working with.
  */
@@ -19,12 +20,14 @@ test.describe('Admin project cleanup settings', () => {
         await page.goto('/admin');
         await page.waitForLoadState('domcontentloaded');
 
-        const previewLoaded = page.waitForResponse(res => res.url().includes('/api/admin/cleanup/preview'));
-        await page.locator('.admin-nav-link[data-section="cleanup"]').click();
+        // The cleanup is part of the project management: no menu entry of its own
+        await expect(page.locator('.admin-nav-link[data-section="cleanup"]')).toHaveCount(0);
 
-        const section = page.locator('#cleanup');
+        const previewLoaded = page.waitForResponse(res => res.url().includes('/api/admin/cleanup/preview'));
+        await page.locator('.admin-nav-link[data-section="projects"]').click();
+
+        const section = page.locator('#projects #projectCleanup');
         await expect(section).toBeVisible();
-        await expect(page.locator('#sectionTitle')).toHaveText('Project cleanup');
 
         // Enabling is destructive, so the panel says so before anything is saved
         await expect(section.getByText('Deletion is permanent', { exact: false })).toBeVisible();
@@ -64,7 +67,7 @@ test.describe('Admin project cleanup settings', () => {
         // The stored values take precedence over the environment after a reload
         await page.reload();
         await page.waitForLoadState('domcontentloaded');
-        await page.locator('.admin-nav-link[data-section="cleanup"]').click();
+        await page.locator('.admin-nav-link[data-section="projects"]').click();
         await expect(page.locator('#cleanupIntervalInput')).toHaveValue('12');
         await expect(page.locator('#cleanupUnsavedInput')).toHaveValue('48');
         await expect(page.locator('#cleanupGuestInput')).toHaveValue('14');
@@ -82,6 +85,52 @@ test.describe('Admin project cleanup settings', () => {
         await page.locator('#cleanupGuestInput').fill(String(before.guest));
         await page.locator('#cleanupSaveBtn').click();
         expect((await restore).ok()).toBeTruthy();
+    });
+
+    // Enabling runs a sweep at once, so the count has to be known first
+    // (review of #2673): the preview follows the form, and enabling asks.
+    test('counts with the form values and asks before enabling', async ({ page }, testInfo) => {
+        if (testInfo.project.name.includes('static')) {
+            test.skip(true, 'The admin panel requires server routes');
+        }
+
+        const loginResponse = await page.request.post('/api/auth/login', {
+            data: { email: 'admin@exelearning.test', password: 'AdminPass123!' },
+        });
+        expect(loginResponse.ok()).toBeTruthy();
+
+        await page.goto('/admin');
+        await page.waitForLoadState('domcontentloaded');
+        await page.locator('.admin-nav-link[data-section="projects"]').click();
+        const section = page.locator('#projectCleanup');
+        await expect(section.locator('#cleanupEnabledToggle')).not.toBeChecked();
+
+        // Typing a retention value recounts with it, before anything is saved
+        const recount = page.waitForResponse(
+            res => res.url().includes('/api/admin/cleanup/preview') && res.url().includes('unsavedAgeHours=36'),
+        );
+        await section.locator('#cleanupUnsavedInput').fill('36');
+        const preview = await recount;
+        expect(preview.ok()).toBeTruthy();
+        expect((await preview.json()).unsavedAgeHours).toBe(36);
+
+        // Enabling asks with the count; dismissing it saves nothing
+        let puts = 0;
+        page.on('request', req => {
+            if (req.url().includes('/api/admin/settings') && req.method() === 'PUT') puts++;
+        });
+        const dialogShown = page.waitForEvent('dialog');
+        await section.locator('#cleanupEnabledToggle').check();
+        await section.locator('#cleanupSaveBtn').click();
+        const dialog = await dialogShown;
+        expect(dialog.type()).toBe('confirm');
+        expect(dialog.message()).toMatch(/deletes \d+ projects right now/);
+        await dialog.dismiss();
+
+        await expect(section.locator('#cleanupSaveBtn')).toBeEnabled();
+        expect(puts).toBe(0);
+        const settings = await (await page.request.get('/api/admin/settings')).json();
+        expect(settings.settings.CLEANUP_ENABLED.value).not.toBe('true');
     });
 
     test('rejects an invalid retention value', async ({ page }, testInfo) => {

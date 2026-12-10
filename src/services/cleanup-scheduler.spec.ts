@@ -12,6 +12,7 @@ import {
     getConfigFromEnv,
     getEffectiveConfig,
     applyPersistedConfig,
+    applyPersistedConfigAtBoot,
     previewCleanup,
     previewPersistedCleanup,
     normalizeConfig,
@@ -945,6 +946,34 @@ describe('Cleanup Scheduler', () => {
             expect(queries._deletedProjectIds).toEqual([]);
         });
 
+        // The admin panel previews the values in the form before they are
+        // saved, so the count is known before enabling (review of #2673).
+        it('previews with the retention values given instead of the stored ones', async () => {
+            const cutoffs: number[] = [];
+            const queries = {
+                ...createMockQueries(),
+                findUnsavedProjectsOlderThan: async (_db: Kysely<Database>, ms: number) => {
+                    cutoffs.push(ms);
+                    return [createMockProject({ id: 1 })];
+                },
+                findGuestProjectsOlderThan: async (_db: Kysely<Database>, ms: number) => {
+                    cutoffs.push(ms);
+                    return [];
+                },
+            };
+
+            const preview = await previewPersistedCleanup(
+                settingsDb({ CLEANUP_UNSAVED_AGE_HOURS: '72', CLEANUP_GUEST_AGE_DAYS: '30' }),
+                { queries },
+                { unsavedAgeHours: 48, guestAgeDays: 14 },
+            );
+
+            expect(preview.config.unsavedAgeHours).toBe(48);
+            expect(preview.config.guestAgeDays).toBe(14);
+            expect(cutoffs).toEqual([48 * 60 * 60 * 1000, 14 * 24 * 60 * 60 * 1000]);
+            expect(preview.total).toBe(1);
+        });
+
         // A read failure must not look like "nothing configured": falling back
         // to the environment there can silently re-enable a cleanup an admin
         // has just switched off.
@@ -1004,6 +1033,61 @@ describe('Cleanup Scheduler', () => {
                 expect(runCleanupMock).toHaveBeenCalledTimes(1);
             });
 
+            // A new interval saved on another replica must not leave this one
+            // sweeping on the old timer (review of #2673).
+            it('reschedules at the next tick when the stored interval changed', async () => {
+                const mockTimers = createMockTimers();
+                const runCleanupMock = mock(async () => ({
+                    success: true,
+                    unsavedDeleted: 0,
+                    guestDeleted: 0,
+                    diskCleaned: 0,
+                    errors: [],
+                }));
+                const stored: Record<string, string> = { CLEANUP_ENABLED: 'true', CLEANUP_INTERVAL_HOURS: '2' };
+
+                await applyPersistedConfig(settingsDb(stored), {
+                    queries: createMockQueries(),
+                    fileHelper: createMockFileHelper(),
+                    timers: mockTimers,
+                    runCleanup: runCleanupMock,
+                });
+                expect(mockTimers._intervals[0].interval).toBe(2 * 60 * 60 * 1000);
+
+                stored.CLEANUP_INTERVAL_HOURS = '5';
+                mockTimers.triggerInterval(mockTimers._intervals[0].id);
+                await new Promise(resolve => setTimeout(resolve, 0));
+
+                expect(mockTimers._intervals.length).toBe(1);
+                expect(mockTimers._intervals[0].interval).toBe(5 * 60 * 60 * 1000);
+                // The enable sweep plus this tick's run; rescheduling adds no extra sweep.
+                expect(runCleanupMock).toHaveBeenCalledTimes(2);
+            });
+
+            it('keeps the same timer at a tick when the stored interval did not change', async () => {
+                const mockTimers = createMockTimers();
+                const stored: Record<string, string> = { CLEANUP_ENABLED: 'true', CLEANUP_INTERVAL_HOURS: '2' };
+
+                await applyPersistedConfig(settingsDb(stored), {
+                    queries: createMockQueries(),
+                    fileHelper: createMockFileHelper(),
+                    timers: mockTimers,
+                    runCleanup: async () => ({
+                        success: true,
+                        unsavedDeleted: 0,
+                        guestDeleted: 0,
+                        diskCleaned: 0,
+                        errors: [],
+                    }),
+                });
+                const firstId = mockTimers._intervals[0].id;
+
+                mockTimers.triggerInterval(firstId);
+                await new Promise(resolve => setTimeout(resolve, 0));
+
+                expect(mockTimers._intervals.map(i => i.id)).toEqual([firstId]);
+            });
+
             it('should start the scheduler when the stored setting enables it', async () => {
                 const mockTimers = createMockTimers();
 
@@ -1056,6 +1140,62 @@ describe('Cleanup Scheduler', () => {
                 expect(isSchedulerRunning()).toBe(false);
                 expect(mockTimers._intervals.length).toBe(0);
             });
+        });
+    });
+
+    // At boot the server has already called app.listen(): a settings read
+    // failure must not take the process down (review of #2673).
+    describe('applyPersistedConfigAtBoot', () => {
+        const failingDb = {
+            selectFrom: () => ({
+                selectAll: () => ({
+                    execute: async () => {
+                        throw new Error('connection reset');
+                    },
+                }),
+            }),
+        } as unknown as Kysely<Database>;
+
+        it('logs a settings read failure and leaves the cleanup off', async () => {
+            const errors: unknown[][] = [];
+            const originalError = console.error;
+            console.error = (...args: unknown[]) => errors.push(args);
+            try {
+                const config = await applyPersistedConfigAtBoot(failingDb);
+
+                expect(config).toBeNull();
+                expect(isSchedulerRunning()).toBe(false);
+                expect(errors.some(args => String(args[0]).includes('cleanup'))).toBe(true);
+            } finally {
+                console.error = originalError;
+            }
+        });
+
+        it('applies the stored configuration when it can be read', async () => {
+            const mockTimers = createMockTimers();
+            const db = {
+                selectFrom: () => ({
+                    selectAll: () => ({
+                        execute: async () => [{ key: 'CLEANUP_ENABLED', value: 'true', type: 'boolean' }],
+                    }),
+                }),
+            } as unknown as Kysely<Database>;
+
+            const config = await applyPersistedConfigAtBoot(db, {
+                queries: createMockQueries(),
+                fileHelper: createMockFileHelper(),
+                timers: mockTimers,
+                runCleanup: async () => ({
+                    success: true,
+                    unsavedDeleted: 0,
+                    guestDeleted: 0,
+                    diskCleaned: 0,
+                    errors: [],
+                }),
+            });
+
+            expect(config?.enabled).toBe(true);
+            expect(isSchedulerRunning()).toBe(true);
         });
     });
 

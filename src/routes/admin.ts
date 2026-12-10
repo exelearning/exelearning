@@ -403,7 +403,12 @@ export function buildAdminTranslations(locale: string): Record<string, string> {
         ),
         cleanup_preview_title: trans('Projects eligible right now', {}, locale),
         cleanup_preview_help: trans(
-            'Informational count with the saved settings. It is not a deletion and the number can change before the next run.',
+            'Informational count with the retention values in the form, saved or not. It is not a deletion and the number can change before the next run.',
+            {},
+            locale,
+        ),
+        cleanup_confirm_enable: trans(
+            'Enabling the cleanup permanently deletes {count} projects right now, and more once per interval. Continue?',
             {},
             locale,
         ),
@@ -756,6 +761,27 @@ const CLEANUP_NUMERIC_SETTINGS: Record<string, { min: number; max: number; unit:
     [CLEANUP_SETTING_KEYS.guestAgeDays]: { ...CLEANUP_LIMITS.guestAgeDays, unit: 'days' },
 };
 
+/**
+ * Parse a whole-number cleanup setting with parseNumber, the same parser the
+ * scheduler reads with (Number() would accept "1e2" as 100 where the reader
+ * sees 1). Returns the number, or the message to answer with a 400.
+ */
+function parseCleanupWholeNumber(key: string, value: unknown): { value: number } | { error: string } {
+    const limits = CLEANUP_NUMERIC_SETTINGS[key];
+    const parsed = parseNumber(value as string, Number.NaN);
+    if (
+        !Number.isInteger(parsed) ||
+        parsed < limits.min ||
+        parsed > limits.max ||
+        String(parsed) !== String(value).trim()
+    ) {
+        return {
+            error: `${key} must be a whole number of ${limits.unit} between ${limits.min} and ${limits.max}`,
+        };
+    }
+    return { value: parsed };
+}
+
 // ============================================================================
 // FACTORY FUNCTION
 // ============================================================================
@@ -957,28 +983,15 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
                         }
 
                         // Cleanup deletes projects for good: refuse anything that
-                        // is not a whole number inside the accepted range. Parse
-                        // with parseNumber, the same parser the scheduler reads
-                        // with, and store what it produced -- Number() would
-                        // accept "1e2" as 100 where the reader sees 1.
-                        const numericLimits = CLEANUP_NUMERIC_SETTINGS[setting.key];
-                        if (numericLimits) {
-                            const parsed = parseNumber(setting.value, Number.NaN);
-                            if (
-                                !Number.isInteger(parsed) ||
-                                parsed < numericLimits.min ||
-                                parsed > numericLimits.max ||
-                                String(parsed) !== String(setting.value).trim()
-                            ) {
+                        // is not a whole number inside the accepted range, and
+                        // store the number the scheduler will read back.
+                        if (CLEANUP_NUMERIC_SETTINGS[setting.key]) {
+                            const parsed = parseCleanupWholeNumber(setting.key, setting.value);
+                            if ('error' in parsed) {
                                 set.status = 400;
-                                return {
-                                    error: 'Bad Request',
-                                    message:
-                                        `${setting.key} must be a whole number of ${numericLimits.unit} ` +
-                                        `between ${numericLimits.min} and ${numericLimits.max}`,
-                                };
+                                return { error: 'Bad Request', message: parsed.error };
                             }
-                            setting.value = String(parsed);
+                            setting.value = String(parsed.value);
                         }
 
                         validated.push(setting);
@@ -1026,10 +1039,27 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
 
             // GET /api/admin/cleanup/preview - How many projects the next
             // cleanup run would delete. Read-only: it deletes nothing, and the
-            // number can change before the run happens.
-            .get('/api/admin/cleanup/preview', async ({ set }) => {
+            // number can change before the run happens. `unsavedAgeHours` and
+            // `guestAgeDays` preview values not saved yet (the panel's form),
+            // so an administrator sees the count before enabling the cleanup.
+            .get('/api/admin/cleanup/preview', async ({ query, set }) => {
+                const overrides: { unsavedAgeHours?: number; guestAgeDays?: number } = {};
+                const params = [
+                    ['unsavedAgeHours', CLEANUP_SETTING_KEYS.unsavedAgeHours],
+                    ['guestAgeDays', CLEANUP_SETTING_KEYS.guestAgeDays],
+                ] as const;
+                for (const [param, key] of params) {
+                    const raw = (query as Record<string, string | undefined>)[param];
+                    if (raw === undefined || raw === '') continue;
+                    const parsed = parseCleanupWholeNumber(key, raw);
+                    if ('error' in parsed) {
+                        set.status = 400;
+                        return { error: 'Bad Request', message: parsed.error };
+                    }
+                    overrides[param] = parsed.value;
+                }
                 try {
-                    const preview = await cleanup.previewPersistedCleanup(db);
+                    const preview = await cleanup.previewPersistedCleanup(db, {}, overrides);
                     return {
                         enabled: preview.config.enabled,
                         unsavedAgeHours: preview.config.unsavedAgeHours,

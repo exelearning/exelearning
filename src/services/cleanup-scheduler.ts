@@ -375,9 +375,11 @@ export function startScheduler(
     // Schedule periodic runs. Each tick re-reads the persisted configuration,
     // so an instance that did not serve the save (another replica behind the
     // load balancer) still stops deleting once an administrator turns cleanup
-    // off. A failed read leaves the previous configuration in place.
+    // off, and moves to a new interval. A failed read leaves the previous
+    // configuration in place.
     state.timer = timers.setInterval(() => {
         void (async () => {
+            const previousIntervalMs = state.config.intervalMs;
             try {
                 state.config = await getEffectiveConfig(state.deps.db);
             } catch (err) {
@@ -386,6 +388,11 @@ export function startScheduler(
             if (!state.config.enabled) {
                 console.log('[CleanupScheduler] Cleanup is disabled in the settings, skipping this run');
                 return;
+            }
+            if (state.config.intervalMs !== previousIntervalMs) {
+                // The scheduler is still on, so this re-schedules without an
+                // extra sweep; this tick's run below is the only one.
+                startScheduler(state.config, state.deps);
             }
             await cleanupRunner(state.deps, state.config).catch(err => {
                 console.error('[CleanupScheduler] Scheduled cleanup failed:', err);
@@ -527,13 +534,35 @@ export async function applyPersistedConfig(
 }
 
 /**
- * Read-only preview for the effective (persisted) configuration.
+ * Read-only preview for the effective (persisted) configuration, optionally
+ * with other retention values.
  */
 export async function previewPersistedCleanup(
     db: Kysely<Database> = defaultDb,
     deps: Partial<CleanupSchedulerDeps> = {},
+    overrides: Partial<Pick<CleanupSchedulerConfig, 'unsavedAgeHours' | 'guestAgeDays'>> = {},
 ): Promise<CleanupPreview & { config: CleanupSchedulerConfig }> {
-    const config = await getEffectiveConfig(db);
+    // The admin panel passes the retention values still in its form, so the
+    // count is known before they are saved and before cleanup is enabled.
+    const config = normalizeConfig({ ...(await getEffectiveConfig(db)), ...overrides });
     const preview = await previewCleanup({ ...defaultDeps, db, ...deps }, config);
     return { ...preview, config };
+}
+
+/**
+ * `applyPersistedConfig()` for server start-up. The server is already
+ * listening by then, so a failed settings read is logged and leaves the cleanup
+ * off instead of ending the process; the next save from /admin applies it.
+ */
+export async function applyPersistedConfigAtBoot(
+    db: Kysely<Database> = defaultDb,
+    deps: Partial<CleanupSchedulerDeps> = {},
+): Promise<CleanupSchedulerConfig | null> {
+    try {
+        return await applyPersistedConfig(db, deps);
+    } catch (err) {
+        console.error('[CleanupScheduler] Could not read the cleanup settings, project cleanup stays off:', err);
+        stopScheduler();
+        return null;
+    }
 }
