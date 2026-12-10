@@ -933,8 +933,16 @@ class AssetManager {
     /^(?:(?:image|audio|video|font)\/(?!.*xml$)[a-z0-9][a-z0-9!#$&^_.+-]*|application\/pdf|text\/(?:plain|vtt|css))$/;
 
   /**
+   * A `charset` parameter with a strict token value, ending the type string or
+   * followed by another parameter: `utf-8,text/html` does not match.
+   * @private
+   */
+  static DISPLAY_CHARSET_PARAM = /;\s*charset\s*=\s*("?)([a-z0-9][a-z0-9_.:+-]*)\1\s*(?:;|$)/i;
+
+  /**
    * The display copy of a blob, safe to hand to any element. Only inert types
-   * pass, re-typed to their bare type/subtype; anything else, untyped blobs
+   * pass, re-typed to their bare type/subtype; a text type also keeps a valid
+   * charset so non-ASCII text is not garbled. Anything else, untyped blobs
    * included, becomes application/octet-stream (no HTML sniffing). SVG is
    * sanitized so it still works as an image. An untyped blob takes the asset's
    * recorded MIME type first. Both come from Yjs metadata that any
@@ -947,10 +955,13 @@ class AssetManager {
    */
   _inertDisplayBlobSync(blob, mime) {
     if (!(blob instanceof Blob)) return blob;
-    const type = (blob.type || mime || '').split(';')[0].trim().toLowerCase();
+    const source = blob.type || mime || '';
+    const type = source.split(';')[0].trim().toLowerCase();
     if (type === 'image/svg+xml') return null;
     if (!AssetManager.INERT_DISPLAY_TYPE.test(type)) return new Blob([blob], { type: 'application/octet-stream' });
-    return blob.type === type ? blob : new Blob([blob], { type });
+    const charset = type.startsWith('text/') && source.match(AssetManager.DISPLAY_CHARSET_PARAM);
+    const displayType = charset ? `${type};charset=${charset[2].toLowerCase()}` : type;
+    return blob.type === displayType ? blob : new Blob([blob], { type: displayType });
   }
 
   /**
@@ -2180,7 +2191,8 @@ class AssetManager {
 
   /**
    * Sandbox tokens for author HTML shown in the editor; the same set as
-   * PUBLIC_VIEW_SANDBOX (src/shared/security/publicViewSandbox.ts). Without
+   * PUBLIC_VIEW_SANDBOX (src/shared/security/publicViewSandbox.ts), which a
+   * test in AssetManager.test.js keeps in step. Without
    * `allow-same-origin` the frame gets an opaque origin: no editor session,
    * storage or parent DOM.
    */
@@ -3001,7 +3013,7 @@ class AssetManager {
       if (!this.pendingDisplayURLs.has(asset.id)) {
         this.pendingDisplayURLs.add(asset.id);
         this.updateDomImagesForAsset(asset.id)
-          .catch(() => {})
+          .catch(error => console.warn(`[AssetManager] Could not show sanitized SVG ${asset.id}:`, error))
           .finally(() => this.pendingDisplayURLs.delete(asset.id));
       }
       return undefined;

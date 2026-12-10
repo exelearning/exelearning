@@ -9,6 +9,8 @@
 
 // Test functions available globally from vitest setup
 
+import { PUBLIC_VIEW_SANDBOX } from '../../../src/shared/security/publicViewSandbox';
+
  
 
 const AssetManager = require('./AssetManager');
@@ -1610,6 +1612,26 @@ describe('AssetManager', () => {
         expect(mockObjectURLs.get(url).type).toBe('application/octet-stream');
       });
 
+      it.each([
+        ['text/plain;charset=utf-8', 'text/plain;charset=utf-8'],
+        ['text/plain; charset="ISO-8859-1"', 'text/plain;charset=iso-8859-1'],
+        ['text/css;charset=windows-1252;foo=bar', 'text/css;charset=windows-1252'],
+        ['text/vtt;charset=utf-8,text/html', 'text/vtt'],
+        ['text/plain;charset=utf-8;text/html', 'text/plain;charset=utf-8'],
+        ['image/png;charset=utf-8', 'image/png'],
+      ])('keeps only a valid charset of a text type: %s is served as %s', async (type, expected) => {
+        const blob = new Blob(['caf\u00e9'], { type });
+        const url = await assetManager._displayBlobURLForAsset({ id: 'cs1', filename: 'x', blob });
+
+        expect(mockObjectURLs.get(url).type).toBe(expected);
+      });
+
+      it('takes the charset from the asset MIME when the blob is untyped', () => {
+        const inert = assetManager._inertDisplayBlobSync(new Blob(['caf\u00e9']), 'text/plain;charset=utf-8');
+
+        expect(inert.type).toBe('text/plain;charset=utf-8');
+      });
+
       it('serves an untyped asset as application/octet-stream so the browser cannot sniff it as HTML', async () => {
         const blob = new Blob(['<html><script>parent.x=1</script></html>']);
         const url = await assetManager._displayBlobURLForAsset({ id: 'u1', filename: 'x', blob });
@@ -1720,6 +1742,19 @@ describe('AssetManager', () => {
           await Promise.resolve();
           await Promise.resolve();
           expect(assetManager.pendingDisplayURLs.has('c4')).toBe(false);
+        });
+
+        it('logs a warning when the SVG sanitize pass fails', async () => {
+          const error = new Error('sanitize failed');
+          vi.spyOn(assetManager, 'updateDomImagesForAsset').mockRejectedValue(error);
+          const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+          const asset = { id: 'c7', blob: new Blob(['<svg/>'], { type: 'image/svg+xml' }) };
+
+          expect(assetManager.getDisplayBlobURLSync(asset)).toBeUndefined();
+          await vi.waitFor(() => expect(assetManager.pendingDisplayURLs.has('c7')).toBe(false));
+
+          expect(warn).toHaveBeenCalledWith(expect.stringContaining('c7'), error);
+          warn.mockRestore();
         });
 
         it('types an untyped blob from the asset MIME', () => {
@@ -7926,6 +7961,15 @@ describe('_isHtmlAsset', () => {
 
   it('returns false for null inputs', () => {
     expect(assetManager._isHtmlAsset(null, null)).toBe(false);
+  });
+});
+
+describe('HTML_ASSET_SANDBOX', () => {
+  it('uses the same sandbox tokens as the public viewer (src/shared/security/publicViewSandbox.ts)', () => {
+    const tokens = value => value.trim().split(/\s+/).sort();
+
+    expect(tokens(AssetManager.HTML_ASSET_SANDBOX)).toEqual(tokens(PUBLIC_VIEW_SANDBOX));
+    expect(tokens(AssetManager.HTML_ASSET_SANDBOX)).not.toContain('allow-same-origin');
   });
 });
 
