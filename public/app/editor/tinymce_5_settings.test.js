@@ -731,9 +731,7 @@ describe('TinyMCE 5 Settings', () => {
       // The exelink dialog only uses this text when "Text to display" is empty,
       // so the selected word is kept.
       expect(cb).toHaveBeenCalledWith('asset://html-id/app.html', {
-        title: 'app.html',
         text: 'app.html',
-        alt: '',
         'data-asset-id': 'html-id',
       });
       delete globalThis.tinymce.activeEditor;
