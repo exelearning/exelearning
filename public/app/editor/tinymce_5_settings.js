@@ -413,15 +413,12 @@ var $exeTinyMCE = {
                             }
 
                             // Keep asset:// in the editor model; rendering resolves it later.
-                            // Keep the text already in the dialog (the selected word in the
-                            // link dialog); only prefill it when there is none (issue #2686).
-                            const linkMeta = {
+                            cb(result.assetUrl || result.blobUrl || '', {
                                 title: result.asset.filename || '',
+                                text: result.asset.filename || '',
                                 alt: '',
                                 'data-asset-id': result.asset.id
-                            };
-                            if (!meta?.text) linkMeta.text = result.asset.filename || '';
-                            cb(result.assetUrl || result.blobUrl || '', linkMeta);
+                            });
                         }
                     });
                 } else {

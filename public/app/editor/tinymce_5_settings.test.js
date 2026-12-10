@@ -736,15 +736,21 @@ describe('TinyMCE 5 Settings', () => {
       await config.file_picker_callback(cb, '', { filetype: 'file', text: 'my word' });
 
       expect(insertContent).not.toHaveBeenCalled();
+      // The exelink dialog only uses this text when "Text to display" is empty,
+      // so the selected word is kept.
       expect(cb).toHaveBeenCalledWith('asset://html-id/app.html', {
         title: 'app.html',
+        text: 'app.html',
         alt: '',
         'data-asset-id': 'html-id',
       });
       delete globalThis.tinymce.activeEditor;
     });
 
-    it('file_picker_callback keeps the selected link text and only prefills it when empty (issue #2686)', async () => {
+    // A second browse in the same link dialog passes the first file's name as
+    // meta.text; the new file's name must still be offered, or the dialog falls
+    // back to the asset:// URL as "Text to display" (review of #2687).
+    it('file_picker_callback offers the picked filename as link text on a second browse (issue #2686)', async () => {
       globalThis.$exeTinyMCE.init('single', '#editor');
       const config = globalThis.tinymce.init.mock.calls[0][0];
       const cb = vi.fn();
@@ -753,20 +759,17 @@ describe('TinyMCE 5 Settings', () => {
         filemanager: {
           show: ({ onSelect }) => {
             onSelect({
-              assetUrl: 'asset://doc-id/file.pdf',
+              assetUrl: 'asset://doc-id/second.zip',
               blobUrl: 'blob://file',
-              asset: { id: 'doc-id', mime: 'application/zip', filename: 'file.zip' },
+              asset: { id: 'doc-id', mime: 'application/zip', filename: 'second.zip' },
             });
           },
         },
       };
 
-      await config.file_picker_callback(cb, '', { filetype: 'file', text: 'my word' });
-      expect(cb.mock.calls[0][1]).not.toHaveProperty('text');
+      await config.file_picker_callback(cb, '', { filetype: 'file', text: 'first.zip' });
 
-      cb.mockClear();
-      await config.file_picker_callback(cb, '', { filetype: 'file', text: '' });
-      expect(cb.mock.calls[0][1].text).toBe('file.zip');
+      expect(cb.mock.calls[0][1].text).toBe('second.zip');
     });
 
     it('images_upload_handler keeps existing blob url for display (GetContent converts to asset://)', async () => {
