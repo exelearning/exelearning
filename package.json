@@ -119,7 +119,7 @@
     "@erseco/mind-elixir-export-svg": "0.3.0",
     "@material-symbols/svg-400": "^0.49.0",
     "@playwright/test": "~1.65.2",
-    "@types/bun": "^1.4.0",
+    "@types/bun": "^1.4.5",
     "@types/css-tree": "^3.2.0",
     "@types/fs-extra": "^11.0.4",
     "@types/jsdom": "^30.0.0",
