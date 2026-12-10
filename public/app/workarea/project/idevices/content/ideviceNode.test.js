@@ -3260,7 +3260,7 @@ describe('IdeviceNode', () => {
         it('does not throw when $exeDevicesEdition is undefined', async () => {
             delete global.$exeDevicesEdition;
 
-            await expect(idevice.save(false)).resolves.not.toThrow();
+            await idevice.save(false);
         });
 
         it('does not throw when stopSound is not available in edition helpers', async () => {
@@ -3272,7 +3272,7 @@ describe('IdeviceNode', () => {
                 },
             };
 
-            await expect(idevice.save(false)).resolves.not.toThrow();
+            await idevice.save(false);
             delete global.$exeDevicesEdition;
         });
     });

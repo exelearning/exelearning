@@ -9,8 +9,14 @@
 [test]
 root = "./public"
 
-# The DOM first, then the shared mocks (jQuery, TinyMCE, Yjs, eXe).
-preload = ["./test/happy-dom.preload.ts", "./public/vitest.setup.js"]
+# The DOM first, then the Vitest behaviour the stable bun:test lacks (the `vi` calls, `vi.mock`
+# running before the imports), then the shared mocks (jQuery, TinyMCE, Yjs, eXe).
+preload = [
+    "./test/happy-dom.preload.ts",
+    "./test/vitest-compat.preload.ts",
+    "./test/vi-mock-hoist.preload.ts",
+    "./public/vitest.setup.js",
+]
 
 pathIgnorePatterns = ["node_modules/**", "public/files/perm/themes/**"]
 

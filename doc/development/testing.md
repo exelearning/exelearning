@@ -240,10 +240,19 @@ DOM and ignores `public/`.
 
 ### Configuration
 
-`bunfig.frontend.toml` preloads two files and lists what coverage leaves out:
+`bunfig.frontend.toml` preloads four files and lists what coverage leaves out:
 
 - `test/happy-dom.preload.ts` registers a happy-dom window. It is evaluated once per test file, so a
-  file that patches a DOM prototype cannot change the files that run after it.
+  file that patches a DOM prototype cannot change the files that run after it. It keeps the
+  runtime's `setTimeout`/`setInterval` as globals, as Vitest's happy-dom environment did.
+- `test/vitest-compat.preload.ts` adds the Vitest behaviour the specs use that the stable `bun:test`
+  lacks: `vi.stubGlobal`, `vi.unstubAllGlobals`, `vi.resetModules`, `vi.waitFor`,
+  `vi.advanceTimersByTimeAsync`, `vi.runAllTimersAsync`, `vi.setSystemTime`, automocking for
+  `vi.mock(path)` without a factory, `new` on a mock, and the matchers `toHaveBeenCalledBefore`,
+  `toHaveBeenCalledAfter` and `toHaveBeenCalledExactlyOnceWith`. Each is installed only while Bun
+  has none of its own.
+- `test/vi-mock-hoist.preload.ts` runs a spec's top-level `vi.mock()` calls before its imports, as
+  Vitest hoists them, so a module that extends or captures a mocked export gets the mock.
 - `public/vitest.setup.js` loads jQuery, TinyMCE and Yjs and installs the shared eXe mocks.
 
 The `test:frontend` script passes the config with `--config` and adds `--parallel`, which runs every
@@ -255,6 +264,16 @@ file in a fresh global object. Without `--parallel` or `--isolate` the files sha
 - `vi.clearAllTimers()` throws unless fake timers are installed; guard it with `vi.isFakeTimers()`.
 - `vi.advanceTimersByTimeAsync()` and the other async timer calls let one real event-loop turn pass,
   so anything happy-dom scheduled for itself (an iframe or stylesheet load) can complete inside them.
+- Fake timers hold every timer, happy-dom's own included (a `FileReader` waits on one), and freeze
+  every clock. `vi.getTimerCount()` counts happy-dom's timers too. Under fake timers, drive a promise
+  that waits on happy-dom with `vi.waitFor()`, which moves the fake clock on each retry.
+- `expect(promise).rejects` and `.resolves` wait for the promise when they are called. Under fake
+  timers, advance the timers first and assert afterwards; attach a `.catch(() => {})` to the pending
+  promise in the meantime.
+- `.resolves.not.toThrow()` fails: `toThrow` needs a function. Await the promise instead.
+- A mock used as a base class (`class X extends MockedBase`) cannot see the subclass: Bun ignores
+  `new.target` when `super()` constructs a mock. Mock the base with a real class whose constructor
+  calls a `vi.fn()`.
 - Coverage reports lines and functions. There is no branch coverage.
 
 ### Example Frontend Test

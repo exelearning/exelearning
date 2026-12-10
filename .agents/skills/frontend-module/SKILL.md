@@ -23,7 +23,7 @@ Adding or modifying vanilla JavaScript modules in `public/app/`.
 - `public/app/common/` — shared modules
 - `public/app/locate/` — localization helpers
 - `public/app/utils/` — utility helpers
-- `bunfig.frontend.toml` — frontend test config; preloads `test/happy-dom.preload.ts` (one window per file) and `public/vitest.setup.js` (shared mocks)
+- `bunfig.frontend.toml` — frontend test config; preloads `test/happy-dom.preload.ts` (one window per file), `test/vitest-compat.preload.ts` (the `vi` API stable Bun lacks), `test/vi-mock-hoist.preload.ts` (`vi.mock` before imports) and `public/vitest.setup.js` (shared mocks)
 
 ## Test approach
 

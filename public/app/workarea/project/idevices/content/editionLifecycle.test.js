@@ -951,12 +951,13 @@ describe('EditionLifecycle', () => {
         it('rejects when the edition closes before the delay ends', async () => {
             vi.useFakeTimers();
             const pending = lifecycle.delay(100);
-            const outcome = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+            // Bun's `rejects` waits for the promise as soon as it is called: settle it first.
+            pending.catch(() => {});
 
             lifecycle.destroy();
             await vi.advanceTimersByTimeAsync(200);
 
-            await outcome;
+            await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
         });
     });
 

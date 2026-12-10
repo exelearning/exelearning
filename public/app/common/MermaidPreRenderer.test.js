@@ -679,11 +679,11 @@ describe('MermaidPreRenderer', () => {
             const appendSpy = vi.spyOn(document.head, 'appendChild').mockImplementation((el) => el);
 
             try {
-                const assertion = expect(MermaidPreRenderer._initMermaid()).rejects.toThrow(
-                    'Mermaid library load timeout'
-                );
+                const pending = MermaidPreRenderer._initMermaid();
+                // Bun's `rejects` waits for the promise as soon as it is called: settle it first.
+                pending.catch(() => {});
                 await vi.advanceTimersByTimeAsync(5000);
-                await assertion;
+                await expect(pending).rejects.toThrow('Mermaid library load timeout');
             } finally {
                 appendSpy.mockRestore();
                 vi.useRealTimers();

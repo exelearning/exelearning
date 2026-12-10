@@ -389,7 +389,7 @@ describe('ThemeList', () => {
     it('should return early if no resourceCache available', async () => {
       mockManager.app.project = null;
 
-      await expect(themeList.loadUserThemesFromIndexedDB()).resolves.not.toThrow();
+      await themeList.loadUserThemesFromIndexedDB();
     });
 
     it('should return early if no user themes in IndexedDB', async () => {
@@ -456,7 +456,7 @@ describe('ThemeList', () => {
       };
       mockResourceCache.listUserThemes.mockRejectedValue(new Error('DB error'));
 
-      await expect(themeList.loadUserThemesFromIndexedDB()).resolves.not.toThrow();
+      await themeList.loadUserThemesFromIndexedDB();
     });
 
     it('should order themes after loading', async () => {

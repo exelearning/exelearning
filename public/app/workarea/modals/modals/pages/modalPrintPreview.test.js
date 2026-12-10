@@ -747,6 +747,18 @@ describe('ModalPrintPreview and its options panel', () => {
         return doc.documentElement;
     };
 
+    /**
+     * Await a promise that needs timers to settle. The suite runs on fake timers, and Bun's also
+     * hold happy-dom's own (the FileReader that turns a 3D model's picture into a data URL), which
+     * Vitest's left running: move them on until the promise settles.
+     */
+    const settled = async (promise) => {
+        let finished = false;
+        promise.then(() => { finished = true; }, () => { finished = true; });
+        await vi.waitFor(() => expect(finished).toBe(true));
+        return promise;
+    };
+
     /** Show the preview of a project that has the three activities above. */
     const showWithActivities = (mode = PREVIEW_MODE_DOCUMENT, activityMode = ACTIVITY_MODE_IN_PLACE, selected = null) =>
         modal.show(mode, activityMode, selected, ACTIVITIES);
@@ -2005,7 +2017,7 @@ describe('ModalPrintPreview and its options panel', () => {
             modal.close();
             expect(dispose).not.toHaveBeenCalled();
             model.finishWithPicture();
-            await printing;
+            await settled(printing);
 
             expect(dispose).toHaveBeenCalledOnce();
             expect(window.electronAPI.printPreview).not.toHaveBeenCalled();
@@ -2026,7 +2038,7 @@ describe('ModalPrintPreview and its options panel', () => {
             const urlsBefore = URL.createObjectURL.mock.calls.length;
 
             model.finishWithPicture();
-            await printing;
+            await settled(printing);
 
             expect(window.electronAPI.printPreview).not.toHaveBeenCalled();
             expect(URL.createObjectURL.mock.calls.length).toBe(urlsBefore);
@@ -2059,7 +2071,7 @@ describe('ModalPrintPreview and its options panel', () => {
 
             if (order === 'before') {
                 oldModel.finishWithPicture();
-                await abandoned;
+                await settled(abandoned);
                 expect(window.electronAPI.printPreview).not.toHaveBeenCalled();
                 expect(modal.printJob).toBe(currentJob);
                 expect(printBtn().disabled).toBe(true);
@@ -2070,7 +2082,7 @@ describe('ModalPrintPreview and its options panel', () => {
             const urlsAfterCurrent = URL.createObjectURL.mock.calls.length;
             if (order === 'after') {
                 oldModel.finishWithPicture();
-                await abandoned;
+                await settled(abandoned);
             }
 
             expect(window.electronAPI.printPreview).toHaveBeenCalledExactlyOnceWith('blob:current-copy');
@@ -2115,7 +2127,7 @@ describe('ModalPrintPreview and its options panel', () => {
             URL.createObjectURL.mockReturnValueOnce('blob:retained-copy');
 
             model.finishWithPicture();
-            await printing;
+            await settled(printing);
 
             expect(window.electronAPI.printPreview).toHaveBeenCalledExactlyOnceWith('blob:retained-copy');
             const html = await URL.createObjectURL.mock.calls.at(-1)[0].text();
@@ -2233,7 +2245,7 @@ describe('ModalPrintPreview and its options panel', () => {
             expect(tab.location.href).toBe('');
 
             picture(new Blob(['duck'], { type: 'image/png' }));
-            await opening;
+            await settled(opening);
             const html = await URL.createObjectURL.mock.calls.at(-1)[0].text();
             expect(html).toContain('<img id="duck"');
             expect(html).toContain('data:image/png;base64,ZHVjaw==');
