@@ -798,7 +798,9 @@ export async function findUnsavedProjectsOlderThan(db: Kysely<Database>, maxAgeM
 
 /**
  * Find projects owned by guest users older than specified age
- * Guest users have email pattern: guest_*@guest.local
+ * Guest users are those with ROLE_GUEST (as POST /login/guest creates them, with a
+ * `<hex>@TEMP_EMAIL_DOMAIN` email), plus legacy guests with the guest_*@guest.local
+ * email. The email domain alone is not used: SSO users without an email share it.
  *
  * Safety guard (#1932): mirrors findUnsavedProjectsOlderThan — a guest project is
  * only eligible for hard-deletion when it is private AND has no collaborators. A
@@ -818,7 +820,10 @@ export async function findGuestProjectsOlderThan(db: Kysely<Database>, maxAgeMs:
             .selectFrom('projects')
             .innerJoin('users', 'projects.owner_id', 'users.id')
             .selectAll('projects')
-            .where('users.email', 'like', 'guest_%@guest.local')
+            // roles is JSON stored as text in every dialect, so LIKE is portable.
+            .where(eb =>
+                eb.or([eb('users.roles', 'like', '%"ROLE_GUEST"%'), eb('users.email', 'like', 'guest_%@guest.local')]),
+            )
             .where('projects.updated_at', '<', cutoffTime)
             // Never auto-delete shared work: only private projects are eligible.
             .where('projects.visibility', '=', 'private')
