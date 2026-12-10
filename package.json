@@ -113,7 +113,7 @@
     "yjs": "^13.6.33"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.8",
+    "@biomejs/biome": "^2.6.10",
     "@codecov/bundle-analyzer": "^2.0.1",
     "@electron/notarize": "^3.1.2",
     "@erseco/mind-elixir-export-svg": "0.3.0",
@@ -151,7 +151,7 @@
     "showdown": "^2.1.0",
     "simplelightbox": "2.14.3",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8",
+    "vite": "^8.4.1",
     "vitest": "^5.1.2",
     "wait-on": "^9.5.1"
   },
