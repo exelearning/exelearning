@@ -110,6 +110,15 @@
             return navigator.language?.split('-')[0] || 'en';
         }
 
+        // UI locales shipped with this build, known at build time.
+        const BUILD_UI_LOCALES = {{UI_LOCALES_JSON}};
+
+        // Declare the UI language before the document finishes parsing.
+        // Browsers decide at that point, from <html lang>, whether to offer a
+        // translation; with the template default ("en") they translate a UI
+        // that is already shown in the user's language (#2857).
+        document.documentElement.lang = getValidatedLocale(BUILD_UI_LOCALES);
+
         // UUID generation with fallback for non-secure contexts
         function generateUUID() {
             // Use crypto.randomUUID if available (secure contexts only)
@@ -324,6 +333,8 @@
     <script src="./libs/multi-dropdown.js?v={{BUILD_VERSION}}"></script>
     <script src="./libs/interact/interact.min.js?v={{BUILD_VERSION}}"></script>
     <script src="./libs/showdown/showdown.min.js?v={{BUILD_VERSION}}"></script>
+    <!-- DOMPurify - sanitizes untrusted (remote collaborator) HTML and SVG assets -->
+    <script src="./libs/dompurify/purify.min.js?v={{BUILD_VERSION}}"></script>
     <script src="./libs/fflate/fflate.umd.js?v={{BUILD_VERSION}}"></script>
     <script src="./libs/fzstd/fzstd.umd.js?v={{BUILD_VERSION}}"></script>
 
@@ -414,6 +425,7 @@
                 } else if (typeof window.eXeLearning.config === 'object') {
                     window.eXeLearning.config.locale = validatedLocale;
                 }
+                document.documentElement.lang = validatedLocale;
 
                 console.log('[Static] Locale validated:', validatedLocale, '(browser:', navigator.language, ')');
             }
