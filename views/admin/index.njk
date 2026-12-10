@@ -1598,7 +1598,7 @@
                     <div class="admin-card-header">
                         <h5>
                             <span class="mi mi-sm">delete_sweep</span>
-                            {{ t.cleanup or 'Project cleanup' }}
+                            {{ t.cleanup or 'Project Cleanup' }}
                         </h5>
                     </div>
                     <div class="admin-card-body">
@@ -1615,7 +1615,7 @@
                                 <span class="mi">warning</span>
                             </div>
                             <div class="maintenance-status-info">
-                                <strong>{{ t.cleanup_warning or 'Deletion is permanent: the projects, their version history and their files are removed and cannot be recovered. Only private projects without collaborators are eligible.' }}</strong>
+                                <strong>{{ t.cleanup_warning or 'Only two kinds of private projects without collaborators are deleted: drafts that were never saved and projects owned by guest users. Projects saved by registered users are never deleted. Deletion is permanent: their version history and files are removed and cannot be recovered.' }}</strong>
                                 <p>{{ t.cleanup_runs_immediately or 'A first cleanup runs as soon as you enable this, and then once per interval.' }}</p>
                             </div>
                         </div>

@@ -373,7 +373,7 @@ export function buildAdminTranslations(locale: string): Record<string, string> {
             locale,
         ),
         // Settings — project cleanup
-        cleanup: trans('Project cleanup', {}, locale),
+        cleanup: trans('Project Cleanup', {}, locale),
         cleanup_settings: trans('Automatic project cleanup', {}, locale),
         cleanup_enabled_desc: trans(
             'Periodically deletes drafts that were never saved and projects owned by guest users.',
@@ -381,7 +381,7 @@ export function buildAdminTranslations(locale: string): Record<string, string> {
             locale,
         ),
         cleanup_warning: trans(
-            'Deletion is permanent: the projects, their version history and their files are removed and cannot be recovered. Only private projects without collaborators are eligible.',
+            'Only two kinds of private projects without collaborators are deleted: drafts that were never saved and projects owned by guest users. Projects saved by registered users are never deleted. Deletion is permanent: their version history and files are removed and cannot be recovered.',
             {},
             locale,
         ),

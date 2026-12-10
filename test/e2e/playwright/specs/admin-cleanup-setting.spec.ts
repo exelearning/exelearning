@@ -30,6 +30,7 @@ test.describe('Admin project cleanup settings', () => {
         await expect(section).toBeVisible();
 
         // Enabling is destructive, so the panel says so before anything is saved
+        await expect(section.getByText('Only two kinds of private projects', { exact: false })).toBeVisible();
         await expect(section.getByText('Deletion is permanent', { exact: false })).toBeVisible();
 
         await expect(section.locator('#cleanupEnabledToggle')).not.toBeChecked();
