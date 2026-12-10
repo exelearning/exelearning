@@ -12,7 +12,7 @@ Thank you for considering contributing to eXeLearning! This page explains how to
 
 ## External contributions
 
-External contributions are welcome. Pull requests may be submitted without prior approval only for focused fixes to existing bugs or issues labeled `good first issue`, within their defined scope.
+External contributions are welcome. Pull requests may be submitted without prior approval only for focused fixes to existing bugs or issues labeled `good first issue`, within their defined scope. The `good first issue` label indicates that the task has already been defined and approved by the maintainers, so contributors can start implementing it without seeking further approval.
 
 New features, enhancements, refactoring, architectural changes, public API changes, and new dependencies must first be proposed in an issue, discussed with the maintainers, and explicitly approved before implementation. An open issue is not approval.
 
