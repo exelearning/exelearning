@@ -1426,6 +1426,30 @@ describe('Project Queries', () => {
             expect(found.map(x => x.id)).toContain(p.id);
         });
 
+        it('identifies guests created by /login/guest through ROLE_GUEST, whatever their email', async () => {
+            const guest = await createUser(db, {
+                email: 'a1b2c3d4@domain.local',
+                password: 'hashed',
+                roles: JSON.stringify(['ROLE_GUEST']),
+            });
+            const p = await createProject(db, { title: 'Role Guest Draft', owner_id: guest.id });
+            const found = await findGuestProjectsOlderThan(db, ALL_AGES);
+            expect(found.map(x => x.id)).toContain(p.id);
+        });
+
+        it('never treats a registered user on the temporary email domain as a guest', async () => {
+            // CAS/OIDC users without an email also get @domain.local (auth.ts).
+            const sso = await createUser(db, {
+                email: 'sso-user@domain.local',
+                user_id: 'sso-user',
+                password: 'hashed',
+                roles: JSON.stringify(['ROLE_USER']),
+            });
+            const p = await createProject(db, { title: 'SSO Project', owner_id: sso.id });
+            const found = await findGuestProjectsOlderThan(db, ALL_AGES);
+            expect(found.map(x => x.id)).not.toContain(p.id);
+        });
+
         it('never deletes shared (non-private) guest projects', async () => {
             const guest = await createGuestUser('shared');
             const p = await createProject(db, { title: 'Guest Public', owner_id: guest.id });
