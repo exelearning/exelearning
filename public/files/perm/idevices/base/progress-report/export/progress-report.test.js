@@ -734,6 +734,115 @@ describe('progress-report iDevice (export)', () => {
     });
   });
 
+  describe('iDevice type names (#2892)', () => {
+    const component = (type) => ({
+      ideviceID: `id-${type}`,
+      odeIdeviceId: `id-${type}`,
+      blockName: 'Block',
+      odeIdeviceTypeName: type,
+      evaluation: false,
+      evaluationID: '',
+    });
+    const page = (types) => [
+      { title: 'Page', name: 'Page', url: 'index', components: types.map(component), children: [] },
+    ];
+    const msgs = { msgNoPendientes: '%s', msgSeeActivity: 'Go to the activity' };
+
+    it('names a type with the name the report stored', () => {
+      $eXeInforme.options = { typeNames: { classify: 'Clasifica' } };
+
+      expect($eXeInforme.getTypeName('classify')).toBe('Clasifica');
+    });
+
+    it('keeps the identifier of a type missing from the stored names', () => {
+      $eXeInforme.options = { typeNames: { classify: 'Clasifica' } };
+
+      expect($eXeInforme.getTypeName('scrambled-list')).toBe('scrambled-list');
+    });
+
+    it('keeps the identifier in a report saved before the names were stored, even inside the editor', () => {
+      // The workarea and the preview show what the learner will read, so the
+      // editor around the page does not name what the report did not store.
+      const originalApp = window.eXeLearning;
+      const originalContentTranslation = window.c_;
+      window.eXeLearning = {
+        app: { idevices: { getIdeviceInstalled: () => ({ sourceTitle: 'Classify', title: 'Classify' }) } },
+      };
+      window.c_ = (text) => (text === 'Classify' ? 'Clasifica' : text);
+      try {
+        $eXeInforme.options = {};
+
+        expect($eXeInforme.getTypeName('classify')).toBe('classify');
+      } finally {
+        window.eXeLearning = originalApp;
+        window.c_ = originalContentTranslation;
+      }
+    });
+
+    it('ignores stored entries that are not names', () => {
+      $eXeInforme.options = { typeNames: { classify: '', relate: 42 } };
+
+      expect($eXeInforme.getTypeName('classify')).toBe('classify');
+      expect($eXeInforme.getTypeName('relate')).toBe('relate');
+    });
+
+    it('names nothing for an activity without a type', () => {
+      $eXeInforme.options = { typeNames: { classify: 'Clasifica' } };
+
+      expect($eXeInforme.getTypeName('')).toBe('');
+      expect($eXeInforme.getTypeName(null)).toBe('');
+    });
+
+    it.each(['generateHtmlFromPages', 'generateHtmlFromJsonPages'])(
+      '%s shows the translated names, and the identifier when there is none',
+      (renderer) => {
+        $eXeInforme.options = { showTypeGame: true, typeNames: { classify: 'Clasifica' }, msgs };
+
+        const html = $eXeInforme[renderer](page(['classify', 'relate']));
+
+        expect(html).toContain('<div class="informeType">(Clasifica)</div>');
+        expect(html).toContain('<div class="informeType">(relate)</div>');
+        // One label per activity: a class, not an id repeated on every row.
+        expect(html).not.toContain('id="informeType"');
+      }
+    );
+
+    it.each(['generateHtmlFromPages', 'generateHtmlFromJsonPages'])(
+      '%s shows no type when the report hides them',
+      (renderer) => {
+        $eXeInforme.options = { showTypeGame: false, typeNames: { classify: 'Clasifica' }, msgs };
+
+        const html = $eXeInforme[renderer](page(['classify']));
+
+        expect(html).not.toContain('informeType');
+        expect(html).not.toContain('Clasifica');
+      }
+    );
+
+    it.each(['generateHtmlFromPages', 'generateHtmlFromJsonPages'])(
+      '%s shows no empty label for an activity without a type',
+      (renderer) => {
+        $eXeInforme.options = { showTypeGame: true, typeNames: {}, msgs };
+
+        const html = $eXeInforme[renderer](page([null]));
+
+        expect(html).not.toContain('informeType');
+      }
+    );
+
+    it.each(['generateHtmlFromPages', 'generateHtmlFromJsonPages'])(
+      '%s shows a name as text, not markup',
+      (renderer) => {
+        $eXeInforme.options = { showTypeGame: true, typeNames: { classify: 'A <b>B</b> &amp; C' }, msgs };
+
+        const html = $eXeInforme[renderer](page(['classify']));
+
+        expect(html).toContain('(A &lt;b&gt;B&lt;/b&gt; &amp;amp; C)');
+        expect(html).not.toContain('<b>B</b>');
+      }
+    );
+  });
+
   describe('getURLPage', () => {
     // Swapping the descriptor keeps the environment from navigating.
     const from = (href, pageId) => {

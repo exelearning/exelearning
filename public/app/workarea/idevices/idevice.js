@@ -97,6 +97,10 @@ export default class Idevice {
             let defaultValue = this.default[key] ? this.default[key] : null;
             let v = value ? value : defaultValue;
             if (this.isTranslatable(key)) {
+                // `title` ends up in the interface's language. Content in the
+                // project's language translates the config.xml text with c_(),
+                // which only matches the source string, so keep it as well.
+                if (key === 'title') this.sourceTitle = v;
                 v = _(v, this.id);
             }
             this[key] = v;

@@ -225,6 +225,17 @@ describe('Idevice', () => {
       // Category stays in English for matching with known category keys
       expect(idevice.category).toBe('Basic');
     });
+
+    it('keeps the untranslated title, which c_() needs to translate it for the content', () => {
+      const idevice = new Idevice(mockManager, mockIdeviceData);
+      expect(idevice.sourceTitle).toBe('Text');
+      expect(idevice.title).toBe('translated:Text');
+    });
+
+    it('keeps the default title as the source when config.xml leaves it empty', () => {
+      const idevice = new Idevice(mockManager, { ...mockIdeviceData, title: '' });
+      expect(idevice.sourceTitle).toBe('Unknown');
+    });
   });
 
   describe('isTranslatable', () => {
