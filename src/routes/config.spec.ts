@@ -2,11 +2,65 @@
  * Configuration Routes Tests
  * Tests for configuration and translation endpoints
  */
-import { describe, it, expect, beforeAll } from 'bun:test';
+import { describe, it, expect, beforeAll, afterEach, spyOn } from 'bun:test';
+import * as fs from 'fs/promises';
+import * as os from 'os';
+import * as path from 'path';
 import { configRoutes } from './config';
-import { db } from '../db/client';
+import { db, getDb } from '../db/client';
 import { getSetting, setSetting } from '../db/queries/admin';
 import { migrateToLatest } from '../db/migrations';
+import { SUPPORTED_LOCALES } from '../services/admin-upload-validator';
+import { getAppVersion } from '../utils/version';
+
+/**
+ * Make `db.selectFrom(<table>)` throw for the given tables (simulating a
+ * pre-migration database where the table does not exist yet) while every
+ * other table keeps working. Returns the spy so the caller can restore it.
+ */
+function failSelectsFrom(...tables: string[]) {
+    // `db` is a lazy Proxy over the real Kysely instance, so spy on the instance itself.
+    const realDb = getDb();
+    const original = realDb.selectFrom.bind(realDb) as (from: unknown) => unknown;
+    return spyOn(realDb, 'selectFrom').mockImplementation(((from: unknown) => {
+        if (typeof from === 'string' && tables.includes(from)) {
+            throw new Error(`no such table: ${from}`);
+        }
+        return original(from);
+    }) as typeof realDb.selectFrom);
+}
+
+async function insertTemplate(values: {
+    filename: string;
+    display_name: string;
+    locale: string;
+    is_enabled: number;
+    description?: string | null;
+    sort_order?: number;
+}): Promise<number> {
+    const now = Date.now();
+    await db
+        .insertInto('templates')
+        .values({
+            filename: values.filename,
+            display_name: values.display_name,
+            description: values.description ?? null,
+            locale: values.locale,
+            is_enabled: values.is_enabled,
+            sort_order: values.sort_order ?? 0,
+            storage_path: `templates/${values.locale}/${values.filename}.elpx`,
+            created_at: now,
+            updated_at: now,
+        })
+        .execute();
+    const row = await db
+        .selectFrom('templates')
+        .select('id')
+        .where('filename', '=', values.filename)
+        .where('locale', '=', values.locale)
+        .executeTakeFirstOrThrow();
+    return row.id;
+}
 
 describe('Config Routes', () => {
     const app = configRoutes;
@@ -624,6 +678,333 @@ describe('Config Routes', () => {
                 await db.deleteFrom('app_settings').where('key', '=', 'default_theme').execute();
                 await db.deleteFrom('themes').where('dir_name', '=', 'config-site-default').execute();
             }
+        });
+    });
+
+    describe('Coverage of themes, templates, version and pre-migration fallbacks', () => {
+        const spies: Array<{ mockRestore: () => void }> = [];
+
+        afterEach(() => {
+            while (spies.length) {
+                spies.pop()!.mockRestore();
+            }
+        });
+
+        describe('THEMES map in parameter responses', () => {
+            it('lists enabled themes by display name and falls back to dir_name when it is empty', async () => {
+                const now = Date.now();
+                await db
+                    .insertInto('themes')
+                    .values([
+                        {
+                            dir_name: 'cfg-spec-labelled',
+                            display_name: 'Cfg Spec Labelled',
+                            is_builtin: 0,
+                            is_enabled: 1,
+                            is_default: 0,
+                            sort_order: 0,
+                            created_at: now,
+                            updated_at: now,
+                        },
+                        {
+                            dir_name: 'cfg-spec-unlabelled',
+                            display_name: '',
+                            is_builtin: 0,
+                            is_enabled: 1,
+                            is_default: 0,
+                            sort_order: 0,
+                            created_at: now,
+                            updated_at: now,
+                        },
+                        {
+                            dir_name: 'cfg-spec-disabled',
+                            display_name: 'Cfg Spec Disabled',
+                            is_builtin: 0,
+                            is_enabled: 0,
+                            is_default: 0,
+                            sort_order: 0,
+                            created_at: now,
+                            updated_at: now,
+                        },
+                    ])
+                    .execute();
+
+                try {
+                    const response = await app.handle(
+                        new Request('http://localhost/api/translations/translated-params/en'),
+                    );
+                    expect(response.status).toBe(200);
+                    const data = await response.json();
+                    const options = data.userPreferencesConfig.defaultTheme.options;
+                    expect(options['cfg-spec-labelled']).toBe('Cfg Spec Labelled');
+                    expect(options['cfg-spec-unlabelled']).toBe('cfg-spec-unlabelled');
+                    expect(options['cfg-spec-disabled']).toBeUndefined();
+                    expect(Object.hasOwn(options, '')).toBe(true);
+                } finally {
+                    await db
+                        .deleteFrom('themes')
+                        .where('dir_name', 'in', ['cfg-spec-labelled', 'cfg-spec-unlabelled', 'cfg-spec-disabled'])
+                        .execute();
+                }
+            });
+
+            it('falls back to the bundled base theme when the themes table is unavailable', async () => {
+                spies.push(failSelectsFrom('themes'));
+
+                const response = await app.handle(
+                    new Request('http://localhost/api/parameter-management/parameters/data/list?locale=en'),
+                );
+                expect(response.status).toBe(200);
+                const data = await response.json();
+                const options = data.userPreferencesConfig.defaultTheme.options;
+                expect(options.base).toBe('Base');
+                expect(Object.keys(options).sort()).toEqual(['', 'base']);
+            });
+        });
+
+        describe('GET /api/config/parameters with settings', () => {
+            it('reports the configured default theme and auth-method feature flags', async () => {
+                const prevAuth = await getSetting(db as any, 'APP_AUTH_METHODS');
+                await setSetting(db as any, 'APP_AUTH_METHODS', 'password,cas', 'string');
+                await setSetting(db as any, 'default_theme', JSON.stringify({ type: 'base', dirName: 'flux' }), 'json');
+
+                try {
+                    const response = await app.handle(new Request('http://localhost/api/config/parameters'));
+                    expect(response.status).toBe(200);
+                    const data = await response.json();
+                    expect(data.defaultTheme).toBe('flux');
+                    expect(data.enableCas).toBe(true);
+                    expect(data.enableGuestAccess).toBe(false);
+                    expect(data.enableOidc).toBe(false);
+                    expect(data.availableExportFormats).toContain('scorm12');
+                    expect(Array.isArray(data.allowedExtensions)).toBe(true);
+                } finally {
+                    await db.deleteFrom('app_settings').where('key', '=', 'default_theme').execute();
+                    if (prevAuth) {
+                        await setSetting(db as any, 'APP_AUTH_METHODS', prevAuth.value, prevAuth.type as any);
+                    } else {
+                        await db.deleteFrom('app_settings').where('key', '=', 'APP_AUTH_METHODS').execute();
+                    }
+                }
+            });
+
+            it('uses the base theme when the settings table is unavailable', async () => {
+                spies.push(failSelectsFrom('app_settings'));
+
+                const response = await app.handle(new Request('http://localhost/api/config/parameters'));
+                expect(response.status).toBe(200);
+                const data = await response.json();
+                expect(data.defaultTheme).toBe('base');
+                expect(data.appName).toBe('eXeLearning');
+                expect(typeof data.maxFileSize).toBe('number');
+            });
+        });
+
+        describe('GET /api/version', () => {
+            it('returns the application version', async () => {
+                const response = await app.handle(new Request('http://localhost/api/version'));
+                expect(response.status).toBe(200);
+                const data = await response.json();
+                expect(data).toEqual({ version: getAppVersion() });
+                expect(typeof data.version).toBe('string');
+                expect(data.version.length).toBeGreaterThan(0);
+            });
+        });
+
+        describe('GET /api/templates', () => {
+            it('rejects a missing locale query parameter via schema validation', async () => {
+                const response = await app.handle(new Request('http://localhost/api/templates'));
+                expect(response.status).toBeGreaterThanOrEqual(400);
+                expect(response.status).toBeLessThan(500);
+            });
+
+            it('returns 400 when the locale is empty', async () => {
+                const response = await app.handle(new Request('http://localhost/api/templates?locale='));
+                expect(response.status).toBe(400);
+                const data = await response.json();
+                expect(data).toEqual({ error: 'Bad Request', message: 'Locale parameter is required' });
+            });
+
+            it('returns 400 for an unsupported locale', async () => {
+                const response = await app.handle(new Request('http://localhost/api/templates?locale=xx'));
+                expect(response.status).toBe(400);
+                const data = await response.json();
+                expect(data.error).toBe('Bad Request');
+                expect(data.message).toBe(`Invalid locale. Supported: ${SUPPORTED_LOCALES.join(', ')}`);
+            });
+
+            it('lists only enabled templates for the locale, sorted by display name', async () => {
+                const ids = [
+                    await insertTemplate({
+                        filename: 'cfg-spec-zeta',
+                        display_name: 'Zeta Template',
+                        locale: 'fr',
+                        is_enabled: 1,
+                        description: 'Last one',
+                        sort_order: 0,
+                    }),
+                    await insertTemplate({
+                        filename: 'cfg-spec-alpha',
+                        display_name: 'Alpha Template',
+                        locale: 'fr',
+                        is_enabled: 1,
+                        description: null,
+                        sort_order: 5,
+                    }),
+                    await insertTemplate({
+                        filename: 'cfg-spec-hidden',
+                        display_name: 'Hidden Template',
+                        locale: 'fr',
+                        is_enabled: 0,
+                    }),
+                    await insertTemplate({
+                        filename: 'cfg-spec-other-locale',
+                        display_name: 'Other Locale',
+                        locale: 'de',
+                        is_enabled: 1,
+                    }),
+                ];
+
+                try {
+                    const response = await app.handle(new Request('http://localhost/api/templates?locale=fr'));
+                    expect(response.status).toBe(200);
+                    const data = await response.json();
+                    expect(data.locale).toBe('fr');
+                    expect(data.supportedLocales).toEqual(SUPPORTED_LOCALES);
+
+                    const ours = data.templates.filter((tpl: { name: string }) => tpl.name.startsWith('cfg-spec-'));
+                    expect(ours).toEqual([
+                        {
+                            name: 'cfg-spec-alpha',
+                            displayName: 'Alpha Template',
+                            path: `/api/templates/${ids[1]}/download`,
+                            source: 'admin',
+                        },
+                        {
+                            name: 'cfg-spec-zeta',
+                            displayName: 'Zeta Template',
+                            path: `/api/templates/${ids[0]}/download`,
+                            source: 'admin',
+                            description: 'Last one',
+                        },
+                    ]);
+                } finally {
+                    await db.deleteFrom('templates').where('id', 'in', ids).execute();
+                }
+            });
+
+            it('returns an empty list when the templates table is unavailable', async () => {
+                spies.push(failSelectsFrom('templates'));
+
+                const response = await app.handle(new Request('http://localhost/api/templates?locale=en'));
+                expect(response.status).toBe(200);
+                const data = await response.json();
+                expect(data.templates).toEqual([]);
+                expect(data.locale).toBe('en');
+            });
+        });
+
+        describe('GET /api/templates/:id/download success and fallbacks', () => {
+            it('returns 404 when the templates table is unavailable', async () => {
+                spies.push(failSelectsFrom('templates'));
+
+                const response = await app.handle(new Request('http://localhost/api/templates/1/download'));
+                expect(response.status).toBe(404);
+                const data = await response.json();
+                expect(data).toEqual({ error: 'Not Found', message: 'Template not found' });
+            });
+
+            it('serves the .elpx file of an enabled template with download headers', async () => {
+                const originalFilesDir = process.env.ELYSIA_FILES_DIR;
+                const filesDir = await fs.mkdtemp(path.join(os.tmpdir(), 'exe-config-spec-'));
+                const id = await insertTemplate({
+                    filename: 'cfg-spec-download',
+                    display_name: 'Download Template',
+                    locale: 'en',
+                    is_enabled: 1,
+                });
+                const payload = 'fake-elpx-content';
+
+                try {
+                    await fs.mkdir(path.join(filesDir, 'templates', 'en'), { recursive: true });
+                    await fs.writeFile(path.join(filesDir, 'templates', 'en', 'cfg-spec-download.elpx'), payload);
+                    process.env.ELYSIA_FILES_DIR = filesDir;
+
+                    const response = await app.handle(new Request(`http://localhost/api/templates/${id}/download`));
+                    expect(response.status).toBe(200);
+                    expect(response.headers.get('content-type')).toBe('application/zip');
+                    expect(response.headers.get('content-disposition')).toContain('cfg-spec-download.elpx');
+                    expect(response.headers.get('content-disposition')).toMatch(/^attachment/);
+                    expect(await response.text()).toBe(payload);
+                } finally {
+                    if (originalFilesDir !== undefined) {
+                        process.env.ELYSIA_FILES_DIR = originalFilesDir;
+                    } else {
+                        delete process.env.ELYSIA_FILES_DIR;
+                    }
+                    await db.deleteFrom('templates').where('id', '=', id).execute();
+                    await fs.rm(filesDir, { recursive: true, force: true });
+                }
+            });
+        });
+
+        describe('GET /api/config/default-theme base and fallbacks', () => {
+            it('returns the configured base theme', async () => {
+                await setSetting(db as any, 'default_theme', JSON.stringify({ type: 'base', dirName: 'neo' }), 'json');
+                try {
+                    const response = await app.handle(new Request('http://localhost/api/config/default-theme'));
+                    expect(response.status).toBe(200);
+                    const data = await response.json();
+                    expect(data).toEqual({
+                        defaultTheme: {
+                            type: 'base',
+                            dirName: 'neo',
+                            displayName: 'neo',
+                            url: '/files/perm/themes/base/neo',
+                        },
+                    });
+                } finally {
+                    await db.deleteFrom('app_settings').where('key', '=', 'default_theme').execute();
+                }
+            });
+
+            it('falls back to the base representation when the site theme record is missing', async () => {
+                await setSetting(
+                    db as any,
+                    'default_theme',
+                    JSON.stringify({ type: 'site', dirName: 'cfg-spec-missing-site' }),
+                    'json',
+                );
+                try {
+                    const response = await app.handle(new Request('http://localhost/api/config/default-theme'));
+                    expect(response.status).toBe(200);
+                    const data = await response.json();
+                    expect(data.defaultTheme).toEqual({
+                        type: 'base',
+                        dirName: 'cfg-spec-missing-site',
+                        displayName: 'cfg-spec-missing-site',
+                        url: '/files/perm/themes/base/cfg-spec-missing-site',
+                    });
+                } finally {
+                    await db.deleteFrom('app_settings').where('key', '=', 'default_theme').execute();
+                }
+            });
+
+            it('returns the bundled base theme when the settings table is unavailable', async () => {
+                spies.push(failSelectsFrom('app_settings'));
+
+                const response = await app.handle(new Request('http://localhost/api/config/default-theme'));
+                expect(response.status).toBe(200);
+                const data = await response.json();
+                expect(data).toEqual({
+                    defaultTheme: {
+                        type: 'base',
+                        dirName: 'base',
+                        displayName: 'base',
+                        url: '/files/perm/themes/base/base',
+                    },
+                });
+            });
         });
     });
 });

@@ -654,12 +654,30 @@ describe('IdeviceRenderer', () => {
             expect(fixed).toBe('<img src="content/resources/abc/image.png">');
         });
 
-        it('should handle /files/ paths (preserves leading slash)', () => {
-            // Note: The regex matches files/tmp/ (without leading /), so the / is preserved
+        it('should resolve root-relative /files/tmp/ paths to relative package paths', () => {
+            // An absolute "/content/resources/..." URL would not resolve inside an exported package (#2843)
             const content = '<img src="/files/tmp/2024/01/session/images/photo.jpg">';
-            const fixed = renderer.fixAssetUrls(content, '');
+            expect(renderer.fixAssetUrls(content, '')).toBe('<img src="content/resources/images/photo.jpg">');
+            expect(renderer.fixAssetUrls("<img src='/files/tmp/s/uuid/f.jpg'>", '../')).toBe(
+                "<img src='../content/resources/uuid/f.jpg'>",
+            );
+            expect(renderer.fixAssetUrls('<div style="background:url(/files/tmp/s/uuid/bg.png)"></div>', '')).toBe(
+                '<div style="background:url(content/resources/uuid/bg.png)"></div>',
+            );
+        });
 
-            expect(fixed).toBe('<img src="/content/resources/images/photo.jpg">');
+        it('should keep the uuid directory of a files/tmp path followed by other markup containing a slash', () => {
+            // The match must not cross quotes into later markup and swallow the uuid directory (#2842)
+            const content = '<img src="files/tmp/s/u3/c.png"><a href="https://example.com/x">x</a>';
+            expect(renderer.fixAssetUrls(content, '')).toBe(
+                '<img src="content/resources/u3/c.png"><a href="https://example.com/x">x</a>',
+            );
+        });
+
+        it('should resolve quoted /files/tmp/ paths whose temp segment contains spaces', () => {
+            expect(renderer.fixAssetUrls("<img src='/files/tmp/my session/pic.jpg'>", '../')).toBe(
+                '<img src="../content/resources/pic.jpg">',
+            );
         });
 
         it('should handle empty content', () => {

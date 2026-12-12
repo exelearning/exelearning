@@ -2,7 +2,7 @@
  * Scorm2004Exporter tests
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'bun:test';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, spyOn } from 'bun:test';
 import { loadIdeviceConfigs, resetIdeviceConfigCache } from '../../../services/idevice-config';
 import { Scorm2004Exporter } from './Scorm2004Exporter';
 import { unzipSync } from 'fflate';
@@ -760,6 +760,354 @@ describe('Scorm2004Exporter', () => {
             const manifest = zip.files.get('imsmanifest.xml') as string;
             expect(manifest).not.toContain('<file href="content.xml"/>');
             expect(manifest).not.toContain('<file href="content.dtd"/>');
+        });
+    });
+
+    describe('export pipeline: pre-rendering, fallbacks and optional resources', () => {
+        let warnSpy: ReturnType<typeof spyOn>;
+        let logSpy: ReturnType<typeof spyOn>;
+
+        beforeEach(() => {
+            warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+            logSpy = spyOn(console, 'log').mockImplementation(() => {});
+        });
+
+        afterEach(() => {
+            warnSpy.mockRestore();
+            logSpy.mockRestore();
+        });
+
+        const text = (path: string): string => {
+            const content = zip.files.get(path);
+            expect(content).toBeDefined();
+            return typeof content === 'string' ? content : new TextDecoder().decode(content as Uint8Array);
+        };
+
+        const manifestHrefs = (): string => text('imsmanifest.xml');
+
+        describe('LaTeX and Mermaid pre-rendering', () => {
+            it('uses the pre-rendered HTML of every hook and appends both pre-render stylesheets', async () => {
+                const result = await exporter.export({
+                    preRenderDataGameLatex: async html => ({
+                        html: html.replace('</body>', '<i>datagame</i></body>'),
+                        count: 1,
+                    }),
+                    preRenderLatex: async html => ({
+                        html: html.replace('</body>', '<i>latex</i></body>'),
+                        hasLatex: true,
+                        latexRendered: true,
+                        count: 2,
+                    }),
+                    preRenderMermaid: async html => ({
+                        html: html.replace('</body>', '<i>mermaid</i></body>'),
+                        hasMermaid: true,
+                        mermaidRendered: true,
+                        count: 1,
+                    }),
+                });
+
+                expect(result.success).toBe(true);
+                for (const page of ['index.html', 'html/module-1.html']) {
+                    const html = text(page);
+                    expect(html).toContain('<i>datagame</i>');
+                    expect(html).toContain('<i>latex</i>');
+                    expect(html).toContain('<i>mermaid</i>');
+                }
+                const baseCss = text('content/css/base.css');
+                expect(baseCss.startsWith('/* base css */')).toBe(true);
+                expect(baseCss).toContain('/* Pre-rendered Mermaid (static SVG)');
+                expect(baseCss).toContain('.exe-mermaid-rendered');
+                expect(baseCss.length).toBeGreaterThan('/* base css */'.length + 200);
+            });
+
+            it('keeps the original HTML and base CSS when the hooks render nothing', async () => {
+                const result = await exporter.export({
+                    preRenderDataGameLatex: async html => ({ html: `${html}<!--ignored-->`, count: 0 }),
+                    preRenderLatex: async html => ({
+                        html: `${html}<!--ignored-->`,
+                        hasLatex: false,
+                        latexRendered: false,
+                        count: 0,
+                    }),
+                    preRenderMermaid: async html => ({
+                        html: `${html}<!--ignored-->`,
+                        hasMermaid: false,
+                        mermaidRendered: false,
+                        count: 0,
+                    }),
+                });
+
+                expect(result.success).toBe(true);
+                expect(text('index.html')).not.toContain('<!--ignored-->');
+                expect(text('content/css/base.css')).toBe('/* base css */');
+            });
+
+            it('only adds the Mermaid stylesheet when only Mermaid was rendered', async () => {
+                await exporter.export({
+                    preRenderMermaid: async html => ({ html, hasMermaid: true, mermaidRendered: true, count: 3 }),
+                });
+
+                const baseCss = text('content/css/base.css');
+                expect(baseCss).toContain('.exe-mermaid-rendered');
+                expect(baseCss).toBe(
+                    `/* base css */\n/* Pre-rendered Mermaid (static SVG) - Mermaid library not included */\n.exe-mermaid-rendered { display: block; text-align: center; margin: 1.5em 0; }\n.exe-mermaid-rendered svg { max-width: 100%; height: auto; }`,
+                );
+            });
+
+            it('warns and keeps exporting when any pre-render hook throws', async () => {
+                const result = await exporter.export({
+                    preRenderDataGameLatex: async () => {
+                        throw new Error('datagame boom');
+                    },
+                    preRenderLatex: async () => {
+                        throw new Error('latex boom');
+                    },
+                    preRenderMermaid: async () => {
+                        throw new Error('mermaid boom');
+                    },
+                });
+
+                expect(result.success).toBe(true);
+                const warnings = (warnSpy.mock.calls as unknown[][]).map((call: unknown[]) => String(call[0]));
+                expect(warnings.filter((w: string) => w.includes('DataGame LaTeX pre-render failed'))).toHaveLength(2);
+                expect(warnings.filter((w: string) => w.includes('] LaTeX pre-render failed'))).toHaveLength(2);
+                expect(warnings.filter((w: string) => w.includes('Mermaid pre-render failed'))).toHaveLength(2);
+                expect(text('content/css/base.css')).toBe('/* base css */');
+                expect(text('index.html')).toContain('SCORM 2004 Introduction');
+            });
+        });
+
+        describe('missing or failing resources', () => {
+            it('fails the export with a clear error when base.css is unavailable', async () => {
+                resources.fetchContentCss = async () => new Map();
+
+                const result = await exporter.export();
+
+                expect(result).toEqual({ success: false, error: 'Failed to fetch content/css/base.css' });
+            });
+
+            it('reports non-Error throwables as strings', async () => {
+                resources.fetchContentCss = async () => {
+                    throw 'css server offline';
+                };
+
+                const result = await exporter.export();
+
+                expect(result).toEqual({ success: false, error: 'css server offline' });
+            });
+
+            it('writes a fallback theme and lists it in the manifest when the theme cannot be fetched', async () => {
+                resources.fetchTheme = async () => {
+                    throw new Error('theme missing');
+                };
+
+                const result = await exporter.export();
+
+                expect(result.success).toBe(true);
+                expect(text('theme/style.css').length).toBeGreaterThan(0);
+                expect(zip.files.has('theme/style.js')).toBe(true);
+                expect(manifestHrefs()).toContain('theme/style.css');
+                expect(manifestHrefs()).toContain('theme/style.js');
+            });
+
+            it('continues without base or extra libraries when their fetch fails', async () => {
+                resources.fetchBaseLibraries = async () => {
+                    throw new Error('no base libs');
+                };
+                resources.fetchLibraryFiles = async () => {
+                    throw new Error('no libs');
+                };
+
+                const result = await exporter.export();
+
+                expect(result.success).toBe(true);
+                expect(zip.files.has('libs/jquery/jquery.min.js')).toBe(false);
+                expect(zip.files.has('libs/common_i18n.js')).toBe(true);
+                expect(zip.files.has('libs/SCORM_API_wrapper.js')).toBe(true);
+            });
+
+            it('does not overwrite a base library with the same file from the extra libraries', async () => {
+                resources.fetchLibraryFiles = async () => new Map([['jquery/jquery.min.js', Buffer.from('// other')]]);
+
+                await exporter.export();
+
+                expect(text('libs/jquery/jquery.min.js')).toBe('// jquery');
+                expect(manifestHrefs().match(/libs\/jquery\/jquery\.min\.js/g)?.length).toBe(1);
+            });
+
+            it('lists the fallback SCORM API files in the manifest', async () => {
+                resources.fetchScormFiles = async () => {
+                    throw new Error('SCORM files not found');
+                };
+
+                await exporter.export();
+
+                expect(text('libs/SCOFunctions.js')).toBe(exporter.getSco2004Functions());
+                expect(text('libs/SCORM_API_wrapper.js')).toBe(exporter.getScorm2004ApiWrapper());
+                expect(manifestHrefs()).toContain('libs/SCORM_API_wrapper.js');
+                expect(manifestHrefs()).toContain('libs/SCOFunctions.js');
+            });
+
+            it('omits content.xml and its DTD when reading the editable source fails', async () => {
+                const failingSource = new MockDocument({}, samplePages) as MockDocument & {
+                    getContentXml: () => Promise<string>;
+                };
+                failingSource.getContentXml = async () => {
+                    throw new Error('cannot serialise');
+                };
+                exporter = new Scorm2004Exporter(failingSource, resources, assets, zip);
+
+                const result = await exporter.export();
+
+                expect(result.success).toBe(true);
+                expect(zip.files.has('content.xml')).toBe(false);
+                expect(zip.files.has('content.dtd')).toBe(false);
+                expect(manifestHrefs()).not.toContain('content.xml');
+            });
+        });
+
+        describe('global font', () => {
+            const fontDocument = () => new MockDocument({ globalFont: 'opendyslexic' }, samplePages);
+
+            it('packages the font files, lists them in the manifest and styles every page', async () => {
+                const requested: string[] = [];
+                resources.fetchGlobalFontFiles = async (font: string) => {
+                    requested.push(font);
+                    return new Map([['fonts/global/opendyslexic/OpenDyslexic-Regular.woff', Buffer.from('woff')]]);
+                };
+                exporter = new Scorm2004Exporter(fontDocument(), resources, assets, zip);
+
+                const result = await exporter.export();
+
+                expect(result.success).toBe(true);
+                expect(requested).toEqual(['opendyslexic']);
+                expect(text('fonts/global/opendyslexic/OpenDyslexic-Regular.woff')).toBe('woff');
+                expect(manifestHrefs()).toContain('fonts/global/opendyslexic/OpenDyslexic-Regular.woff');
+                expect(text('index.html')).toContain('exe-global-font-opendyslexic');
+                expect(text('html/module-1.html')).toContain('exe-global-font-opendyslexic');
+            });
+
+            it('resolves font URLs relative to each page depth', () => {
+                const exporterWithFont = new Scorm2004Exporter(fontDocument(), resources, assets, zip);
+                const meta = fontDocument().getMetadata();
+
+                const indexHtml = exporterWithFont.generateScorm2004PageHtml(samplePages[0], samplePages, meta, true);
+                const subHtml = exporterWithFont.generateScorm2004PageHtml(samplePages[1], samplePages, meta, false);
+
+                expect(indexHtml).toMatch(/url\(["']?fonts\/global\/opendyslexic\//);
+                expect(subHtml).toMatch(/url\(["']?\.\.\/fonts\/global\/opendyslexic\//);
+                expect(indexHtml).toMatch(/<body[^>]*class="[^"]*exe-scorm2004[^"]*exe-global-font-opendyslexic/);
+            });
+
+            it('does not request font files for the default font', async () => {
+                let requested = false;
+                resources.fetchGlobalFontFiles = async () => {
+                    requested = true;
+                    return null;
+                };
+                exporter = new Scorm2004Exporter(
+                    new MockDocument({ globalFont: 'default' }, samplePages),
+                    resources,
+                    assets,
+                    zip,
+                );
+
+                await exporter.export();
+
+                expect(requested).toBe(false);
+                expect(text('index.html')).not.toContain('exe-global-font-');
+            });
+
+            it('warns and still exports when the font files cannot be fetched', async () => {
+                resources.fetchGlobalFontFiles = async () => {
+                    throw new Error('font CDN down');
+                };
+                exporter = new Scorm2004Exporter(fontDocument(), resources, assets, zip);
+
+                const result = await exporter.export();
+
+                expect(result.success).toBe(true);
+                expect(warnSpy).toHaveBeenCalledWith(
+                    '[Scorm2004Exporter] Failed to fetch global font files: opendyslexic',
+                    expect.any(Error),
+                );
+            });
+        });
+
+        describe('download-source-file (ELPX) support', () => {
+            const downloadPages = (): ExportPage[] => [
+                samplePages[0],
+                {
+                    ...samplePages[1],
+                    blocks: [
+                        {
+                            id: 'block-download',
+                            name: 'Download',
+                            order: 0,
+                            components: [
+                                {
+                                    id: 'comp-download',
+                                    type: 'FreeTextIdevice',
+                                    order: 0,
+                                    content: '<a href="exe-package:elp">Download the source</a>',
+                                    properties: {},
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ];
+
+            beforeEach(() => {
+                resources.fetchLibraryFiles = async (files: string[]) =>
+                    new Map(
+                        files
+                            .filter(f => f.includes('elpx') || f.includes('fflate'))
+                            .map(f => [f, Buffer.from(`// ${f}`)]),
+                    );
+                exporter = new Scorm2004Exporter(new MockDocument({}, downloadPages()), resources, assets, zip);
+            });
+
+            it('bundles the download libraries and an ELPX manifest listing every packaged file', async () => {
+                const result = await exporter.export();
+
+                expect(result.success).toBe(true);
+                expect(zip.files.has('libs/fflate/fflate.umd.js')).toBe(true);
+                expect(zip.files.has('libs/exe_elpx_download/exe_elpx_download.js')).toBe(true);
+                const elpxManifest = text('libs/elpx-manifest.js');
+                const listed = JSON.parse(
+                    elpxManifest.slice(elpxManifest.indexOf('{'), elpxManifest.lastIndexOf('}') + 1),
+                );
+                expect(listed.projectTitle).toBe('Test SCORM 2004 Project');
+                expect(listed.files).toEqual(
+                    expect.arrayContaining([
+                        'index.html',
+                        'html/module-1.html',
+                        'content/css/base.css',
+                        'libs/fflate/fflate.umd.js',
+                        'libs/elpx-manifest.js',
+                    ]),
+                );
+                expect(manifestHrefs()).toContain('libs/elpx-manifest.js');
+            });
+
+            it('injects the download scripts only into pages with a download link, using the page depth', async () => {
+                await exporter.export();
+
+                const subpage = text('html/module-1.html');
+                expect(subpage).toContain('<script src="../libs/fflate/fflate.umd.js"> </script>');
+                expect(subpage).toContain('<script src="../libs/exe_elpx_download/exe_elpx_download.js"> </script>');
+                expect(subpage).toContain('<script src="../libs/elpx-manifest.js"> </script>');
+                expect(text('index.html')).not.toContain('elpx-manifest.js');
+            });
+
+            it('does not write an ELPX manifest for projects without download links', async () => {
+                exporter = new Scorm2004Exporter(document, resources, assets, zip);
+
+                await exporter.export();
+
+                expect(zip.files.has('libs/elpx-manifest.js')).toBe(false);
+            });
         });
     });
 });

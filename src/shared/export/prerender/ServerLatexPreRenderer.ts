@@ -299,12 +299,13 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
             // drops the glyph instead.
             const node = await this.htmlDoc.convertPromise(cleanLatex, { display: display === 'block' });
 
-            // Get SVG output
-            const svgOutput = this.adaptor.outerHTML(node);
-
-            // Extract just the SVG element from the wrapper
-            const svgMatch = svgOutput.match(/<svg[^>]*>[\s\S]*?<\/svg>/i);
-            const svgHtml = svgMatch ? svgMatch[0] : '';
+            // Take the outer <svg> of the mjx-container from the DOM tree: tags() lists
+            // descendants in document order, so the first one is the outermost. A lazy
+            // regex over the serialized markup stops at the first nested </svg>, and
+            // numbered equations nest <svg data-table> elements, so the number was lost
+            // and the markup left unbalanced (issue #2844).
+            const svgNode = this.adaptor.tags(node, 'svg')[0];
+            const svgHtml = svgNode ? this.adaptor.outerHTML(svgNode) : '';
 
             // Generate MathML using tex2mml
             let mathmlHtml = '';

@@ -5,13 +5,17 @@
  * render real diagrams with it, as well as checking the detection logic and the fallback.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import * as path from 'path';
 import { JSDOM } from 'jsdom';
 import { ServerMermaidPreRenderer, estimateBBox } from './ServerMermaidPreRenderer';
 
 describe('ServerMermaidPreRenderer', () => {
     let renderer: ServerMermaidPreRenderer;
+    // destroy() removes the browser globals Mermaid renders with, for every renderer in the process.
+    const GLOBALS = ['window', 'document', 'navigator', 'Element', 'HTMLElement', 'SVGElement', 'CSSStyleSheet'];
+    const globalScope = globalThis as unknown as Record<string, unknown>;
+    let installedGlobals: Map<string, unknown>;
 
     // initialize() imports jsdom and mermaid, which can take several seconds on
     // a cold or busy machine: pay for it once here rather than inside the first
@@ -19,7 +23,14 @@ describe('ServerMermaidPreRenderer', () => {
     beforeAll(async () => {
         renderer = new ServerMermaidPreRenderer();
         await renderer.initialize();
+        installedGlobals = new Map(GLOBALS.map(name => [name, globalScope[name]]));
     }, 60_000);
+
+    // Several tests destroy a renderer; put back what that removed so no test depends on the order.
+    beforeEach(async () => {
+        for (const [name, value] of installedGlobals) globalScope[name] = value;
+        await renderer.initialize();
+    });
 
     afterAll(() => {
         // Clean up resources
@@ -302,6 +313,55 @@ describe('ServerMermaidPreRenderer', () => {
             expect(estimateBBox(group)).toEqual({ x: -5, y: -5, width: 115, height: 60 });
         });
 
+        it('takes an ellipse from its centre and both radii', () => {
+            expect(estimateBBox(element('<ellipse cx="50" cy="20" rx="30" ry="10"/>', 'ellipse'))).toEqual({
+                x: 20,
+                y: 10,
+                width: 60,
+                height: 20,
+            });
+        });
+
+        it('takes a line from its two end points, in any direction', () => {
+            expect(estimateBBox(element('<line x1="40" y1="5" x2="10" y2="25"/>', 'line'))).toEqual({
+                x: 10,
+                y: 5,
+                width: 30,
+                height: 20,
+            });
+        });
+
+        it('takes polygons and polylines from their points, including negative and exponent values', () => {
+            expect(estimateBBox(element('<polygon points="0,0 -10,20 30,1e1"/>', 'polygon'))).toEqual({
+                x: -10,
+                y: 0,
+                width: 40,
+                height: 20,
+            });
+            expect(estimateBBox(element('<polyline points="5 5 15 -5"/>', 'polyline'))).toEqual({
+                x: 5,
+                y: -5,
+                width: 10,
+                height: 10,
+            });
+        });
+
+        it('finds nothing in a shape without enough coordinates', () => {
+            expect(estimateBBox(element('<polygon points="7"/>', 'polygon'))).toBeNull();
+            expect(estimateBBox(element('<polyline/>', 'polyline'))).toBeNull();
+            expect(estimateBBox(element('<path d="Z"/>', 'path'))).toBeNull();
+        });
+
+        it('reads missing or non-numeric shape attributes as zero', () => {
+            expect(estimateBBox(element('<circle r="abc"/>', 'circle'))).toEqual({ x: 0, y: 0, width: 0, height: 0 });
+            expect(estimateBBox(element('<ellipse rx="4"/>', 'ellipse'))).toEqual({
+                x: -4,
+                y: 0,
+                width: 8,
+                height: 0,
+            });
+        });
+
         it('finds nothing in an element that draws nothing', () => {
             expect(estimateBBox(element('<defs><rect width="10" height="10"/></defs>', 'defs'))).toBeNull();
             expect(estimateBBox(element('<g id="empty"></g>', '#empty'))).toBeNull();
@@ -327,6 +387,249 @@ describe('ServerMermaidPreRenderer', () => {
             expect(error).toBeNull();
 
             newRenderer.destroy();
+        });
+    });
+
+    describe('failure paths', () => {
+        type MermaidLike = {
+            initialize: (config: unknown) => void;
+            render: (id: string, code: string) => Promise<{ svg: string }>;
+        };
+
+        /** HTML-attribute encoding, as the editor stores iDevice JSON. */
+        const encodeJson = (data: unknown) =>
+            JSON.stringify(data)
+                .replace(/&/g, '&amp;')
+                .replace(/"/g, '&quot;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;');
+
+        /** The JSON stored in the first data-idevice-json-data attribute of some HTML. */
+        const decodeJsonAttribute = (html: string) => {
+            const dom = new JSDOM(html);
+            try {
+                return JSON.parse(
+                    dom.window.document
+                        .querySelector('[data-idevice-json-data]')!
+                        .getAttribute('data-idevice-json-data')!,
+                );
+            } finally {
+                dom.window.close();
+            }
+        };
+
+        let local: ServerMermaidPreRenderer;
+        let mermaid: MermaidLike;
+        let warn: ReturnType<typeof spyOn>;
+        let error: ReturnType<typeof spyOn>;
+
+        beforeEach(async () => {
+            local = new ServerMermaidPreRenderer();
+            await local.initialize();
+            // The same module object the renderer imported and keeps.
+            mermaid = (await import('mermaid')).default as unknown as MermaidLike;
+            warn = spyOn(console, 'warn').mockImplementation(() => {});
+            error = spyOn(console, 'error').mockImplementation(() => {});
+        }, 60_000);
+
+        afterEach(() => {
+            mock.restore();
+            local.destroy();
+        });
+
+        it('initializes only once', async () => {
+            const initialize = spyOn(mermaid, 'initialize');
+            await local.initialize();
+            expect(initialize).not.toHaveBeenCalled();
+        });
+
+        it('keeps the source and reports no rendering when Mermaid cannot be initialized', async () => {
+            spyOn(mermaid, 'initialize').mockImplementation(() => {
+                throw new Error('no SVG support');
+            });
+            const failing = new ServerMermaidPreRenderer();
+            try {
+                const html = '<pre class="mermaid">graph TD; A-->B</pre>';
+                const result = await failing.preRender(html);
+
+                expect(result).toEqual({ html, hasMermaid: true, mermaidRendered: false, count: 0 });
+                expect(warn).toHaveBeenCalledTimes(1);
+                expect(String(warn.mock.calls[0][0])).toContain('Failed to initialize Mermaid library');
+                expect((warn.mock.calls[0][1] as Error).message).toBe('no SVG support');
+
+                // A failed initialization is not retried on the next export.
+                const again = await failing.preRender(html);
+                expect(again.mermaidRendered).toBe(false);
+                expect(warn).toHaveBeenCalledTimes(1);
+            } finally {
+                failing.destroy();
+            }
+        });
+
+        it('reports JSON-only Mermaid when initialization fails', async () => {
+            spyOn(mermaid, 'initialize').mockImplementation(() => {
+                throw new Error('boom');
+            });
+            const failing = new ServerMermaidPreRenderer();
+            try {
+                const html = `<div data-idevice-json-data="${encodeJson({ text: '<pre class="mermaid">graph TD; A-->B</pre>' })}"></div>`;
+                const result = await failing.preRender(html);
+                expect(result).toEqual({ html, hasMermaid: true, mermaidRendered: false, count: 0 });
+            } finally {
+                failing.destroy();
+            }
+        });
+
+        it('keeps a malformed diagram as source and logs the render error', async () => {
+            const html = '<pre class="mermaid">graph TD; A--&gt;</pre><pre class="mermaid">graph TD; C-->D</pre>';
+            const result = await local.preRender(html);
+
+            // The good diagram is still drawn; the broken one stays as written.
+            expect(result.count).toBe(1);
+            expect(result.mermaidRendered).toBe(true);
+            expect(result.html).toContain('<pre class="mermaid">graph TD; A--&gt;</pre>');
+            expect(result.html).not.toContain('C-->D</pre>');
+            expect(error).toHaveBeenCalledWith('[ServerMermaidPreRenderer] Render error:', expect.anything());
+            expect(warn).toHaveBeenCalledWith(
+                '[ServerMermaidPreRenderer] Failed to render:',
+                'graph TD; A-->...',
+                expect.anything(),
+            );
+        });
+
+        it('keeps the source when the renderer returns no SVG', async () => {
+            const render = spyOn(mermaid, 'render').mockResolvedValue({ svg: '' });
+            const html = '<pre class="mermaid">graph TD; A-->B</pre>';
+            const result = await local.preRender(html);
+
+            expect(render).toHaveBeenCalledTimes(1);
+            expect(result).toEqual({ html, hasMermaid: true, mermaidRendered: false, count: 0 });
+        });
+
+        it('skips diagrams shorter than five characters', async () => {
+            const render = spyOn(mermaid, 'render');
+            const html = '<pre class="mermaid">  ab </pre><pre class="mermaid"></pre>';
+            const result = await local.preRender(html);
+
+            expect(render).not.toHaveBeenCalled();
+            expect(result).toEqual({ html, hasMermaid: true, mermaidRendered: false, count: 0 });
+        });
+
+        it('renders decoded code and stores it escaped in the wrapper', async () => {
+            const render = spyOn(mermaid, 'render').mockResolvedValue({ svg: '<svg id="s"></svg>' });
+            const result = await local.preRender(
+                '<p>x</p><pre id="d" class="mermaid">\n graph TD; A["a &amp; b"]--&gt;B&#39;s&nbsp;</pre>',
+            );
+
+            // Entities are decoded after trimming, so a trailing &nbsp; reaches Mermaid as a space;
+            // the stored attribute is trimmed again.
+            expect(render.mock.calls[0][1]).toBe('graph TD; A["a & b"]-->B\'s ');
+            expect(result.html).toBe(
+                '<p>x</p><div class="exe-mermaid-rendered" data-mermaid="graph TD; A[&quot;a &amp; b&quot;]--&gt;B\'s"><svg id="s"></svg></div>',
+            );
+            expect(result.count).toBe(1);
+        });
+
+        describe('in iDevice JSON data', () => {
+            it('renders diagrams in string properties and leaves the other properties alone', async () => {
+                spyOn(mermaid, 'render').mockResolvedValue({ svg: '<svg class="fake"></svg>' });
+                const data = {
+                    count: 3,
+                    plain: 'no diagrams here',
+                    body: '<p>Intro</p><pre class="mermaid">graph TD; A-->B</pre>',
+                };
+                const html = `<div class="idevice" data-idevice-json-data="${encodeJson(data)}">x</div>`;
+                const result = await local.preRender(html);
+
+                expect(result.mermaidRendered).toBe(true);
+                expect(result.count).toBe(1);
+                const updated = decodeJsonAttribute(result.html);
+                expect(updated.count).toBe(3);
+                expect(updated.plain).toBe('no diagrams here');
+                expect(updated.body).toBe(
+                    '<p>Intro</p><div class="exe-mermaid-rendered" data-mermaid="graph TD; A--&gt;B"><svg class="fake"></svg></div>',
+                );
+            });
+
+            it('leaves JSON that mentions mermaid but holds no diagram unchanged', async () => {
+                const render = spyOn(mermaid, 'render');
+                const html = `<div data-idevice-json-data="${encodeJson({ title: 'mermaid', n: 1 })}"></div>`;
+                const result = await local.preRender(html);
+
+                expect(render).not.toHaveBeenCalled();
+                expect(result).toEqual({ html, hasMermaid: true, mermaidRendered: false, count: 0 });
+            });
+
+            it('skips JSON attributes without mermaid while processing the others', async () => {
+                spyOn(mermaid, 'render').mockResolvedValue({ svg: '<svg></svg>' });
+                const other = `<div data-idevice-json-data="${encodeJson({ a: 'b' })}"></div>`;
+                const html = `${other}<div data-idevice-json-data="${encodeJson({ t: '<pre class="mermaid">graph LR; A-->B</pre>' })}"></div>`;
+                const result = await local.preRender(html);
+
+                expect(result.count).toBe(1);
+                expect(result.html.startsWith(other)).toBe(true);
+            });
+
+            it('keeps the JSON as stored when it cannot be parsed', async () => {
+                const render = spyOn(mermaid, 'render');
+                const html = '<div data-idevice-json-data="{not json mermaid"></div>';
+                const result = await local.preRender(html);
+
+                expect(render).not.toHaveBeenCalled();
+                expect(result).toEqual({ html, hasMermaid: true, mermaidRendered: false, count: 0 });
+                expect(warn).toHaveBeenCalledWith(
+                    '[ServerMermaidPreRenderer] Failed to process JSON data:',
+                    expect.any(SyntaxError),
+                );
+            });
+
+            it('keeps a diagram that fails to render and still renders the next one', async () => {
+                spyOn(mermaid, 'render')
+                    .mockRejectedValueOnce(new Error('Parse error'))
+                    .mockResolvedValueOnce({ svg: '<svg></svg>' });
+                const body = '<pre class="mermaid">graph TD; broken</pre><pre class="mermaid">graph TD; A-->B</pre>';
+                const html = `<div data-idevice-json-data="${encodeJson({ body })}"></div>`;
+                const result = await local.preRender(html);
+
+                expect(result.count).toBe(1);
+                const updated = decodeJsonAttribute(result.html);
+                expect(updated.body).toBe(
+                    '<pre class="mermaid">graph TD; broken</pre><div class="exe-mermaid-rendered" data-mermaid="graph TD; A--&gt;B"><svg></svg></div>',
+                );
+                expect(warn).toHaveBeenCalledWith(
+                    '[ServerMermaidPreRenderer] Failed to render mermaid in JSON:',
+                    'body',
+                    expect.any(Error),
+                );
+            });
+
+            it('keeps the JSON unchanged when every diagram in it fails', async () => {
+                spyOn(mermaid, 'render').mockRejectedValue(new Error('Parse error'));
+                const html = `<div data-idevice-json-data="${encodeJson({ body: '<pre class="mermaid">graph TD; A-->B</pre>' })}"></div>`;
+                const result = await local.preRender(html);
+
+                expect(result).toEqual({ html, hasMermaid: true, mermaidRendered: false, count: 0 });
+                expect(error).toHaveBeenCalledWith('[ServerMermaidPreRenderer] Render error:', expect.any(Error));
+            });
+
+            it('stops rendering, keeping the source, when the renderer is destroyed mid-export', async () => {
+                const render = spyOn(mermaid, 'render').mockImplementation(async () => {
+                    local.destroy();
+                    return { svg: '<svg></svg>' };
+                });
+                const body = '<pre class="mermaid">graph TD; A-->B</pre><pre class="mermaid">graph TD; C-->D</pre>';
+                const html = `<div data-idevice-json-data="${encodeJson({ body })}"></div><pre class="mermaid">graph TD; E-->F</pre>`;
+                const result = await local.preRender(html);
+
+                // Only the first diagram reached Mermaid; the rest failed with "Mermaid not initialized".
+                expect(render).toHaveBeenCalledTimes(1);
+                expect(result.count).toBe(1);
+                expect(result.html).toContain('<pre class="mermaid">graph TD; E-->F</pre>');
+                const notInitialized = warn.mock.calls.filter(
+                    (call: unknown[]) => (call[call.length - 1] as Error)?.message === 'Mermaid not initialized',
+                );
+                expect(notInitialized).toHaveLength(2);
+            });
         });
     });
 
