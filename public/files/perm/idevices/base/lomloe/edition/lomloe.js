@@ -19,7 +19,7 @@
  *                        explicacion_bloque_competencial,
  *                        criterios_evaluacion: [{codigo, descripcion, competencias_clave}] } },
  *                    saberes_basicos: { bloques: { BlockTitle → [{nombre, subtitulo_nivel_1,
- *                        subtitulo_nivel_2}] } } }
+ *                        subtitulo_nivel_2, subtitulo_nivel_3}] } } }
  *
  * @license AGPL-3.0-or-later
  */
@@ -662,6 +662,11 @@ var $exeDevice = (function () {
     function qa(sel) { return ideviceBody ? Array.from(ideviceBody.querySelectorAll(sel)) : []; }
 
     /** Returns data-lomloe-tip attribute consumed by the popover-based tooltip controller. */
+    // Saber tooltip: its heading texts joined, from the first level down to its own.
+    function saberTip(saber) {
+        return [saber.subtitulo1, saber.subtitulo2, saber.subtitulo3].filter(Boolean).join(' — ');
+    }
+
     function tipAttr(text) {
         if (!text) return '';
         return ' data-lomloe-tip="' + esc(text) + '"';
@@ -1139,7 +1144,8 @@ var $exeDevice = (function () {
                 bloque: bloque,
                 nombre: nombre,
                 subtitulo1: saber.subtitulo_nivel_1 || '',
-                subtitulo2: saber.subtitulo_nivel_2 || ''
+                subtitulo2: saber.subtitulo_nivel_2 || '',
+                subtitulo3: saber.subtitulo_nivel_3 || ''
             });
         }
         refreshMateriaSelBadge();
@@ -1381,6 +1387,9 @@ var $exeDevice = (function () {
                     saber.subtitulo_nivel_2
                         ? '<div class="lomloe-saber-s2">' + esc(saber.subtitulo_nivel_2) + '</div>'
                         : '',
+                    saber.subtitulo_nivel_3
+                        ? '<div class="lomloe-saber-s3">' + esc(saber.subtitulo_nivel_3) + '</div>'
+                        : '',
                     '  </div>',
                     '</div>'
                 ].join('');
@@ -1554,7 +1563,7 @@ var $exeDevice = (function () {
         var icon = sel.type === 'saber' ? '📚' : '🎯';
         var code = sel.type === 'saber' ? sel.nombre : sel.codigoCriterio;
         var tooltip = sel.type === 'saber'
-            ? ((sel.subtitulo1 || '') + (sel.subtitulo2 ? ' — ' + sel.subtitulo2 : ''))
+            ? saberTip(sel)
             : (sel.descripcionCriterio || '');
 
         var metaHtml = '';
@@ -1703,7 +1712,7 @@ var $exeDevice = (function () {
                     if (hasSaberes && isFirstCriterioRow) {
                         html += '<td rowspan="' + totalCriterioRows + '" class="lomloe-saberes-cell">';
                         saberes.forEach(function (sab) {
-                            var sabTip = (sab.subtitulo1 || '') + (sab.subtitulo2 ? ' — ' + sab.subtitulo2 : '');
+                            var sabTip = saberTip(sab);
                             html += '<span class="lomloe-saber-link-badge"' + tipAttr(sabTip) + '>';
                             html += esc(sab.nombre);
                             html += '</span>';
@@ -1726,7 +1735,7 @@ var $exeDevice = (function () {
             html += '</tr></thead><tbody>';
 
             saberes.forEach(function (sel) {
-                var sabTip = (sel.subtitulo1 || '') + (sel.subtitulo2 ? ' — ' + sel.subtitulo2 : '');
+                var sabTip = saberTip(sel);
                 html += '<tr>';
                 html += '<td><span class="lomloe-saber-link-badge"' + tipAttr(sabTip) + '>' + esc(sel.nombre) + '</span></td>';
                 html += '</tr>';
