@@ -92,6 +92,7 @@ export class YjsDocumentAdapter implements ExportDocument {
             license: (meta.get('license') as string) || '',
             licenseUrl: getLicenseUrl((meta.get('license') as string) || ''),
             keywords: (meta.get('keywords') as string) || '',
+            category: (meta.get('category') as string) || '',
             theme: (meta.get('theme') as string) || 'base',
             exelearningVersion:
                 (meta.get('exelearning_version') as string) ||

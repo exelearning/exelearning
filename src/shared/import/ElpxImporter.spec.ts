@@ -4065,3 +4065,72 @@ ${passScoreProperty}
         expect(await importEveryActivity('')).toBe(false);
     });
 });
+
+describe('ElpxImporter - catalogue metadata round trip (#2864)', () => {
+    const CUSTOM_STYLES = '.exe-text { color: #c00; }';
+    const contentXml = (properties: string): string => `<?xml version="1.0" encoding="UTF-8"?>
+<ode xmlns="http://www.intef.es/xsd/ode" version="2.0">
+<odeProperties>
+  <odeProperty><key>pp_title</key><value>Catalogue Test</value></odeProperty>
+${properties}
+</odeProperties>
+<odeNavStructures>
+  <odeNavStructure>
+    <odePageId>page-1</odePageId>
+    <odeParentPageId></odeParentPageId>
+    <pageName>Page</pageName>
+    <odeNavStructureOrder>0</odeNavStructureOrder>
+    <odePagStructures></odePagStructures>
+  </odeNavStructure>
+</odeNavStructures>
+</ode>`;
+    const catalogue = `  <odeProperty><key>pp_keywords</key><value>water, cycle</value></odeProperty>
+  <odeProperty><key>pp_category</key><value>Natural sciences</value></odeProperty>
+  <odeProperty><key>pp_customStyles</key><value>${CUSTOM_STYLES}</value></odeProperty>`;
+
+    const importXml = async (ydoc: Y.Doc, xml: string): Promise<void> => {
+        const importer = new ElpxImporter(ydoc, null, silentLogger);
+        await importer.importFromZipContents({ 'content.xml': new TextEncoder().encode(xml) }, { clearExisting: true });
+    };
+
+    it('reads pp_keywords, pp_category and pp_customStyles into the document metadata', async () => {
+        const ydoc = new Y.Doc();
+        await importXml(ydoc, contentXml(catalogue));
+
+        const metadata = ydoc.getMap('metadata');
+        expect(metadata.get('keywords')).toBe('water, cycle');
+        expect(metadata.get('category')).toBe('Natural sciences');
+        expect(metadata.get('customStyles')).toBe(CUSTOM_STYLES);
+        ydoc.destroy();
+    });
+
+    it('writes them back when the imported project is saved again', async () => {
+        const ydoc = new Y.Doc();
+        await importXml(ydoc, contentXml(catalogue));
+
+        const adapter = new YjsDocumentAdapter({
+            getMetadata: () => ydoc.getMap('metadata'),
+            getNavigation: () => ydoc.getArray('navigation'),
+            projectId: 'catalogue-roundtrip',
+        } as never);
+        const saved = generateOdeXml(adapter.getMetadata(), adapter.getNavigation());
+
+        expect(saved).toContain('<key>pp_keywords</key>');
+        expect(saved).toContain('<value>water, cycle</value>');
+        expect(saved).toContain('<value>Natural sciences</value>');
+        expect(saved).toContain('<value>.exe-text { color: #c00; }</value>');
+        ydoc.destroy();
+    });
+
+    it('clears values left by a previous project when the new one has none', async () => {
+        const ydoc = new Y.Doc();
+        await importXml(ydoc, contentXml(catalogue));
+        await importXml(ydoc, contentXml(''));
+
+        const metadata = ydoc.getMap('metadata');
+        expect(metadata.get('keywords')).toBe('');
+        expect(metadata.get('category')).toBe('');
+        expect(metadata.get('customStyles')).toBe('');
+        ydoc.destroy();
+    });
+});
