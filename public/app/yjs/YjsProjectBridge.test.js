@@ -6183,14 +6183,14 @@ describe('YjsProjectBridge', () => {
         bridge.documentManager.getThemeFiles = mock(() => mockThemeFilesMap);
 
         // Should not throw
-        await expect(bridge.loadUserThemesFromYjs()).resolves.not.toThrow();
+        await bridge.loadUserThemesFromYjs();
       });
 
       it('handles missing documentManager', async () => {
         bridge.documentManager = null;
 
         // Should not throw
-        await expect(bridge.loadUserThemesFromYjs()).resolves.not.toThrow();
+        await bridge.loadUserThemesFromYjs();
       });
     });
 
@@ -6427,7 +6427,7 @@ describe('YjsProjectBridge', () => {
         bridge._decompressThemeFromYjs = mock(() => ({ files: {}, configXml: null }));
 
         // Should not throw
-        await expect(bridge._loadUserThemeFromYjs('theme', 'data')).resolves.not.toThrow();
+        await bridge._loadUserThemeFromYjs('theme', 'data');
       });
 
       it('handles legacy Y.Map format', async () => {
@@ -6520,7 +6520,7 @@ describe('YjsProjectBridge', () => {
         }));
 
         // Should not throw
-        await expect(bridge._loadUserThemeFromYjs('test-theme', 'data')).resolves.not.toThrow();
+        await bridge._loadUserThemeFromYjs('test-theme', 'data');
       });
 
       it('skips adding to installed themes if already exists', async () => {
@@ -6548,7 +6548,7 @@ describe('YjsProjectBridge', () => {
         bridge.resourceFetcher = null;
 
         // Should not throw even with null dependencies
-        await expect(bridge._loadUserThemeFromYjs('theme', 'data')).resolves.not.toThrow();
+        await bridge._loadUserThemeFromYjs('theme', 'data');
       });
     });
 
@@ -6669,7 +6669,7 @@ describe('YjsProjectBridge', () => {
       bridge.assetManager = null;
       bridge.connectionMonitor = null;
 
-      await expect(bridge.disconnect()).resolves.not.toThrow();
+      await bridge.disconnect();
       expect(bridge.initialized).toBe(false);
     });
   });
@@ -6867,7 +6867,7 @@ describe('YjsProjectBridge', () => {
       bridge.assetWebSocketHandler = null;
 
       // Should not throw
-      await expect(bridge.announceAssets()).resolves.not.toThrow();
+      await bridge.announceAssets();
     });
   });
 
@@ -7537,7 +7537,7 @@ describe('YjsProjectBridge', () => {
 
       bridge.assetManager.blobURLCache.set('blob-asset', 'blob:http://test/123');
 
-      await expect(bridge.clearAssetsForNewProject()).resolves.not.toThrow();
+      await bridge.clearAssetsForNewProject();
       expect(mockRevokeObjectURL).toHaveBeenCalledWith('blob:http://test/123');
     });
 
@@ -7568,19 +7568,19 @@ describe('YjsProjectBridge', () => {
     it('handles missing assetManager gracefully', async () => {
       bridge.assetManager = null;
 
-      await expect(bridge.clearAssetsForNewProject()).resolves.not.toThrow();
+      await bridge.clearAssetsForNewProject();
     });
 
     it('handles missing documentManager gracefully', async () => {
       bridge.documentManager = null;
 
-      await expect(bridge.clearAssetsForNewProject()).resolves.not.toThrow();
+      await bridge.clearAssetsForNewProject();
     });
 
     it('handles missing ydoc gracefully', async () => {
       bridge.documentManager = {};
 
-      await expect(bridge.clearAssetsForNewProject()).resolves.not.toThrow();
+      await bridge.clearAssetsForNewProject();
     });
   });
 

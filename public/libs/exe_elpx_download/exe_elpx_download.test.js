@@ -365,10 +365,20 @@ describe('exe_elpx_download', () => {
         it('keeps the deferred file:// warning off the real clock', () => {
             expect(document.readyState).not.toBe('loading');
 
-            const realSetTimeout = vi.spyOn(globalThis, 'setTimeout');
-            runScript();
-            expect(realSetTimeout).not.toHaveBeenCalledWith(expect.any(Function), 100);
-            realSetTimeout.mockRestore();
+            // Bun's fake timers keep the same `setTimeout` function and switch its clock, so the
+            // check is which clock was on when the script scheduled its 100 ms warning.
+            const setTimeoutBefore = globalThis.setTimeout;
+            const fakeClockAtCall = [];
+            const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(function (callback, ms, ...args) {
+                if (ms === 100) fakeClockAtCall.push(vi.isFakeTimers());
+                return setTimeoutBefore.call(this, callback, ms, ...args);
+            });
+            try {
+                runScript();
+            } finally {
+                spy.mockRestore();
+            }
+            expect(fakeClockAtCall).toEqual([true]);
         });
 
         it('is exposed on window after script execution', () => {

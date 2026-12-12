@@ -5372,14 +5372,18 @@ describe('common.js $exeDevices', () => {
     it('updateLatex handles deferred option', async () => {
       const math = getMath();
       document.body.innerHTML = '<div class="math-content">\\(x^2\\)</div>';
-      vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+      // Frames run when the test says so (Bun's fake timers leave requestAnimationFrame alone).
+      const frames = [];
+      vi.stubGlobal('requestAnimationFrame', (callback) => frames.push(callback));
       try {
         math.updateLatex('.math-content', { defer: true });
         expect(global.MathJax.typesetPromise).not.toHaveBeenCalled();
-        await vi.runAllTimersAsync();
-        expect(global.MathJax.typesetPromise).toHaveBeenCalledWith([document.querySelector('.math-content')]);
+        while (frames.length) frames.shift()(0);
+        await vi.waitFor(() =>
+          expect(global.MathJax.typesetPromise).toHaveBeenCalledWith([document.querySelector('.math-content')]),
+        );
       } finally {
-        vi.useRealTimers();
+        vi.unstubAllGlobals();
       }
     });
 
