@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
+import { describe, it, expect, beforeAll, afterAll, afterEach, spyOn } from 'bun:test';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -23,6 +23,11 @@ describe('serveFilesDirFile', () => {
 
     afterAll(() => {
         fs.rmSync(filesDir, { recursive: true, force: true });
+    });
+
+    const spies: Array<{ mockRestore: () => void }> = [];
+    afterEach(() => {
+        while (spies.length) spies.pop()?.mockRestore();
     });
 
     const serve = (file: string) => serveFilesDirFile(`/files/tmp/session/content/resources/${file}`, filesDir);
@@ -82,5 +87,63 @@ describe('serveFilesDirFile', () => {
         expect(res?.headers.get('Content-Type')).toBe('application/octet-stream');
         expect(res?.headers.get('X-Content-Type-Options')).toBe('nosniff');
         expect(serve('photo.png')?.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    });
+
+    it('neutralizes ".." segments so the request stays inside FILES_DIR', async () => {
+        const res = serveFilesDirFile('/files/tmp/session/../../tmp/session/content/resources/photo.png', filesDir);
+
+        // The ".." sequences are stripped, so this becomes tmp/session/tmp/session/... which does not exist,
+        // instead of resolving back to the real file.
+        expect(res).toBeNull();
+        const stripped = serveFilesDirFile('/files/tmp/session/..content/resources/photo.png', filesDir);
+        expect(stripped?.status).toBe(200);
+        expect(await stripped?.text()).toBe('png-bytes');
+    });
+
+    it('answers 403 when the resolved path escapes FILES_DIR (defense in depth behind the ".." stripping)', async () => {
+        const realResolve = path.resolve;
+        const outside = path.join(path.dirname(filesDir), 'outside-files-dir');
+        // Simulate a path that normalizes outside FILES_DIR (e.g. a future change to the stripping logic).
+        const resolveSpy = spyOn(path, 'resolve').mockImplementation((...segments: string[]) =>
+            segments[0]?.endsWith('photo.png') ? outside : realResolve(...segments),
+        );
+        spies.push(resolveSpy);
+        const readSpy = spyOn(fs, 'readFileSync');
+        spies.push(readSpy);
+
+        const res = serve('photo.png');
+
+        expect(res?.status).toBe(403);
+        expect(await res?.text()).toBe('Forbidden');
+        expect(readSpy).not.toHaveBeenCalled();
+    });
+
+    it('logs and falls through when the file cannot be read', () => {
+        const readSpy = spyOn(fs, 'readFileSync').mockImplementation(() => {
+            throw new Error('EACCES: permission denied');
+        });
+        spies.push(readSpy);
+        const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+        spies.push(errorSpy);
+
+        expect(serve('photo.png')).toBeNull();
+        expect(readSpy).toHaveBeenCalledTimes(1);
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+        const [message, filePath, err] = errorSpy.mock.calls[0] as [string, string, Error];
+        expect(message).toBe('[StaticFiles] Error serving file:');
+        expect(filePath).toBe(path.join(filesDir, 'tmp', 'session', 'content', 'resources', 'photo.png'));
+        expect(err.message).toContain('EACCES');
+    });
+
+    it('logs and falls through when the file cannot be stat-ed', () => {
+        const statSpy = spyOn(fs, 'statSync').mockImplementation(() => {
+            throw new Error('EIO: i/o error');
+        });
+        spies.push(statSpy);
+        const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+        spies.push(errorSpy);
+
+        expect(serve('style.css')).toBeNull();
+        expect(errorSpy).toHaveBeenCalledTimes(1);
     });
 });

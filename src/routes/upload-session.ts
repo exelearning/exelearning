@@ -20,7 +20,7 @@ import type { Database } from '../db/types';
 import { createAssets, findAssetsByClientIds, bulkUpdateAssets, findProjectByUuid } from '../db/queries';
 
 import { resolveAssetStoragePath, tryResolveAssetStoragePath, remove } from '../services/file-helper';
-import { isSafePathSegment, sanitizeFileExtension } from '../utils/safe-path';
+import { isSafePathSegment, sanitizeFileExtension, sanitizeFolderPath } from '../utils/safe-path';
 import { buildAssetStoragePath } from '../utils/asset-paths';
 import {
     uploadSessionManager,
@@ -71,19 +71,6 @@ const defaultDeps: UploadSessionDependencies = {
         findProjectByUuid,
     },
 };
-
-/**
- * Sanitize folder path to prevent path traversal
- */
-function sanitizeFolderPath(folderPath: string | undefined | null): string {
-    if (!folderPath) return '';
-
-    let sanitized = folderPath.trim().replace(/^\/+|\/+$/g, '');
-    sanitized = sanitized.replace(/\.\./g, '').replace(/\/+/g, '/');
-    sanitized = sanitized.replace(/[^a-zA-Z0-9\-_./]/g, '_');
-
-    return sanitized;
-}
 
 /**
  * Factory function to create upload session routes

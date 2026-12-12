@@ -472,6 +472,145 @@ describe('idevice-parser', () => {
         });
     });
 
+    describe('parseIdeviceConfig defaults and failures', () => {
+        it('uses a no-op file system when none is injected (static/browser mode)', () => {
+            const xmlContent = `<idevice>
+    <title>Static</title>
+    <edition-template-filename>edit.html</edition-template-filename>
+    <export-template-filename>export.html</export-template-filename>
+    <edition-js><filename>static.js</filename></edition-js>
+</idevice>`;
+
+            const config = parseIdeviceConfig(xmlContent, { ideviceId: 'static-box', basePath: '/idevices/static' });
+
+            expect(config).not.toBeNull();
+            expect(config!.title).toBe('Static');
+            expect(config!.url).toBe('/files/perm/idevices/base/static-box');
+            expect(config!.exportObject).toBe('$staticbox');
+            // Template filenames are kept, but nothing can be read without a file system
+            expect(config!.editionTemplateFilename).toBe('edit.html');
+            expect(config!.exportTemplateFilename).toBe('export.html');
+            expect(config!.editionTemplateContent).toBe('');
+            expect(config!.exportTemplateContent).toBe('');
+            // Neither explicit nor scanned files survive the existence filter
+            expect(config!.editionJs).toEqual([]);
+            expect(config!.editionCss).toEqual([]);
+            expect(config!.exportJs).toEqual([]);
+            expect(config!.exportCss).toEqual([]);
+        });
+
+        it('joins paths with "/" when only a file system is injected', () => {
+            const checked: string[] = [];
+            const fs: FileSystemReader = {
+                existsSync: (p: string) => {
+                    checked.push(p);
+                    return p === '/base/export' || p === '/base/export/quiz.js' || p === '/base/export/tpl.html';
+                },
+                readFileSync: (p: string) => (p === '/base/export/tpl.html' ? '<div>tpl</div>' : ''),
+                readdirSync: (p: string) => (p === '/base/export' ? ['quiz.js', 'quiz.test.js'] : []),
+            };
+
+            const config = parseIdeviceConfig(
+                '<idevice><export-template-filename>tpl.html</export-template-filename></idevice>',
+                {
+                    ideviceId: 'quiz',
+                    basePath: '/base',
+                    fs,
+                },
+            );
+
+            expect(config).not.toBeNull();
+            expect(config!.exportTemplateContent).toBe('<div>tpl</div>');
+            expect(config!.exportJs).toEqual(['quiz.js']);
+            expect(config!.editionJs).toEqual([]);
+            expect(checked).toContain('/base/export/tpl.html');
+            expect(checked).toContain('/base/edition');
+            expect(checked).toContain('/base/export/quiz.js');
+        });
+
+        it('returns null when the XML content is not a string', () => {
+            const config = parseIdeviceConfig(null as unknown as string, {
+                ideviceId: 'broken',
+                basePath: '/idevices/broken',
+                fs: createMockFs(),
+                path: mockPath,
+            });
+
+            expect(config).toBeNull();
+        });
+
+        it('returns null when the injected file system throws while validating files', () => {
+            const fs: FileSystemReader = {
+                existsSync: () => {
+                    throw new Error('EACCES');
+                },
+                readFileSync: () => '',
+                readdirSync: () => [],
+            };
+
+            const config = parseIdeviceConfig('<idevice><title>X</title></idevice>', {
+                ideviceId: 'locked',
+                basePath: '/idevices/locked',
+                fs,
+                path: mockPath,
+            });
+
+            expect(config).toBeNull();
+        });
+
+        it('fills icon sub-fields from defaults when the nested icon is partial', () => {
+            const xmlContent = `<idevice><icon><url>custom.png</url></icon></idevice>`;
+
+            const config = parseIdeviceConfig(xmlContent, {
+                ideviceId: 'partial',
+                basePath: '/idevices/partial',
+                fs: createMockFs(),
+                path: mockPath,
+            });
+
+            expect(config!.icon).toEqual({ name: 'partial-icon', url: 'custom.png', type: 'img' });
+        });
+
+        it('parses license, location and author URL metadata and treats downloadable other than "1" as false', () => {
+            const xmlContent = `<idevice>
+    <author-url>https://example.org</author-url>
+    <license>CC-BY-SA</license>
+    <license-url>https://creativecommons.org/licenses/by-sa/4.0/</license-url>
+    <location>base</location>
+    <location-type>local</location-type>
+    <downloadable>true</downloadable>
+</idevice>`;
+
+            const config = parseIdeviceConfig(xmlContent, {
+                ideviceId: 'meta',
+                basePath: '/idevices/meta',
+                fs: createMockFs(),
+                path: mockPath,
+            });
+
+            expect(config!.authorUrl).toBe('https://example.org');
+            expect(config!.license).toBe('CC-BY-SA');
+            expect(config!.licenseUrl).toBe('https://creativecommons.org/licenses/by-sa/4.0/');
+            expect(config!.location).toBe('base');
+            expect(config!.locationType).toBe('local');
+            expect(config!.downloadable).toBe(false);
+        });
+
+        it('defaults a missing CSS list to <id>.css and keeps it only if it exists', () => {
+            const fs = createMockFs({ '/idevices/style/export/style.css': 'body{}' });
+
+            const config = parseIdeviceConfig('<idevice><export-css></export-css></idevice>', {
+                ideviceId: 'style',
+                basePath: '/idevices/style',
+                fs,
+                path: mockPath,
+            });
+
+            expect(config!.exportCss).toEqual(['style.css']);
+            expect(config!.editionCss).toEqual([]);
+        });
+    });
+
     describe('parseIdeviceConfigBasic', () => {
         it('should parse basic fields without file system access', () => {
             const xmlContent = `<?xml version="1.0"?>
@@ -506,6 +645,37 @@ describe('idevice-parser', () => {
             expect(config!.editionJs).toBeUndefined();
             expect(config!.editionCss).toBeUndefined();
             expect(config!.editionTemplateContent).toBeUndefined();
+        });
+
+        it('returns null when the XML content is not a string', () => {
+            expect(parseIdeviceConfigBasic(undefined as unknown as string, 'broken')).toBeNull();
+        });
+
+        it('uses defaults and a simple icon in basic mode', () => {
+            const config = parseIdeviceConfigBasic(
+                '<idevice><icon>lightbulb</icon><downloadable>1</downloadable></idevice>',
+                'idea',
+            );
+
+            expect(config).toEqual({
+                id: 'idea',
+                name: 'idea',
+                title: 'idea',
+                cssClass: 'idea',
+                category: 'Uncategorized',
+                icon: { name: 'lightbulb', url: 'lightbulb', type: 'icon' },
+                version: '1.0',
+                apiVersion: '3.0',
+                componentType: 'html',
+                author: '',
+                authorUrl: '',
+                license: '',
+                licenseUrl: '',
+                description: '',
+                downloadable: true,
+                location: '',
+                locationType: '',
+            });
         });
     });
 });

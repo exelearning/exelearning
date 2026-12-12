@@ -5,7 +5,7 @@
  * Pattern: Each test creates its own isolated AssetCoordinator instance
  * with injected mock dependencies
  */
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, setSystemTime, spyOn } from 'bun:test';
 import { createAssetCoordinator, type AssetCoordinator, type AssetCoordinatorDeps } from './asset-coordinator';
 import type { AssetMessageData } from './types';
 import type { Project } from '../db/types';
@@ -1778,5 +1778,715 @@ describe('Asset Coordinator Service (DI)', () => {
 
             c.cleanupProject('session-project');
         });
+    });
+});
+
+// ============================================================================
+// Collaboration behavior between several clients, malformed input and the
+// APP_DEBUG logging paths. Every test builds its own coordinator and fakes.
+// ============================================================================
+
+type DecodedMessage = { type: string; projectId?: string; data: any };
+type QueueDeps = NonNullable<AssetCoordinatorDeps['priorityQueue']>;
+
+/** A fake socket that records every frame and decodes it back to its JSON message. */
+function createRecordingSocket() {
+    const frames: Uint8Array[] = [];
+    const socket = {
+        frames,
+        send(data: string | Uint8Array | Buffer | ArrayBufferView): unknown {
+            frames.push(data as Uint8Array);
+            return undefined;
+        },
+        decoded(): DecodedMessage[] {
+            return frames.map(frame => {
+                expect(frame[0]).toBe(0xff);
+                return JSON.parse(new TextDecoder().decode(frame.slice(1)));
+            });
+        },
+        ofType(type: string): DecodedMessage[] {
+            return socket.decoded().filter(m => m.type === type);
+        },
+    };
+    return socket;
+}
+
+/** A priority queue fake that records calls and lets a test script its answers. */
+function createRecordingQueue(overrides: Partial<QueueDeps> = {}) {
+    const calls = {
+        registerRequest: [] as any[],
+        registerActiveSlot: [] as any[],
+        releaseSlot: [] as Array<[string, string]>,
+        clearProject: [] as string[],
+    };
+    const queue: QueueDeps = {
+        registerRequest: request => {
+            calls.registerRequest.push(request);
+        },
+        registerActiveSlot: slot => {
+            calls.registerActiveSlot.push(slot);
+        },
+        releaseSlot: (projectId, assetId) => {
+            calls.releaseSlot.push([projectId, assetId]);
+        },
+        clearProject: projectId => {
+            calls.clearProject.push(projectId);
+        },
+        shouldPreempt: () => ({ shouldPreempt: false }),
+        getStats: () =>
+            ({
+                queueLength: calls.registerRequest.length,
+                activeSlots: calls.registerActiveSlot.length,
+                maxSlots: 4,
+                highestPriority: 0,
+                lowestActivePriority: 0,
+            }) as any,
+        peekNextUpload: () => null,
+        ...overrides,
+    };
+    return { queue, calls };
+}
+
+const COLLAB_PROJECT = 'collab-project';
+
+function buildCollabDeps(overrides: Partial<AssetCoordinatorDeps> = {}): AssetCoordinatorDeps {
+    let counter = 0;
+    return {
+        findProjectByUuid: async (_db, uuid) =>
+            uuid === COLLAB_PROJECT ? ({ id: 42, uuid: COLLAB_PROJECT, owner_id: 9 } as Project) : undefined,
+        findAssetByClientId: async (_db, clientId) =>
+            clientId === 'stored-asset'
+                ? ({ client_id: 'stored-asset', file_size: null, mime_type: 'image/png', filename: 'a.png' } as any)
+                : undefined,
+        findAssetsByClientIds: async (_db, clientIds) =>
+            clientIds.filter(id => id === 'stored-asset').map(id => ({ client_id: id }) as any),
+        generateId: () => `req-${++counter}`,
+        ...overrides,
+    };
+}
+
+describe('Asset Coordinator - multi-client collaboration', () => {
+    let warnSpy: ReturnType<typeof spyOn>;
+    let errorSpy: ReturnType<typeof spyOn>;
+    let logSpy: ReturnType<typeof spyOn>;
+
+    beforeEach(() => {
+        warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+        errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+        logSpy = spyOn(console, 'log').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        warnSpy.mockRestore();
+        errorSpy.mockRestore();
+        logSpy.mockRestore();
+        setSystemTime();
+    });
+
+    function setup(overrides: Partial<AssetCoordinatorDeps> = {}) {
+        const { queue, calls } = createRecordingQueue();
+        const coordinator = createAssetCoordinator(buildCollabDeps({ priorityQueue: queue, ...overrides }));
+        const sockets = {
+            alice: createRecordingSocket(),
+            bob: createRecordingSocket(),
+            carol: createRecordingSocket(),
+        };
+        for (const [id, socket] of Object.entries(sockets)) {
+            coordinator.registerClient(COLLAB_PROJECT, id, socket);
+        }
+        return { coordinator, sockets, calls };
+    }
+
+    it('fulfils a pending request once a peer announces the asset, then forgets it', async () => {
+        const { coordinator, sockets } = setup();
+
+        await coordinator.handleMessage(COLLAB_PROJECT, 'alice', {
+            type: 'request-asset',
+            data: { assetId: 'img-1', priority: 'low', reason: 'render' },
+        });
+
+        const notFound = sockets.alice.ofType('asset-not-found');
+        expect(notFound).toHaveLength(1);
+        expect(notFound[0].data.assetId).toBe('img-1');
+        expect(notFound[0].data.error).toBe('Asset not available. Original creator must save first.');
+        expect(coordinator.getStats().pendingRequests).toBe(1);
+
+        await coordinator.handleMessage(COLLAB_PROJECT, 'bob', {
+            type: 'awareness-update',
+            data: { availableAssets: ['img-1'] },
+        });
+
+        const uploadRequests = sockets.bob.ofType('upload-request');
+        expect(uploadRequests).toHaveLength(1);
+        expect(uploadRequests[0].data).toEqual({
+            assetId: 'img-1',
+            requestId: 'req-1',
+            requestedBy: 'alice',
+            urgency: 'normal',
+            uploadUrl: `/projects/${COLLAB_PROJECT}/assets?clientId=img-1`,
+        });
+        expect(coordinator.getStats().pendingRequests).toBe(0);
+
+        // A later announcement does not replay the already fulfilled request.
+        await coordinator.handleMessage(COLLAB_PROJECT, 'carol', {
+            type: 'awareness-update',
+            data: { availableAssets: ['img-1'] },
+        });
+        expect(sockets.carol.ofType('upload-request')).toHaveLength(0);
+    });
+
+    it('serves the high-priority requester first when several clients wait for the same asset', async () => {
+        const { coordinator, sockets } = setup();
+
+        await coordinator.handleMessage(COLLAB_PROJECT, 'alice', {
+            type: 'request-asset',
+            data: { assetId: 'img-2', priority: 'low' },
+        });
+        await coordinator.handleMessage(COLLAB_PROJECT, 'carol', {
+            type: 'request-asset',
+            data: { assetId: 'img-2', priority: 'high' },
+        });
+        // Both requests share one pending key.
+        expect(coordinator.getStats().pendingRequests).toBe(1);
+
+        await coordinator.handleMessage(COLLAB_PROJECT, 'bob', {
+            type: 'awareness-update',
+            data: { availableAssets: ['img-2'] },
+        });
+
+        const [request] = sockets.bob.ofType('upload-request');
+        expect(request.data.requestedBy).toBe('carol');
+        expect(coordinator.getStats().pendingRequests).toBe(0);
+    });
+
+    it('counts a duplicated announcement once and asks a peer other than the requester', async () => {
+        const { coordinator, sockets } = setup();
+
+        await coordinator.handleMessage(COLLAB_PROJECT, 'alice', {
+            type: 'awareness-update',
+            data: { availableAssets: ['dup', 'dup'] },
+        });
+        await coordinator.handleMessage(COLLAB_PROJECT, 'bob', {
+            type: 'awareness-update',
+            data: { availableAssets: ['dup'] },
+        });
+        expect(coordinator.getStats().totalAssets).toBe(1);
+
+        await coordinator.handleMessage(COLLAB_PROJECT, 'alice', {
+            type: 'request-asset',
+            data: { assetId: 'dup' },
+        });
+
+        expect(sockets.alice.ofType('upload-request')).toHaveLength(0);
+        expect(sockets.bob.ofType('upload-request')[0].data.requestedBy).toBe('alice');
+    });
+
+    it('re-queues a request when the only holder disconnects before uploading', async () => {
+        const { coordinator, sockets } = setup();
+
+        await coordinator.handleMessage(COLLAB_PROJECT, 'bob', {
+            type: 'awareness-update',
+            data: { availableAssets: ['video'] },
+        });
+        await coordinator.handleMessage(COLLAB_PROJECT, 'alice', {
+            type: 'request-asset',
+            data: { assetId: 'video' },
+        });
+        expect(sockets.bob.ofType('upload-request')).toHaveLength(1);
+
+        // Bob drops mid-transfer: his availability is pruned.
+        coordinator.unregisterClient(COLLAB_PROJECT, 'bob');
+        expect(coordinator.getStats()).toMatchObject({ totalClients: 2, totalAssets: 0 });
+
+        await coordinator.handleMessage(COLLAB_PROJECT, 'alice', {
+            type: 'request-asset',
+            data: { assetId: 'video' },
+        });
+        expect(sockets.alice.ofType('asset-not-found')).toHaveLength(1);
+        expect(coordinator.getStats().pendingRequests).toBe(1);
+
+        // Carol (who also has it) announces and is asked instead of Bob.
+        await coordinator.handleMessage(COLLAB_PROJECT, 'carol', {
+            type: 'awareness-update',
+            data: { availableAssets: ['video'] },
+        });
+        expect(sockets.carol.ofType('upload-request')[0].data.requestedBy).toBe('alice');
+        expect(sockets.bob.ofType('upload-request')).toHaveLength(1);
+    });
+
+    it('does not ask anyone for an asset whose only holder left while pending requests were being served', async () => {
+        const { coordinator, sockets } = setup();
+        for (const assetId of ['first', 'second']) {
+            await coordinator.handleMessage(COLLAB_PROJECT, 'alice', { type: 'request-asset', data: { assetId } });
+        }
+
+        // Bob announces both assets, and disconnects before the coordinator has
+        // finished walking the pending requests (the loop yields between assets).
+        const announcement = coordinator.handleMessage(COLLAB_PROJECT, 'bob', {
+            type: 'awareness-update',
+            data: { availableAssets: ['first', 'second'] },
+        });
+        coordinator.unregisterClient(COLLAB_PROJECT, 'bob');
+        await announcement;
+
+        expect(sockets.bob.ofType('upload-request').map(m => m.data.assetId)).toEqual(['first']);
+        expect(errorSpy).toHaveBeenCalledWith('[AssetCoordinator] No peer has asset second');
+        expect(sockets.carol.frames).toHaveLength(0);
+    });
+
+    it('still broadcasts availability when the requester disconnected before the upload finished', async () => {
+        const { coordinator, sockets } = setup();
+        coordinator.unregisterClient(COLLAB_PROJECT, 'alice');
+
+        await coordinator.handleMessage(COLLAB_PROJECT, 'bob', {
+            type: 'asset-uploaded',
+            data: { assetId: 'img-3', requestedBy: 'alice', success: true, size: 77 },
+        });
+
+        expect(warnSpy).toHaveBeenCalledWith('[AssetCoordinator] Cannot send to alice: socket not found');
+        expect(sockets.alice.frames).toHaveLength(0);
+        for (const socket of [sockets.bob, sockets.carol]) {
+            expect(socket.ofType('asset-available')).toEqual([
+                { type: 'asset-available', projectId: COLLAB_PROJECT, data: { assetId: 'img-3', size: 77 } },
+            ]);
+        }
+    });
+
+    it('keeps broadcasting to healthy peers when one socket throws', async () => {
+        const { coordinator, sockets } = setup();
+        sockets.bob.send = () => {
+            throw new Error('socket closed');
+        };
+
+        await coordinator.handleMessage(COLLAB_PROJECT, 'carol', {
+            type: 'asset-uploaded',
+            data: { assetId: 'img-4', requestedBy: 'alice', success: true, size: 5 },
+        });
+
+        expect(errorSpy).toHaveBeenCalledWith('[AssetCoordinator] Failed to broadcast to bob:', 'socket closed');
+        expect(sockets.alice.ofType('asset-ready')[0].data).toEqual({
+            assetId: 'img-4',
+            url: `/projects/${COLLAB_PROJECT}/assets/by-client-id/img-4`,
+            fromCache: false,
+            size: 5,
+        });
+        expect(sockets.alice.ofType('asset-available')).toHaveLength(1);
+        expect(sockets.carol.ofType('asset-available')).toHaveLength(1);
+    });
+
+    it('does not notify anyone about a failed upload', async () => {
+        const { coordinator, sockets } = setup();
+
+        await coordinator.handleMessage(COLLAB_PROJECT, 'bob', {
+            type: 'asset-uploaded',
+            data: { assetId: 'img-5', requestedBy: 'alice', error: 'quota exceeded' },
+        });
+
+        expect(errorSpy).toHaveBeenCalledWith('[AssetCoordinator] Client bob failed to upload img-5: quota exceeded');
+        expect(sockets.alice.frames).toHaveLength(0);
+        expect(sockets.carol.frames).toHaveLength(0);
+    });
+
+    it('reports a size of 0 for a stored asset without file_size', async () => {
+        const { coordinator, sockets } = setup();
+
+        await coordinator.handleMessage(COLLAB_PROJECT, 'alice', {
+            type: 'request-asset',
+            data: { assetId: 'stored-asset' },
+        });
+
+        expect(sockets.alice.ofType('asset-ready')[0].data).toEqual({
+            assetId: 'stored-asset',
+            url: `/projects/${COLLAB_PROJECT}/assets/by-client-id/stored-asset`,
+            fromCache: true,
+            size: 0,
+            mimeType: 'image/png',
+            filename: 'a.png',
+        });
+    });
+
+    it('answers "Project not found" for a request in an unknown project', async () => {
+        const { coordinator } = setup();
+        const stranger = createRecordingSocket();
+        coordinator.registerClient('ghost-project', 'dave', stranger);
+
+        await coordinator.handleMessage('ghost-project', 'dave', {
+            type: 'request-asset',
+            data: { assetId: 'img-6' },
+        });
+
+        expect(stranger.ofType('asset-not-found')[0].data.error).toBe('Project not found');
+        expect(coordinator.getStats().pendingRequests).toBe(0);
+    });
+
+    it('logs and drops a priority update when the queue throws, without acknowledging it', async () => {
+        const { queue } = createRecordingQueue({
+            registerRequest: () => {
+                throw new Error('queue full');
+            },
+        });
+        const coordinator = createAssetCoordinator(buildCollabDeps({ priorityQueue: queue }));
+        const socket = createRecordingSocket();
+        coordinator.registerClient(COLLAB_PROJECT, 'alice', socket);
+
+        await coordinator.handleMessage(COLLAB_PROJECT, 'alice', {
+            type: 'priority-update',
+            data: { assetId: 'img-7', priority: 100, reason: 'render', timestamp: 1 },
+        });
+
+        expect(errorSpy).toHaveBeenCalledWith(
+            '[AssetCoordinator] Error handling message type priority-update:',
+            'queue full',
+        );
+        expect(socket.frames).toHaveLength(0);
+    });
+
+    it('survives a malformed completed bulk upload whose failed entries lack an asset id', async () => {
+        const { coordinator, sockets } = setup();
+
+        await coordinator.handleMessage(COLLAB_PROJECT, 'bob', {
+            type: 'bulk-upload-progress',
+            data: { status: 'completed', total: 2, completed: 1, failed: 1, failedAssets: [{}] } as any,
+        });
+
+        expect(errorSpy).toHaveBeenCalledWith(
+            '[AssetCoordinator] Error handling message type bulk-upload-progress:',
+            expect.any(String),
+        );
+        // The notification is never sent because the handler aborted first.
+        expect(sockets.alice.frames).toHaveLength(0);
+        expect(sockets.carol.frames).toHaveLength(0);
+    });
+
+    it('notifies the other clients (not the uploader) when a bulk upload completes', async () => {
+        const { coordinator, sockets } = setup();
+
+        await coordinator.handleMessage(COLLAB_PROJECT, 'bob', {
+            type: 'bulk-upload-progress',
+            data: {
+                status: 'completed',
+                total: 3,
+                completed: 2,
+                failed: 1,
+                failedAssets: [{ assetId: 'abcdefghijkl', error: 'x' }],
+            },
+        });
+
+        expect(warnSpy).toHaveBeenCalledWith('[AssetCoordinator] Failed: abcdefgh');
+        expect(sockets.bob.frames).toHaveLength(0);
+        for (const socket of [sockets.alice, sockets.carol]) {
+            expect(socket.ofType('bulk-upload-complete')[0].data).toEqual({
+                uploadedBy: 'bob',
+                totalAvailable: 2,
+                failedCount: 1,
+            });
+        }
+    });
+
+    it('finds no reference client when every announced id was rejected', async () => {
+        const { coordinator, sockets } = setup();
+
+        await coordinator.handleMessage(COLLAB_PROJECT, 'alice', {
+            type: 'awareness-update',
+            data: { availableAssets: ['../etc/passwd', '', 42] as any },
+        });
+        expect(coordinator.getStats().totalAssets).toBe(0);
+
+        await coordinator.onCollaborationDetected(COLLAB_PROJECT);
+
+        expect(warnSpy).toHaveBeenCalledWith('[AssetCoordinator] No reference client found');
+        expect(sockets.alice.frames).toHaveLength(0);
+        expect(sockets.bob.frames).toHaveLength(0);
+    });
+
+    it('ignores brand-new ids once the project tracks the maximum number of assets', async () => {
+        const { coordinator } = setup();
+        const batch = (offset: number) => Array.from({ length: 5000 }, (_, i) => `a-${offset + i}`);
+
+        for (let offset = 0; offset < 50000; offset += 5000) {
+            await coordinator.handleMessage(COLLAB_PROJECT, 'alice', {
+                type: 'awareness-update',
+                data: { availableAssets: batch(offset) },
+            });
+        }
+        expect(coordinator.getStats().totalAssets).toBe(50000);
+
+        // A new id is ignored, an already tracked id still gains a new holder.
+        await coordinator.handleMessage(COLLAB_PROJECT, 'bob', {
+            type: 'awareness-update',
+            data: { availableAssets: ['brand-new', 'a-0'] },
+        });
+        expect(coordinator.getStats().totalAssets).toBe(50000);
+
+        coordinator.unregisterClient(COLLAB_PROJECT, 'alice');
+        // a-0 survives Alice leaving because Bob also holds it; brand-new was never tracked.
+        expect(coordinator.getStats().totalAssets).toBe(1);
+    });
+
+    it('stamps priority and navigation requests with the current time when the client sends none', async () => {
+        setSystemTime(new Date('2026-01-02T03:04:05.000Z'));
+        const { coordinator, calls, sockets } = setup();
+
+        await coordinator.handleMessage(COLLAB_PROJECT, 'alice', {
+            type: 'priority-update',
+            data: { assetId: 'img-8', priority: 10, reason: 'prefetch', pageId: 'page-1' } as any,
+        });
+        await coordinator.handleMessage(COLLAB_PROJECT, 'alice', {
+            type: 'navigation-hint',
+            data: { targetPageId: 'page-2', assetIds: ['img-9'] } as any,
+        });
+
+        const now = Date.parse('2026-01-02T03:04:05.000Z');
+        expect(calls.registerRequest.map(r => [r.assetId, r.requestedAt, r.priority, r.pageId])).toEqual([
+            ['img-8', now, 10, 'page-1'],
+            ['img-9', now, 75, 'page-2'],
+        ]);
+        expect(sockets.alice.ofType('priority-ack')[0].data).toEqual({
+            assetId: 'img-8',
+            queuePosition: 1,
+            estimatedWait: 500,
+        });
+        // Neither asset has a holder, so both wait as pending requests.
+        expect(coordinator.getStats().pendingRequests).toBe(2);
+    });
+
+    it('preempts the uploading client and asks a peer with the matching urgency', async () => {
+        const { queue, calls } = createRecordingQueue({
+            shouldPreempt: () => ({
+                shouldPreempt: true,
+                targetSlot: { assetId: 'slow-asset', clientId: 'carol' } as any,
+                preemptingItem: { assetId: 'img-10' } as any,
+            }),
+        });
+        const coordinator = createAssetCoordinator(buildCollabDeps({ priorityQueue: queue }));
+        const alice = createRecordingSocket();
+        const bob = createRecordingSocket();
+        const carol = createRecordingSocket();
+        coordinator.registerClient(COLLAB_PROJECT, 'alice', alice);
+        coordinator.registerClient(COLLAB_PROJECT, 'bob', bob);
+        coordinator.registerClient(COLLAB_PROJECT, 'carol', carol);
+        await coordinator.handleMessage(COLLAB_PROJECT, 'bob', {
+            type: 'awareness-update',
+            data: { availableAssets: ['img-10'] },
+        });
+
+        await coordinator.handleMessage(COLLAB_PROJECT, 'alice', {
+            type: 'priority-update',
+            data: { assetId: 'img-10', priority: 75, reason: 'viewport', timestamp: 123 } as any,
+        });
+
+        expect(carol.ofType('preempt-upload')[0].data).toEqual({
+            assetId: 'slow-asset',
+            reason: 'Higher priority request: viewport',
+            preemptedBy: 'img-10',
+            retryAfter: 1000,
+        });
+        expect(calls.releaseSlot).toEqual([[COLLAB_PROJECT, 'slow-asset']]);
+        expect(bob.ofType('upload-request')[0].data).toMatchObject({
+            assetId: 'img-10',
+            requestedBy: 'alice',
+            urgency: 'high',
+            priority: 75,
+        });
+        expect(calls.registerActiveSlot[0]).toMatchObject({ assetId: 'img-10', clientId: 'bob', priority: 75 });
+    });
+
+    it('swallows a failure to report an upload-session error to a client that is already gone', async () => {
+        warnSpy.mockImplementation((message?: unknown) => {
+            if (String(message).includes('Cannot send to')) {
+                throw new Error('logger failure');
+            }
+        });
+        const coordinator = createAssetCoordinator(
+            buildCollabDeps({
+                priorityQueue: createRecordingQueue().queue,
+                uploadSessionManager: {
+                    createSession: async () => {
+                        throw new Error('jwt offline');
+                    },
+                } as any,
+            }),
+        );
+
+        // The requesting client has no registered socket.
+        await coordinator.handleMessage(COLLAB_PROJECT, 'ghost-client', {
+            type: 'upload-session-create',
+            data: { projectId: COLLAB_PROJECT, totalFiles: 1, totalBytes: 10, manifest: [] } as any,
+        });
+
+        expect(errorSpy).toHaveBeenCalledWith(
+            '[AssetCoordinator] CRITICAL ERROR in handleUploadSessionCreate:',
+            expect.objectContaining({ message: 'jwt offline' }),
+        );
+        expect(errorSpy).toHaveBeenCalledWith(
+            '[AssetCoordinator] Failed to send error response:',
+            expect.objectContaining({ message: 'logger failure' }),
+        );
+    });
+});
+
+describe('Asset Coordinator - APP_DEBUG logging', () => {
+    type CoordinatorModule = typeof import('./asset-coordinator');
+    let debugModule: CoordinatorModule;
+    let logSpy: ReturnType<typeof spyOn>;
+    let warnSpy: ReturnType<typeof spyOn>;
+    let errorSpy: ReturnType<typeof spyOn>;
+
+    beforeAll(async () => {
+        // DEBUG is read once at module evaluation, so load a separate module
+        // instance (query-string specifier) while APP_DEBUG is set.
+        const original = process.env.APP_DEBUG;
+        process.env.APP_DEBUG = '1';
+        try {
+            const specifier = './asset-coordinator?app-debug';
+            debugModule = (await import(specifier)) as CoordinatorModule;
+        } finally {
+            if (original === undefined) delete process.env.APP_DEBUG;
+            else process.env.APP_DEBUG = original;
+        }
+    });
+
+    beforeEach(() => {
+        logSpy = spyOn(console, 'log').mockImplementation(() => {});
+        warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+        errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        logSpy.mockRestore();
+        warnSpy.mockRestore();
+        errorSpy.mockRestore();
+    });
+
+    function logged(spy: ReturnType<typeof spyOn>): string[] {
+        return spy.mock.calls.map((args: unknown[]) => String(args[0]));
+    }
+
+    it('is a separate module instance with debugging enabled', () => {
+        const c = debugModule.createAssetCoordinator(buildCollabDeps({ priorityQueue: createRecordingQueue().queue }));
+        c.registerClient(COLLAB_PROJECT, 'alice', createRecordingSocket());
+        expect(logged(logSpy)).toContain(`[AssetCoordinator] Registered client alice for project ${COLLAB_PROJECT}`);
+        c.cleanupProject(COLLAB_PROJECT);
+    });
+
+    it('traces a full collaboration session', async () => {
+        const { queue } = createRecordingQueue({
+            shouldPreempt: () => ({
+                shouldPreempt: true,
+                targetSlot: { assetId: 'slot-asset-1', clientId: 'bob' } as any,
+                preemptingItem: { assetId: 'prio-asset-1' } as any,
+            }),
+        });
+        const c = debugModule.createAssetCoordinator(buildCollabDeps({ priorityQueue: queue }));
+        const alice = createRecordingSocket();
+        const bob = createRecordingSocket();
+        c.registerClient(COLLAB_PROJECT, 'alice', alice);
+        c.registerClient(COLLAB_PROJECT, 'bob', bob);
+
+        // Pending request, then fulfilled by an announcement.
+        await c.handleMessage(COLLAB_PROJECT, 'alice', { type: 'request-asset', data: { assetId: 'late-asset' } });
+        await c.handleMessage(COLLAB_PROJECT, 'bob', {
+            type: 'awareness-update',
+            data: { availableAssets: ['late-asset', 'bob-asset-1', 'bad/id'], totalAssets: 3 },
+        });
+        // Immediate peer request and stored asset.
+        await c.handleMessage(COLLAB_PROJECT, 'alice', { type: 'request-asset', data: { assetId: 'bob-asset-1' } });
+        await c.handleMessage(COLLAB_PROJECT, 'alice', { type: 'request-asset', data: { assetId: 'stored-asset' } });
+        // Uploads and progress.
+        await c.handleMessage(COLLAB_PROJECT, 'bob', {
+            type: 'asset-uploaded',
+            data: { assetId: 'bob-asset-1', success: true, size: 3 },
+        });
+        await c.handleMessage(COLLAB_PROJECT, 'alice', {
+            type: 'prefetch-progress',
+            data: { total: 4, completed: 2, failed: 1 },
+        });
+        await c.handleMessage(COLLAB_PROJECT, 'bob', {
+            type: 'bulk-upload-progress',
+            data: { status: 'in-progress', total: 4, completed: 1, failed: 0 },
+        });
+        // Priority updates: preempt + peer, no peer, only requester.
+        await c.handleMessage(COLLAB_PROJECT, 'alice', {
+            type: 'priority-update',
+            data: { assetId: 'bob-asset-1', priority: 100, reason: 'render', timestamp: 1 },
+        });
+        await c.handleMessage(COLLAB_PROJECT, 'alice', {
+            type: 'priority-update',
+            data: { assetId: 'nobody-asset', priority: 10, reason: 'prefetch', timestamp: 1 },
+        });
+        await c.handleMessage(COLLAB_PROJECT, 'bob', {
+            type: 'priority-update',
+            data: { assetId: 'bob-asset-1', priority: 10, reason: 'prefetch', timestamp: 1 },
+        });
+        // Navigation hints: everything stored, then something missing.
+        await c.handleMessage(COLLAB_PROJECT, 'alice', {
+            type: 'navigation-hint',
+            data: { targetPageId: 'page-0001', assetIds: ['stored-asset'], timestamp: 1 },
+        });
+        await c.handleMessage(COLLAB_PROJECT, 'alice', {
+            type: 'navigation-hint',
+            data: { targetPageId: 'page-0002', assetIds: ['bob-asset-1'], timestamp: 1 },
+        });
+        // Collaboration detection with one client missing assets.
+        await c.handleMessage(COLLAB_PROJECT, 'alice', {
+            type: 'awareness-update',
+            data: { availableAssets: ['alice-asset'] },
+        });
+        await c.onCollaborationDetected(COLLAB_PROJECT);
+        c.unregisterClient(COLLAB_PROJECT, 'alice');
+        c.cleanupProject(COLLAB_PROJECT);
+
+        const logs = logged(logSpy);
+        const expected = [
+            '[AssetCoordinator] Client alice requested asset late-asset (low, render)',
+            `[AssetCoordinator] Client bob has 3/3 assets for project ${COLLAB_PROJECT}`,
+            '[AssetCoordinator] Asset late-asset available, fulfilling 1 requests',
+            '[AssetCoordinator] Requesting bob to upload asset late-asset',
+            '[AssetCoordinator] Asset stored-asset found in database',
+            '[AssetCoordinator] Client bob uploaded asset bob-asset-1 (3 bytes)',
+            '[AssetCoordinator] Client alice prefetch: 2/4 (1 failed)',
+            '[AssetCoordinator] Bulk upload in-progress: 1/4, 0 failed',
+            '[AssetCoordinator] Priority update: bob-asse... priority=100 reason=render from=alice...',
+            '[AssetCoordinator] Preempting upload slot-ass... for higher priority prio-ass...',
+            '[AssetCoordinator] Requesting bob... to upload asset bob-asse... with priority=100',
+            '[AssetCoordinator] No peer has asset nobody-a... (priority=10)',
+            '[AssetCoordinator] Navigation hint: page=page-000... assets=1 from=alice...',
+            '[AssetCoordinator] All navigation assets already available',
+            '[AssetCoordinator] 1 navigation assets need fetching',
+            `[AssetCoordinator] Collaboration detected for project ${COLLAB_PROJECT}`,
+            '[AssetCoordinator] Reference client bob has 2 assets',
+            '[AssetCoordinator] Client alice missing 2 assets',
+            `[AssetCoordinator] Unregistered client alice from project ${COLLAB_PROJECT}`,
+            `[AssetCoordinator] Cleaned up project ${COLLAB_PROJECT}`,
+        ];
+        for (const line of expected) {
+            expect(logs).toContain(line);
+        }
+        const warnings = logged(warnSpy);
+        expect(warnings).toContain('[AssetCoordinator] Rejected invalid asset id from bob');
+        expect(warnings).toContain('[AssetCoordinator] Only requester has asset bob-asse...');
+        expect(alice.ofType('request-prefetch')[0].data).toEqual({
+            assetIds: ['late-asset', 'bob-asset-1'],
+            priority: 'background',
+            reason: 'collaboration-detected',
+            referenceClient: 'bob',
+            delayMs: 2000,
+        });
+    });
+
+    it('warns when the per-project asset ceiling is reached', async () => {
+        const c = debugModule.createAssetCoordinator(buildCollabDeps({ priorityQueue: createRecordingQueue().queue }));
+        for (let offset = 0; offset <= 50000; offset += 5000) {
+            await c.handleMessage(COLLAB_PROJECT, 'alice', {
+                type: 'awareness-update',
+                data: { availableAssets: Array.from({ length: 5000 }, (_, i) => `d-${offset + i}`) },
+            });
+        }
+
+        expect(c.getStats().totalAssets).toBe(50000);
+        expect(logged(warnSpy)).toContain(
+            `[AssetCoordinator] Project ${COLLAB_PROJECT} reached 50000 tracked assets; ignoring new id from alice`,
+        );
+        c.cleanupProject(COLLAB_PROJECT);
     });
 });
