@@ -881,23 +881,18 @@ describe('App utility methods', () => {
     });
   });
 
-  describe('addNoTranslateForGoogle', () => {
-    it('adds notranslate class to exe-icon elements', async () => {
-      document.body.innerHTML = '<span class="exe-icon">icon</span>';
-      await appInstance.addNoTranslateForGoogle();
-      expect(document.querySelector('.exe-icon').classList.contains('notranslate')).toBe(true);
-    });
+  describe('icon translation guard (#2857)', () => {
+    it('protects icons rendered after the bundle was evaluated, without waiting for init()', async () => {
+      // No init() here: the guard starts when app.js is evaluated, before the
+      // page finishes loading, which is when browser translators begin.
+      const button = document.createElement('button');
+      button.innerHTML = '<span class="auto-icon">undo</span>';
+      document.body.appendChild(button);
+      await new Promise((resolve) => setTimeout(resolve, 0));
 
-    it('adds notranslate class to auto-icon elements', async () => {
-      document.body.innerHTML = '<span class="auto-icon">icon</span>';
-      await appInstance.addNoTranslateForGoogle();
-      expect(document.querySelector('.auto-icon').classList.contains('notranslate')).toBe(true);
-    });
-
-    it('adds notranslate class to nav_list root-icon elements', async () => {
-      document.body.innerHTML = '<div id="nav_list"><span class="root-icon">icon</span></div>';
-      await appInstance.addNoTranslateForGoogle();
-      expect(document.querySelector('.root-icon').classList.contains('notranslate')).toBe(true);
+      const icon = button.querySelector('.auto-icon');
+      expect(icon.getAttribute('translate')).toBe('no');
+      expect(icon.classList.contains('notranslate')).toBe(true);
     });
   });
 
@@ -1273,7 +1268,6 @@ describe('App utility methods', () => {
       appInstance.showModalLopd = vi.fn().mockResolvedValue(undefined);
       appInstance.showProvisionalDemoWarning = vi.fn().mockResolvedValue(undefined);
       appInstance.tmpStringList = vi.fn().mockResolvedValue(undefined);
-      appInstance.addNoTranslateForGoogle = vi.fn().mockResolvedValue(undefined);
       appInstance.runCustomJavaScriptCode = vi.fn().mockResolvedValue(undefined);
       appInstance.initializedShortcuts = vi.fn().mockResolvedValue(undefined);
       appInstance.bindElectronDownloadToasts = vi.fn();
@@ -1416,7 +1410,6 @@ describe('App utility methods', () => {
       const showLopdSpy = vi.fn().mockResolvedValue(undefined);
       const showDemoWarningSpy = vi.fn().mockResolvedValue(undefined);
       const tmpStringsSpy = vi.fn().mockResolvedValue(undefined);
-      const noTranslateSpy = vi.fn().mockResolvedValue(undefined);
       const customJsSpy = vi.fn().mockResolvedValue(undefined);
       const shortcutsSpy = vi.fn().mockResolvedValue(undefined);
       const electronToastsSpy = vi.fn();
@@ -1433,7 +1426,6 @@ describe('App utility methods', () => {
       appInstance.showModalLopd = showLopdSpy;
       appInstance.showProvisionalDemoWarning = showDemoWarningSpy;
       appInstance.tmpStringList = tmpStringsSpy;
-      appInstance.addNoTranslateForGoogle = noTranslateSpy;
       appInstance.runCustomJavaScriptCode = customJsSpy;
       appInstance.initializedShortcuts = shortcutsSpy;
       appInstance.bindElectronDownloadToasts = electronToastsSpy;
@@ -1452,7 +1444,6 @@ describe('App utility methods', () => {
       expect(showLopdSpy).toHaveBeenCalled();
       expect(showDemoWarningSpy).toHaveBeenCalled();
       expect(tmpStringsSpy).toHaveBeenCalled();
-      expect(noTranslateSpy).toHaveBeenCalled();
       expect(customJsSpy).toHaveBeenCalled();
       expect(shortcutsSpy).toHaveBeenCalled();
       expect(electronToastsSpy).toHaveBeenCalled();
@@ -3374,7 +3365,6 @@ describe('Embedding bridge wiring', () => {
     appInstance.showModalLopd = vi.fn();
     appInstance.showProvisionalDemoWarning = vi.fn();
     appInstance.tmpStringList = vi.fn();
-    appInstance.addNoTranslateForGoogle = vi.fn();
     appInstance.runCustomJavaScriptCode = vi.fn();
     appInstance.registerPreviewServiceWorker = vi.fn();
     appInstance.bindElectronDownloadToasts = vi.fn();
