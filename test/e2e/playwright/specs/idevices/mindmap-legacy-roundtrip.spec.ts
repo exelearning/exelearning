@@ -46,7 +46,11 @@ test.describe('Legacy mind maps in the Mind Elixir editor', () => {
     }, testInfo) => {
         test.setTimeout(240000);
         const pageErrors: string[] = [];
-        page.on('pageerror', error => pageErrors.push(error.message));
+        // WebKit logs a fetch that a navigation cut short as a failed access control check, and
+        // Playwright hands WebKit's console errors over as page errors. Opening a file reloads the page.
+        page.on('pageerror', error => {
+            if (!/due to access control checks/.test(error.message)) pageErrors.push(error.message);
+        });
 
         // 1-2. Open the legacy project and find the map in the Text iDevice
         const projectUuid = await createProject(page, 'Legacy mind maps');

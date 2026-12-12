@@ -84,7 +84,7 @@ test.describe('Real-Time Collaboration', () => {
     });
 
     test.describe('Node Creation Sync', () => {
-        test('should sync node creation from Client A to Client B', async ({
+        test('should sync node creation from Client A to Client B', { tag: '@smoke' }, async ({
             authenticatedPage,
             secondAuthenticatedPage,
             createProject,

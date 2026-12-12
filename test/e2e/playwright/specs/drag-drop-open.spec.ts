@@ -49,7 +49,7 @@ async function dropFileDeep(page: Page, fixturePath: string): Promise<boolean> {
 }
 
 test.describe('Drag-and-drop open', () => {
-    test('dropping an .elp file opens the project', async ({ authenticatedPage, createProject }) => {
+    test('dropping an .elp file opens the project', { tag: '@smoke' }, async ({ authenticatedPage, createProject }) => {
         const page = authenticatedPage;
 
         const projectUuid = await createProject(page, 'Drag Drop Open Test');

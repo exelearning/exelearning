@@ -43,7 +43,7 @@ async function getFirstPageId(page: import('@playwright/test').Page): Promise<st
 }
 
 test.describe('Internal link export → re-import round trip (#1927)', () => {
-    test('content.xml keeps exe-node: links and they survive re-import', async ({
+    test('content.xml keeps exe-node: links and they survive re-import', { tag: '@smoke' }, async ({
         authenticatedPage,
         createProject,
     }) => {

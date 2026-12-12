@@ -394,7 +394,7 @@ async function importElpFile(page: Page, fixturePath: string): Promise<void> {
 
 test.describe('File Manager', () => {
     test.describe('Import File Formats', () => {
-        test('should show assets from new .elpx format (content.xml) with folder structure', async ({
+        test('should show assets from new .elpx format (content.xml) with folder structure', { tag: '@smoke' }, async ({
             authenticatedPage,
             createProject,
         }) => {
@@ -549,7 +549,7 @@ test.describe('File Manager', () => {
             await expect(folderItem).toBeVisible({ timeout: 5000 });
         });
 
-        test('should upload file to folder', async ({ authenticatedPage, createProject }) => {
+        test('should upload file to folder', { tag: '@smoke' }, async ({ authenticatedPage, createProject }) => {
             const page = authenticatedPage;
 
             const projectUuid = await createProject(page, 'File Manager - Upload to Folder Test');

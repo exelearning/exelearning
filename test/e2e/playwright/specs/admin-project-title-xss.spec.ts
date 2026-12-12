@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { baseTest as test, expect } from '../fixtures/auth.fixture';
 
 const ADMIN_EMAIL = 'admin@exelearning.test';
 const ADMIN_PASSWORD = 'AdminPass123!';
