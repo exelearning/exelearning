@@ -34,15 +34,34 @@ function shuffle<T>(items: T[], random: RandomSource): T[] {
     return items;
 }
 
+/** Most reshuffles tried before a list is printed in the order it came in. */
+const MAX_RESHUFFLE_ATTEMPTS = 10;
+
+/** Whether two lists hold the same items in the same positions. */
+function sameOrder<T>(a: T[], b: T[]): boolean {
+    return a.every((item, index) => item === b[index]);
+}
+
 /**
  * Shuffle a copy of a list, for callers that must not disturb the original.
  *
+ * The stored order is the activity's solution, so a shuffle that leaves the items where they
+ * started would print the answer. Reshuffle until the order differs, as the on-screen Scrambled
+ * list does (`randomizeArray`). Bounded, so a list that cannot change — one item, or every item
+ * identical — and a degenerate randomness source still return rather than loop forever.
+ *
  * @param items - The list to shuffle
  * @param random - Randomness, injectable for tests
- * @returns A shuffled copy
+ * @returns A shuffled copy, in a different order from the input when one exists
  */
 export function shuffleWith<T>(items: T[], random: RandomSource = Math.random): T[] {
-    return shuffle([...items], random);
+    if (items.length < 2) return [...items];
+
+    let shuffled = shuffle([...items], random);
+    for (let attempt = 0; attempt < MAX_RESHUFFLE_ATTEMPTS && sameOrder(items, shuffled); attempt++) {
+        shuffled = shuffle([...items], random);
+    }
+    return shuffled;
 }
 
 /** Preserve stored indices for sidecars while isolating invalid entries in imported payloads. */
