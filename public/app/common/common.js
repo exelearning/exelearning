@@ -2922,6 +2922,30 @@ var $exeDevices = {
             math: {
                 _loading: false,
                 _callbacks: [],
+                readyPollInterval: 50,
+                // 600 x 50 ms = 30 s; past that the engine is not coming and the
+                // loader is released so a later call can try again.
+                maxReadyAttempts: 600,
+
+                _waitForReady: function () {
+                    var self = this;
+                    var attempts = 0;
+                    var check = function () {
+                        if (typeof window.MathJax === 'object' && typeof MathJax.typesetPromise === 'function') {
+                            self._loading = false;
+                            while (self._callbacks.length > 0) {
+                                var cb = self._callbacks.shift();
+                                cb();
+                            }
+                        } else if (++attempts < self.maxReadyAttempts) {
+                            setTimeout(check, self.readyPollInterval);
+                        } else {
+                            self._loading = false;
+                            console.warn('MathJax did not become ready; LaTeX stays unrendered.');
+                        }
+                    };
+                    check();
+                },
 
                 engine: $("html").prop("id") == "exe-index" ? "./libs/exe_math/tex-mml-svg.js" : "../libs/exe_math/tex-mml-svg.js",
 
@@ -2946,18 +2970,7 @@ var $exeDevices = {
                     var existingScript = document.querySelector('script[src*="tex-mml-svg.js"]');
                     if (existingScript) {
                         self._loading = true;
-                        var checkMathJax = function () {
-                            if (typeof window.MathJax === 'object' && typeof MathJax.typesetPromise === 'function') {
-                                self._loading = false;
-                                while (self._callbacks.length > 0) {
-                                    var cb = self._callbacks.shift();
-                                    cb();
-                                }
-                            } else {
-                                setTimeout(checkMathJax, 50);
-                            }
-                        };
-                        checkMathJax();
+                        self._waitForReady();
                         return;
                     }
 
@@ -3016,18 +3029,11 @@ var $exeDevices = {
                     script.src = self.engine;
                     script.async = true;
                     script.onload = function () {
-                        var checkReady = function () {
-                            if (typeof window.MathJax === 'object' && typeof MathJax.typesetPromise === 'function') {
-                                self._loading = false;
-                                while (self._callbacks.length > 0) {
-                                    var cb = self._callbacks.shift();
-                                    cb();
-                                }
-                            } else {
-                                setTimeout(checkReady, 50);
-                            }
-                        };
-                        checkReady();
+                        self._waitForReady();
+                    };
+                    script.onerror = function () {
+                        self._loading = false;
+                        script.remove();
                     };
                     document.head.appendChild(script);
                 },
