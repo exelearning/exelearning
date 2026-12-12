@@ -714,6 +714,64 @@ describe('TinyMCE 5 Settings', () => {
       });
     });
 
+    it('file_picker_callback links an HTML file from the link dialog instead of inserting an iframe (issue #2686)', async () => {
+      globalThis.$exeTinyMCE.init('single', '#editor');
+      const config = globalThis.tinymce.init.mock.calls[0][0];
+      const cb = vi.fn();
+      const insertContent = vi.fn();
+      globalThis.tinymce.activeEditor = { insertContent, windowManager: { close: vi.fn() } };
+
+      window.eXeLearning.app.modals = {
+        filemanager: {
+          show: ({ onSelect }) => {
+            onSelect({
+              assetUrl: 'asset://html-id/app.html',
+              blobUrl: 'blob://app',
+              asset: { id: 'html-id', mime: 'text/html', filename: 'app.html' },
+            });
+          },
+        },
+      };
+
+      await config.file_picker_callback(cb, '', { filetype: 'file', text: 'my word' });
+
+      expect(insertContent).not.toHaveBeenCalled();
+      // The exelink dialog only uses this text when "Text to display" is empty,
+      // so the selected word is kept.
+      expect(cb).toHaveBeenCalledWith('asset://html-id/app.html', {
+        title: 'app.html',
+        text: 'app.html',
+        alt: '',
+        'data-asset-id': 'html-id',
+      });
+      delete globalThis.tinymce.activeEditor;
+    });
+
+    // A second browse in the same link dialog passes the first file's name as
+    // meta.text; the new file's name must still be offered, or the dialog falls
+    // back to the asset:// URL as "Text to display" (review of #2687).
+    it('file_picker_callback offers the picked filename as link text on a second browse (issue #2686)', async () => {
+      globalThis.$exeTinyMCE.init('single', '#editor');
+      const config = globalThis.tinymce.init.mock.calls[0][0];
+      const cb = vi.fn();
+
+      window.eXeLearning.app.modals = {
+        filemanager: {
+          show: ({ onSelect }) => {
+            onSelect({
+              assetUrl: 'asset://doc-id/second.zip',
+              blobUrl: 'blob://file',
+              asset: { id: 'doc-id', mime: 'application/zip', filename: 'second.zip' },
+            });
+          },
+        },
+      };
+
+      await config.file_picker_callback(cb, '', { filetype: 'file', text: 'first.zip' });
+
+      expect(cb.mock.calls[0][1].text).toBe('second.zip');
+    });
+
     it('images_upload_handler keeps existing blob url for display (GetContent converts to asset://)', async () => {
       globalThis.$exeTinyMCE.init('single', '#editor');
       const config = globalThis.tinymce.init.mock.calls[0][0];
