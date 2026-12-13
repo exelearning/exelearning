@@ -22,7 +22,6 @@
  * interrupted build, which is why the Dockerfile runs it as a build assertion.
  */
 
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -51,8 +50,7 @@ const VENDORED_FILES = ['index.html', 'favicon.svg', 'LICENSE.txt'] as const;
 export interface VendorPlanEntry {
     /** Path relative to the vendored root, using POSIX separators. */
     relativePath: string;
-    /** Absolute path of the source file inside node_modules. */
-    sourcePath: string;
+    content: Buffer;
 }
 
 function listFilesRecursively(root: string, prefix = ''): string[] {
@@ -71,27 +69,45 @@ function listFilesRecursively(root: string, prefix = ''): string[] {
 
 /**
  * Builds the list of files the vendored tree must contain, sorted by path.
- * Pure -- takes the package root, touches nothing else.
+ * The same bytes drive both generation and drift checks. Only literal true opts in.
  */
-export function buildVendorPlan(packageRoot: string): VendorPlanEntry[] {
+export function buildVendorPlan(packageRoot: string, flag = process.env.EXE_ENABLE_TEMML): VendorPlanEntry[] {
+    const experimental = flag === 'true';
     const entries: VendorPlanEntry[] = [];
+    function add(relativePath: string) {
+        if (!experimental && relativePath.startsWith('js/temml/')) return;
+        const content = fs.readFileSync(path.join(packageRoot, relativePath));
+        entries.push({ relativePath, content });
+    }
 
     for (const file of VENDORED_FILES) {
-        entries.push({ relativePath: file, sourcePath: path.join(packageRoot, file) });
+        add(file);
     }
 
     for (const directory of VENDORED_DIRECTORIES) {
         for (const file of listFilesRecursively(path.join(packageRoot, directory))) {
             const relativePath = `${directory}/${file}`;
-            entries.push({ relativePath, sourcePath: path.join(packageRoot, directory, ...file.split('/')) });
+            add(relativePath);
         }
     }
 
+    for (const name of ['index.html', 'menus/editor.html']) {
+        const entry = entries.find(item => item.relativePath === name);
+        const script = /<script\b[^>]*\bsrc=["'](?:\.\.\/)?js\/math-renderer\.js["'][^>]*>/g;
+        const html = entry?.content.toString();
+        if (!entry || !html || html.match(script)?.length !== 1 || html.includes('data-mathjax-only')) {
+            throw new Error(`Expected one unmarked math-renderer.js script in ${name}`);
+        }
+        if (!experimental) {
+            entry.content = Buffer.from(html.replace(script, tag => tag.slice(0, -1) + ' data-mathjax-only>'));
+        }
+    }
+    const engines = experimental ? ['mathjax', 'temml'] : ['mathjax'];
+    entries.push({
+        relativePath: 'engines.js',
+        content: Buffer.from(`window.exeEdicuatexEngines = ${JSON.stringify(engines)};\n`),
+    });
     return entries.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
-}
-
-function sha256(filePath: string): string {
-    return createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 }
 
 export interface VendorDrift {
@@ -102,15 +118,15 @@ export interface VendorDrift {
 
 /** Compares the vendored tree against the plan without writing anything. */
 export function detectDrift(plan: VendorPlanEntry[], targetRoot: string): VendorDrift {
-    const expected = new Map(plan.map((entry) => [entry.relativePath, entry.sourcePath]));
+    const expected = new Map(plan.map(entry => [entry.relativePath, entry.content]));
     const actual = fs.existsSync(targetRoot) ? new Set(listFilesRecursively(targetRoot)) : new Set<string>();
 
     const missing: string[] = [];
     const changed: string[] = [];
-    for (const [relativePath, sourcePath] of expected) {
+    for (const [relativePath, content] of expected) {
         if (!actual.has(relativePath)) {
             missing.push(relativePath);
-        } else if (sha256(sourcePath) !== sha256(path.join(targetRoot, ...relativePath.split('/')))) {
+        } else if (!content.equals(fs.readFileSync(path.join(targetRoot, relativePath)))) {
             changed.push(relativePath);
         }
     }
@@ -125,7 +141,7 @@ export function writeVendoredTree(plan: VendorPlanEntry[], targetRoot: string): 
     for (const entry of plan) {
         const destination = path.join(targetRoot, ...entry.relativePath.split('/'));
         fs.mkdirSync(path.dirname(destination), { recursive: true });
-        fs.copyFileSync(entry.sourcePath, destination);
+        fs.writeFileSync(destination, entry.content);
     }
 }
 

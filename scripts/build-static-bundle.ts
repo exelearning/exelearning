@@ -1077,8 +1077,8 @@ self.addEventListener('fetch', (event) => {
 /**
  * Generate service worker using current build version and hash
  */
-export function generateServiceWorker(): string {
-    return generateServiceWorkerContent(buildVersion, buildHash);
+export function generateServiceWorker(withTemml = false): string {
+    return generateServiceWorkerContent(buildVersion, withTemml ? buildHash + '-temml' : buildHash);
 }
 
 /**
