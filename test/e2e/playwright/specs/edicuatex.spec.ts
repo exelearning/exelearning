@@ -15,17 +15,15 @@ test('EdiCuaTeX respects the build profile and preserves formula source', async 
     createProject,
 }, testInfo) => {
     const experimental = process.env.EXE_ENABLE_TEMML === 'true';
-    const root = testInfo.project.name === 'static' ? 'dist/static' : 'public';
-    const editorRoot = root + '/app/common/edicuatex';
-    expect(fs.existsSync(root + '/app/common/exe_math/tex-mml-svg.js')).toBe(true);
-    expect(fs.existsSync(editorRoot + '/js/temml')).toBe(experimental);
-    if (experimental) {
-        expect(fs.readdirSync(editorRoot + '/js/temml').sort()).toEqual(
-            fs.readdirSync('node_modules/edicuatex/js/temml').sort(),
-        );
-    }
-    for (const entry of ['index.html', 'menus/editor.html']) {
-        expect(fs.readFileSync(editorRoot + '/' + entry, 'utf8').includes('data-mathjax-only')).toBe(!experimental);
+    // The database matrix builds public/ inside Docker, outside the Playwright runner.
+    if (!process.env.E2E_BASE_URL) {
+        const root = testInfo.project.name === 'static' ? 'dist/static' : 'public';
+        const optional = root + '/app/common/edicuatex/js/temml';
+        expect(fs.existsSync(root + '/app/common/exe_math/tex-mml-svg.js')).toBe(true);
+        expect(fs.existsSync(optional)).toBe(experimental);
+        if (experimental) {
+            expect(fs.readdirSync(optional).sort()).toEqual(fs.readdirSync('node_modules/edicuatex/js/temml').sort());
+        }
     }
     await gotoWorkarea(page, await createProject(page, 'Equation editor'));
     await waitForAppReady(page);
@@ -60,6 +58,14 @@ test('EdiCuaTeX respects the build profile and preserves formula source', async 
     const frame = page.frameLocator('iframe[src*="/edicuatex/"]');
     const input = frame.locator('#latex-input');
     await expect(frame.locator('.toolbar-btn svg').first()).toBeVisible();
+    const editorUrl = await input.evaluate(element => element.ownerDocument.URL);
+    for (const entry of ['index.html', 'menus/editor.html']) {
+        const response = await page.request.get(new URL(entry, editorUrl).href);
+        expect(response.ok()).toBe(true);
+        const html = await response.text();
+        expect(html).toContain('js/math-renderer.js');
+        expect(html.includes('data-mathjax-only')).toBe(!experimental);
+    }
     await expect(frame.locator('#renderer-settings')).toBeHidden();
     await input.fill('\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}');
     await expect(frame.locator('#preview mtd')).toHaveText(['1', '2', '3', '4']);
