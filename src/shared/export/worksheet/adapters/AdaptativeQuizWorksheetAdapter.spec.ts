@@ -179,19 +179,29 @@ describe('AdaptativeQuizWorksheetAdapter', () => {
                 solutionOrder: [1, 2, 3, 4],
             });
 
+        /** The options in play, in the right order: the answer. */
+        const stored = ['Célula', 'Tejido', 'Órgano', 'Aparato'];
+
         it('gives each one a line to write its position on', () => {
             expect(build({ questionsGame: [sorted()] })!.items[0].answer).toMatchObject({ marker: 'line' });
         });
 
         it('shuffles them, the stored order being the answer', () => {
-            // The same rule Scrambled list follows: printed in order, the list is the solution.
-            const stored = ['Célula', 'Tejido', 'Órgano', 'Aparato'];
-            const orders = [0.1, 0.42, 0.7, 0.9].map(value =>
-                labelsOf(build({ questionsGame: [sorted()] }, { random: () => value })!.items[0]),
-            );
+            const labels = labelsOf(build({ questionsGame: [sorted()] })!.items[0]);
 
-            expect(orders.every(order => JSON.stringify(order) === JSON.stringify(stored))).toBe(false);
-            for (const order of orders) expect([...order].sort()).toEqual([...stored].sort());
+            expect([...labels].sort()).toEqual([...stored].sort());
+            expect(labels).not.toEqual(stored);
+        });
+
+        it('prints the stored order without retrying when the first shuffle preserves it', () => {
+            // The first Fisher-Yates pass keeps every option in place. A retry would move them (#2911).
+            const drawsPerShuffle = stored.length - 1;
+            let draws = 0;
+            const random = () => (draws++ < drawsPerShuffle ? 0.9 : 0);
+            const labels = labelsOf(build({ questionsGame: [sorted()] }, { random })!.items[0]);
+
+            expect(labels).toEqual(stored);
+            expect(draws).toBe(drawsPerShuffle);
         });
 
         it('never prints the order itself', () => {
