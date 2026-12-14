@@ -4,7 +4,6 @@
  */
 import { Elysia } from 'elysia';
 import { cors } from '@elysiajs/cors';
-import { staticPlugin } from '@elysiajs/static';
 import { healthRoutes, healthCheckAlias } from './routes/health';
 import { authRoutes } from './routes/auth';
 import { projectRoutes, symfonyCompatProjectRoutes } from './routes/project';
@@ -17,6 +16,7 @@ import { fileManagerRoutes } from './routes/filemanager';
 import { exportRoutes } from './routes/export';
 import { convertRoutes } from './routes/convert';
 import { pagesRoutes } from './routes/pages';
+import { staticFilesPlugin } from './routes/static-files';
 import { configRoutes } from './routes/config';
 import { idevicesRoutes } from './routes/idevices';
 import { gamesRoutes } from './routes/games';
@@ -476,13 +476,7 @@ const app = new Elysia()
         });
     })
     // Static files from public directory (served at root, BASE_PATH handled in onRequest)
-    .use(
-        staticPlugin({
-            assets: 'public',
-            prefix: '/',
-            alwaysStatic: false,
-        }),
-    );
+    .use(staticFilesPlugin);
 
 // Get BASE_PATH for route registration and add routes.
 //
