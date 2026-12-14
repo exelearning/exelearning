@@ -109,16 +109,50 @@ var $exeDevice = {
         // The edition may have been closed while the data was loading.
         if (lifecycle && !lifecycle.isActive()) return;
 
-        const idevices = this.buildNestedPages(data);
+        this.sessionIdevices = this.buildNestedPages(data);
+        this.renderPages();
+    },
 
-        this.sessionIdevices = idevices;
+    /**
+     * Draw the course map the edition holds.
+     *
+     * Also run when the author toggles the type of iDevice, which changes
+     * every row. Before the map has loaded there is nothing to draw: the load
+     * draws it when it lands.
+     */
+    renderPages: function () {
+        if (!Array.isArray(this.sessionIdevices)) return;
 
         this.number = 0;
-        const htmlContent = this.generateHtmlFromPagesEdition(idevices);
+        const htmlContent = this.generateHtmlFromPagesEdition(
+            this.sessionIdevices
+        );
 
         $('#informeEPages').empty();
         $('#informeEPages').html(htmlContent);
         this.showPages();
+    },
+
+    /**
+     * Names of every installed iDevice type, in the project's language.
+     *
+     * The report can show the type of each activity, and an exported package
+     * has no catalogue to translate it with, so the names travel inside the
+     * report like its other texts, as they were at its last save. Every
+     * installed type is listed, not only the ones in the project today, so an
+     * activity added later is still named.
+     *
+     * @returns {Object<string, string>} e.g. `{ classify: 'Clasifica' }`
+     */
+    getTypeNames: function () {
+        const installed = eXeLearning.app?.idevices?.list?.installed || {};
+        const names = {};
+        Object.entries(installed).forEach(([type, idevice]) => {
+            if (idevice && idevice.sourceTitle) {
+                names[type] = c_(idevice.sourceTitle);
+            }
+        });
+        return names;
     },
 
     /**
@@ -457,9 +491,11 @@ var $exeDevice = {
         return false;
     },
 
-    generateHtmlFromPagesEdition: function (pages) {
+    generateHtmlFromPagesEdition: function (pages, typeNames) {
         const idEvaluation = $('#informeEEvaluationID').val() || '';
-        const showTypeGame = $('#informeEShowTypeGame').val() || false;
+        // A checkbox's value is "on" whether it is ticked or not.
+        const showTypeGame = $('#informeEShowTypeGame').is(':checked');
+        const names = typeNames || $exeDevice.getTypeNames();
         let html = '<ul id="informeEPagesContainer">';
         pages.forEach((page) => {
             let pageHtml = `<li class="IFPE-PageItem" data-page-id="${page.id}">`;
@@ -486,9 +522,11 @@ var $exeDevice = {
                                 <div class="IFPE-ComponentScore" style="text-align:right:min-width:1em"></div>
                             </div>`
                         : '';
-                    const typeIdevice = showTypeGame
-                        ? `<div id="informeEType">(${component.odeIdeviceTypeName})</div>`
-                        : '';
+                    const type = component.odeIdeviceTypeName;
+                    const typeIdevice =
+                        showTypeGame && type
+                            ? `<div class="informeEType">(${$exeDevice.escapeHtml(names[type] || type)})</div>`
+                            : '';
                     const showLinks = `<div class="IFPE-PageTitleDiv">
                                 <div class="IFPE-Icon ${iconClass}"></div>
                                 <div class="IFPE-ComponentTitle">${component.blockName || ''}</div>
@@ -510,7 +548,8 @@ var $exeDevice = {
             let childrenHtml = '';
             if (page.children && page.children.length > 0) {
                 childrenHtml = $exeDevice.generateHtmlFromPagesEdition(
-                    page.children
+                    page.children,
+                    names
                 );
             }
 
@@ -883,7 +922,14 @@ var $exeDevice = {
         }
 
         dataGame.msgs = i18n;
-        const json = JSON.stringify(dataGame);
+        // The payload is the text of the div, and every reader takes it back
+        // with `.text()`. Left unescaped, a name holding `<b>` or `&amp;` would
+        // be parsed as markup on the way and come back changed. Quotes need
+        // no escaping in text, and they are most of the JSON.
+        const json = JSON.stringify(dataGame)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
         return `<div class="informe-IDevice">
                     <div class="informe-DataGame js-hidden">${json}</div>
                     <div class="informe-bns js-hidden">${$exeDevice.msgs.msgNoSuportBrowser}</div>
@@ -921,6 +967,7 @@ var $exeDevice = {
             activeLinks: activeLinks,
             userData: userData,
             sessionIdevices: $exeDevice.sessionIdevices,
+            typeNames: $exeDevice.getTypeNames(),
         };
     },
 
@@ -936,6 +983,10 @@ var $exeDevice = {
 
         this.$lifecycle.on(document, 'click', 'input[name="showtype"]', function () {
             this.showPages();
+        });
+
+        this.$lifecycle.on(document, 'change', '#informeEShowTypeGame', function () {
+            this.renderPages();
         });
     },
 
