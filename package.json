@@ -139,7 +139,7 @@
     "fabric": "^7.4.0",
     "happy-dom": "^21.0.4",
     "html2canvas": "^1.4.1",
-    "http-proxy-middleware": "^4.2.1",
+    "http-proxy-middleware": "^4.2.2",
     "interactjs": "^1.10.29",
     "jquery": "^3.8.0",
     "jquery-ui": "^1.14.2",
