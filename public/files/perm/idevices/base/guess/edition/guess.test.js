@@ -4,7 +4,6 @@
  * Tests pure functions that don't depend on DOM manipulation:
  * - escapeHtml: HTML character escaping
  * - validTime: Time format validation
- * - removeTags: HTML tag removal (with mocked jQuery)
  * - getCuestionDefault: Default question object structure
  * - placeImageWindows: Image dimension calculations (with mocked jQuery)
  */
@@ -164,28 +163,6 @@ describe('guess iDevice', () => {
       const q1 = $exeDevice.getCuestionDefault();
       const q2 = $exeDevice.getCuestionDefault();
       expect(q1).not.toBe(q2);
-    });
-  });
-
-  describe('removeTags', () => {
-    it('removes simple HTML tags', () => {
-      const result = $exeDevice.removeTags('<p>Hello</p>');
-      expect(result).toBe('Hello');
-    });
-
-    it('removes nested HTML tags', () => {
-      const result = $exeDevice.removeTags('<div><p><strong>Text</strong></p></div>');
-      expect(result).toBe('Text');
-    });
-
-    it('handles text without tags', () => {
-      const result = $exeDevice.removeTags('Plain text');
-      expect(result).toBe('Plain text');
-    });
-
-    it('handles empty string', () => {
-      const result = $exeDevice.removeTags('');
-      expect(result).toBe('');
     });
   });
 
@@ -661,5 +638,124 @@ describe('guess minimum score text', () => {
     device.refreshTranslations();
 
     expect(device.ci18n.msgPassScore).toBe('Minimum score needed to pass this activity: %s');
+  });
+});
+
+describe('guess Moodle import', () => {
+  it('writes the definition for its HTML field and keeps the word as text', () => {
+    global.$exeDevice = undefined;
+    const device = global.loadIdevice(join(__dirname, 'guess.js'));
+    const addWords = vi.spyOn(device, 'addWords').mockImplementation(() => {});
+    device.importCuestionaryXML(`<?xml version="1.0" encoding="UTF-8"?>
+<quiz>
+  <question type="shortanswer">
+    <questiontext format="html"><text>What does &amp;lt;p&amp;gt; start?</text></questiontext>
+    <answer fraction="100"><text>paragraph</text></answer>
+  </question>
+</quiz>`);
+    const [[words]] = addWords.mock.calls;
+
+    // Shown as HTML, the definition reads as written: "<p>", not a paragraph.
+    expect(words).toEqual([{ word: 'paragraph', definition: 'What does &lt;p> start?' }]);
+  });
+
+  it('keeps the "<" of a formula in the definition', () => {
+    global.$exeDevice = undefined;
+    const device = global.loadIdevice(join(__dirname, 'guess.js'));
+    const addWords = vi.spyOn(device, 'addWords').mockImplementation(() => {});
+    device.importCuestionaryXML(String.raw`<quiz><question type="shortanswer">
+      <questiontext format="html"><text>&lt;p&gt;When is \(x&lt;y\) true?&lt;/p&gt;</text></questiontext>
+      <answer fraction="100"><text>ORDER</text></answer>
+    </question></quiz>`);
+
+    expect(addWords.mock.calls[0][0]).toEqual([{ word: 'ORDER', definition: String.raw`When is \(x&lt;y\) true?` }]);
+  });
+
+  it('keeps a "<" that opens no tag in the answer', () => {
+    global.$exeDevice = undefined;
+    const device = global.loadIdevice(join(__dirname, 'guess.js'));
+    const addWords = vi.spyOn(device, 'addWords').mockImplementation(() => {});
+    device.importCuestionaryXML(`<quiz><question type="shortanswer">
+      <questiontext><text>Less than</text></questiontext>
+      <answer fraction="100"><text>a&lt;b</text></answer>
+    </question></quiz>`);
+
+    expect(addWords.mock.calls[0][0][0].word).toBe('a<b');
+  });
+});
+
+describe('guess text and glossary imports', () => {
+  const handler = '<img src="x" onerror="window.ran = true">';
+  let device;
+  let added;
+
+  beforeEach(() => {
+    global.$exeDevice = undefined;
+    device = global.loadIdevice(join(__dirname, 'guess.js'));
+    added = [];
+    vi.spyOn(device, 'addWords').mockImplementation(words => added.push(...words));
+  });
+
+  afterEach(() => {
+    delete window.SanitizeHtml;
+  });
+
+  it('sanitizes the definition of a line, from a file or from Create with AI', () => {
+    window.SanitizeHtml = { sanitizeImportedHtml: vi.fn(html => `sanitized:${html}`) };
+
+    device.insertWords([`WATER#H<sub>2</sub>O${handler}`, 'R&D#Research']);
+
+    expect(added[0]).toMatchObject({ word: 'WATER', definition: `sanitized:H<sub>2</sub>O${handler}` });
+    expect(added[1]).toMatchObject({ word: 'R&D', definition: 'Research' });
+  });
+
+  it('writes the definition of a glossary entry as text, an unclosed tag included', () => {
+    device.importGlosary(`<?xml version="1.0" encoding="UTF-8"?>
+<GLOSSARY><INFO><ENTRIES><ENTRY>
+  <CONCEPT>WATER</CONCEPT>
+  <DEFINITION>&lt;p&gt;H&lt;sub&gt;2&lt;/sub&gt;O &amp;lt;b&amp;gt; &lt;img src=x onerror=alert(1)</DEFINITION>
+</ENTRY></ENTRIES></INFO></GLOSSARY>`);
+
+    expect(added[0].word).toBe('WATER');
+    expect(added[0].definition.startsWith('H2O &lt;b> ')).toBe(true);
+    expect(added[0].definition).not.toMatch(/<[A-Za-z/!?]/);
+  });
+
+  it.each([
+    [String.raw`When is \(x<y\) true?`, String.raw`When is \(x<y\) true?`],
+    [String.raw`When is \(x<y\land y>0\) true?`, String.raw`When is \(x<y\land y>0\) true?`],
+    [String.raw`\[a<b\] and $$c<d$$`, String.raw`\[a<b\] and $$c<d$$`],
+    [String.raw`<b>Given</b> \(x&lt;y\) after`, String.raw`Given \(x<y\) after`],
+  ])('keeps the TeX of a glossary definition and writes it as text: %s', (definition, expectedText) => {
+    // happy-dom misreads CDATA; use Moodle's equivalent XML-escaped form here.
+    const xmlText = definition.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    device.importGlosary(`<GLOSSARY><INFO><ENTRIES><ENTRY>
+      <CONCEPT>WATER</CONCEPT><DEFINITION>${xmlText}</DEFINITION>
+    </ENTRY></ENTRIES></INFO></GLOSSARY>`);
+    const template = document.createElement('template');
+    template.innerHTML = added[0].definition;
+
+    expect(template.content.textContent).toBe(expectedText);
+    expect(template.content.querySelector('*')).toBeNull();
+  });
+});
+
+describe('guess text file', () => {
+  it('writes a "#" of a word or definition as &num; and reads it back', () => {
+    global.$exeDevice = undefined;
+    const device = global.loadIdevice(join(__dirname, 'guess.js'));
+    const addWords = vi.spyOn(device, 'addWords').mockImplementation(() => {});
+    const words = [
+      { word: 'CSHARP', definition: String.raw`Uses C# and \(\#\)` },
+      { word: 'C#', definition: 'A language' },
+    ];
+    const lines = device.getLinesQuestions(words);
+
+    expect(lines).toEqual([String.raw`CSHARP#Uses C&num; and \(\&num;\)`, 'C&num;#A language']);
+
+    device.insertWords(lines);
+    const [[added]] = addWords.mock.calls;
+
+    expect(added.map(({ word, definition }) => ({ word, definition }))).toEqual(words);
   });
 });

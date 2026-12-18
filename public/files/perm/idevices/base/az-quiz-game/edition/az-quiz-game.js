@@ -256,10 +256,24 @@ var $exeDevice = {
         this.loadPreviousValues();
     },
 
+    // The lines of a text file or of Create with AI:
+    // word#definition[#type[#letter]]. Their fields are filled as written,
+    // and saving reads them as typed text: the letter is chosen from that
+    // text, so "A&amp;E" is the word "A&E", which has no M.
     insertWords: function (content) {
-        const lines = content;
         const lineFormat = /^([^#]+)#([^#]+)(#(0|1)(#[A-Za-zÑñ])?)?$/;
-        const words = lines.filter((line) => lineFormat.test(line.trim()));
+        // A "#" in the word or definition is written as &num; (see
+        // writeTextFileField), so that it separates no fields.
+        const { removeTags, protectImportedLatex, readTextFileField } = $exeDevicesEdition.iDevice.common;
+        const words = content
+            .map((line) => line.trim())
+            .filter((line) => lineFormat.test(line))
+            .map((line) => {
+                const [fileWord, fileDefinition, type, letter] = line.split('#');
+                const word = readTextFileField(fileWord),
+                    definition = readTextFileField(fileDefinition);
+                return { word, definition, type, letter, text: removeTags(protectImportedLatex(word)).trim() };
+            });
 
         if (words.length > 0) {
             const swords = $exeDevice.getImportLetters(
@@ -338,7 +352,10 @@ var $exeDevice = {
                 index < dataGame.wordsGame.length
                     ? dataGame.wordsGame[index].word
                     : '';
-            $(this).val(word);
+            // validateData reads this field as HTML source. Encode the stored
+            // plain word so reopening and saving never parses its text as tags
+            // or decodes a literal character reference a second time.
+            $(this).val($exeDevicesEdition.iDevice.common.escapeTags(word));
         });
 
         $('.roscoDefinitionEdition').each(function (index) {
@@ -754,7 +771,7 @@ var $exeDevice = {
     validateAlt: function () {
         $exeDevice.accesibilityIsOk = true;
 
-        const clear = $exeDevice.removeTags;
+        const clear = $exeDevicesEdition.iDevice.common.removeTags;
         let words = [],
             alts = [],
             urls = [];
@@ -824,10 +841,6 @@ var $exeDevice = {
             html += linkAudio;
         });
         return html;
-    },
-
-    removeTags: function (str) {
-        return $('<div></div>').html(str).text();
     },
 
     startContains: function (letter, word, type) {
@@ -949,7 +962,7 @@ var $exeDevice = {
     },
 
     validateData: function () {
-        const clear = $exeDevice.removeTags,
+        const clear = $exeDevicesEdition.iDevice.common.removeTags,
             msgs = $exeDevice.msgs,
             instructions = tinymce.editors[0].getContent(),
             textAfter = tinymce.editors[1].getContent(),
@@ -979,9 +992,17 @@ var $exeDevice = {
 
         let words = [],
             zr = true;
+        // Reading a field decodes it. The game compares and shows the word as
+        // text, and escapes it where it writes it as HTML, so it is kept as
+        // read. It shows the definition as HTML: what the reading leaves is
+        // written as text, so a tag written as entities, typed or imported,
+        // shows as written. A "<" that opens no tag, as in "a<b" or in a
+        // formula, is read as text.
+        const { escapeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
+        const read = text => clear(protectImportedLatex(text));
 
         $('.roscoWordEdition').each(function () {
-            const word = clear($(this).val().trim());
+            const word = read($(this).val().trim());
             words.push(word);
             if (word.length > 0) zr = false;
         });
@@ -993,7 +1014,7 @@ var $exeDevice = {
 
         const definitions = $('.roscoDefinitionEdition')
             .map(function () {
-                return clear($(this).val());
+                return escapeTags(read($(this).val()));
             })
             .get();
 
@@ -1136,13 +1157,16 @@ var $exeDevice = {
     },
 
     importMoodle: function (xmlString) {
-        const xmlDoc = $.parseXML(xmlString),
-            $xml = $(xmlDoc);
+        const xmlDoc = $exeDevicesEdition.iDevice.common.readImportedXml(xmlString);
+        if (!xmlDoc) return false;
+        const $xml = $(xmlDoc);
         if ($xml.find('GLOSSARY').length > 0) {
             return $exeDevice.importGlosary(xmlString);
         } else if ($xml.find('quiz').length > 0) {
             return $exeDevice.importCuestionaryXML(xmlString);
         }
+        // Well formed, but neither a Moodle quiz nor a glossary.
+        eXe.app.alert(_('Sorry, wrong file format'));
         return false;
     },
 
@@ -1161,6 +1185,12 @@ var $exeDevice = {
         }
 
         const words = [];
+        // Each word keeps its text, the one saving reads back from its
+        // field, so that its letter is one the text holds: the text is
+        // written for the fields only after the letters are chosen. The "<"
+        // of a formula in the question, or of a short answer such as "a<b",
+        // is kept.
+        const { removeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         $quiz.find('question').each(function () {
             const $question = $(this),
                 type = $question.attr('type');
@@ -1186,9 +1216,8 @@ var $exeDevice = {
                 }
             });
             if (word && questionText) {
-                words.push(
-                    `${$exeDevice.removeTags(word)}#${$exeDevice.removeTags(questionText)}`
-                );
+                const text = removeTags(protectImportedLatex(word));
+                words.push({ word: text, text, definition: removeTags(protectImportedLatex(questionText)) });
             }
         });
 
@@ -1198,7 +1227,7 @@ var $exeDevice = {
                 words
             );
             if (swords.length > 0) {
-                $exeDevice.updateImportFields(swords);
+                $exeDevice.updateImportFields(swords, true);
                 //$('.exe-form-tabs li:first-child a').click();
             } else {
                 eXe.app.alert(_('Sorry, wrong file format'));
@@ -1219,14 +1248,15 @@ var $exeDevice = {
         if ($entries.length === 0) return false;
 
         const words = [];
+        // Each entry keeps its text, as a quiz question does, so that the
+        // letter of its word is one the text holds; the "<" of a formula in
+        // the definition, or of a concept such as "a<b", is kept.
+        const { removeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         $entries.find('ENTRY').each(function () {
-            const concept = $(this).find('CONCEPT').text(),
-                definition = $(this)
-                    .find('DEFINITION')
-                    .text()
-                    .replace(/<[^>]*>/g, '');
+            const concept = removeTags(protectImportedLatex($(this).find('CONCEPT').text())),
+                definition = removeTags(protectImportedLatex($(this).find('DEFINITION').text()));
             if (concept && definition) {
-                words.push(`${concept}#${definition}`);
+                words.push({ word: concept, text: concept, definition });
             }
         });
 
@@ -1236,7 +1266,7 @@ var $exeDevice = {
                 words
             );
             if (swords.length > 0) {
-                $exeDevice.updateImportFields(swords);
+                $exeDevice.updateImportFields(swords, true);
                 //$('.exe-form-tabs li:first-child a').click();
             } else {
                 eXe.app.alert(_('Sorry, wrong file format'));
@@ -1247,38 +1277,23 @@ var $exeDevice = {
     },
 
     importGame: function (content, filetype) {
-        const game =
-            $exeDevices.iDevice.gamification.helpers.isJsonString(content);
-
-        if (content && content.includes('\u0000')) {
+        if (!content) {
+            eXe.app.alert($exeDevice.msgs.msgSelectFile);
+            return;
+        } else if (content.includes('\u0000')) {
             eXe.app.alert(_('Sorry, wrong file format'));
             return;
-        } else if (!game && content) {
-            if (filetype.match('text/plain')) {
-                $exeDevice.importText(content);
-            } else if (
-                filetype.match('application/xml') ||
-                filetype.match('text/xml')
-            ) {
-                $exeDevice.importMoodle(content);
-            } else {
-                eXe.app.alert(_('Sorry, wrong file format'));
-            }
-            return;
-        } else if (!game || typeof game.typeGame === 'undefined') {
-            eXe.app.alert($exeDevice.msgs.msgSelectFile);
-            return;
-        } else if (game.typeGame !== 'Rosco') {
-            eXe.app.alert($exeDevice.msgs.msgSelectFile);
-            return;
         }
-
-        game.id = $exeDevice.getIdeviceID();
-        $exeDevice.updateFieldGame(game);
-        tinymce.editors[0].setContent(game.instructions);
-        const tAfter = game.textAfter || '';
-        tinymce.editors[1].setContent(unescape(tAfter));
-        //$('.exe-form-tabs li:first-child a').click();
+        if (filetype.match('text/plain')) {
+            $exeDevice.importText(content);
+        } else if (
+            filetype.match('application/xml') ||
+            filetype.match('text/xml')
+        ) {
+            $exeDevice.importMoodle(content);
+        } else {
+            eXe.app.alert(_('Sorry, wrong file format'));
+        }
     },
 
     addEvents: function () {
@@ -1616,7 +1631,6 @@ var $exeDevice = {
                     !file.type ||
                     !(
                         file.type.match('text/plain') ||
-                        file.type.match('application/json') ||
                         file.type.match('application/xml') ||
                         file.type.match('text/xml')
                     )
@@ -1687,11 +1701,19 @@ var $exeDevice = {
         );
     },
 
+    /**
+     * A line for each word, "word#definition", each written by
+     * writeTextFileField so that a "#" in it separates no fields.
+     *
+     * @param {Object[]} words
+     * @returns {string[]}
+     */
     getLinesQuestions: function (words) {
+        const { writeTextFileField } = $exeDevicesEdition.iDevice.common;
         let lineswords = [];
         for (let i = 0; i < words.length; i++) {
             if (words[i].word && words[i].definition) {
-                let word = `${words[i].word}#${words[i].definition}`;
+                let word = `${writeTextFileField(words[i].word)}#${writeTextFileField(words[i].definition)}`;
                 lineswords.push(word);
             }
         }
@@ -1727,115 +1749,89 @@ var $exeDevice = {
         return word.includes('Ñ') ? normalized + 'Ñ' : normalized;
     },
 
-    getImportLetters: function (alphabet_letters, stringArray) {
-        let usedWords = new Set(),
-            result_letters = [],
-            abcs = $exeDevice.rearrangeAlphabet(alphabet_letters);
+    /**
+     * Gives each imported word a letter of the alphabet: the one its line
+     * asks for, its first letter or one it contains. An entry is
+     * { word, definition, type, letter, text }: the word and definition as
+     * their fields get them, the type ('0' starts, '1' contains) and letter
+     * a line may give, and `text`, the word as saving reads it back, which
+     * the letter is chosen from. Entries are objects, not "#"-joined lines,
+     * so a "#" in an imported text does not split it.
+     *
+     * @param {string} alphabet_letters
+     * @param {Object[]} entries
+     * @returns {{letter: string, type: string, word: string, definition: string}[]} sorted by letter
+     */
+    getImportLetters: function (alphabet_letters, entries) {
+        const usedWords = new Set(),
+            result = [];
+        let abcs = $exeDevice.rearrangeAlphabet(alphabet_letters);
+        const words = entries.filter((entry) => entry.text);
+        const take = (letter, type, entry) => {
+            result.push({ letter, type, word: entry.word, definition: entry.definition });
+            usedWords.add(entry.text);
+            abcs = abcs.replace(letter, '');
+        };
+        const sorted = () =>
+            result.sort((a, b) => (a.letter < b.letter ? -1 : a.letter > b.letter ? 1 : 0));
 
-        stringArray.forEach((stringItem) => {
-            let [sword, sdefinition, sstatus = '-1', sletter = ''] =
-                stringItem.split('#');
+        words.forEach((entry) => {
+            const { text, definition, type = '-1' } = entry;
+            if (usedWords.has(text) || !definition || type === '-1') return;
 
-            if (usedWords.has(sword) || !sdefinition || sstatus === '-1')
-                return;
-
-            if (sstatus === '0') {
-                sletter = $exeDevice.normaliceLetter(sword[0]).toUpperCase();
-                if (abcs.includes(sletter)) {
-                    result_letters.push(`${sletter}#0#${sword}#${sdefinition}`);
-                    usedWords.add(sword);
-                    abcs = abcs.replace(sletter, '');
+            if (type === '0') {
+                const letter = $exeDevice.normaliceLetter(text[0]).toUpperCase();
+                if (abcs.includes(letter)) take(letter, '0', entry);
+            } else if (type === '1' && entry.letter) {
+                const letter = $exeDevice.normaliceLetter(entry.letter).toUpperCase();
+                if (abcs.includes(letter) && text.slice(1).toUpperCase().includes(letter)) {
+                    take(letter, '1', entry);
                 }
-            } else if (sstatus === '1' && stringItem.split('#').length === 4) {
-                sletter = $exeDevice.normaliceLetter(sletter).toUpperCase();
-                if (
-                    abcs.includes(sletter) &&
-                    sword.slice(1).toUpperCase().includes(sletter)
-                ) {
-                    result_letters.push(`${sletter}#1#${sword}#${sdefinition}`);
-                    usedWords.add(sword);
-                    abcs = abcs.replace(sletter, '');
-                }
-            } else if (sstatus === '1') {
-                for (let i = 1; i < sword.length; i++) {
-                    sletter = $exeDevice
-                        .normaliceLetter(sword[i])
-                        .toUpperCase();
-                    if (abcs.includes(sletter)) {
-                        result_letters.push(
-                            `${sletter}#1#${sword}#${sdefinition}`
-                        );
-                        usedWords.add(sword);
-                        abcs = abcs.replace(sletter, '');
+            } else if (type === '1') {
+                for (let i = 1; i < text.length; i++) {
+                    const letter = $exeDevice.normaliceLetter(text[i]).toUpperCase();
+                    if (abcs.includes(letter)) {
+                        take(letter, '1', entry);
                         break;
                     }
                 }
             }
         });
 
-        if (abcs.trim().length === 0) return result_letters.sort();
+        if (abcs.trim().length === 0) return sorted();
 
-        abcs.split('').forEach((sletter) => {
-            let swordFind = stringArray.find((cadena) => {
-                let [sword] = cadena.split('#');
-                let nomaliceleter = $exeDevice
-                    .normaliceLetter(sword[0])
-                    .toUpperCase();
-                return nomaliceleter === sletter && !usedWords.has(sword);
-            });
-            if (swordFind) {
-                let [sword, sdefinition] = swordFind.split('#');
-                result_letters.push(`${sletter}#0#${sword}#${sdefinition}`);
-                abcs = abcs.replace(sletter, '');
-                usedWords.add(sword);
-            }
+        abcs.split('').forEach((letter) => {
+            const entry = words.find(
+                ({ text }) =>
+                    $exeDevice.normaliceLetter(text[0]).toUpperCase() === letter && !usedWords.has(text)
+            );
+            if (entry) take(letter, '0', entry);
         });
 
-        if (abcs.trim().length === 0) return result_letters.sort();
+        if (abcs.trim().length === 0) return sorted();
 
-        abcs.split('').forEach((sletter) => {
-            let swordFind = stringArray.find((cadena) => {
-                let [sword] = cadena.split('#');
-                return (
-                    sword.length > 1 &&
-                    $exeDevice
-                        .normaliceWord(sword.slice(1))
-                        .includes(sletter) &&
-                    !usedWords.has(sword)
-                );
-            });
-            if (swordFind) {
-                let [sword, sdefinition] = swordFind.split('#');
-                result_letters.push(`${sletter}#1#${sword}#${sdefinition}`);
-                usedWords.add(sword);
-            }
+        abcs.split('').forEach((letter) => {
+            const entry = words.find(
+                ({ text }) =>
+                    text.length > 1 &&
+                    $exeDevice.normaliceWord(text.slice(1)).includes(letter) &&
+                    !usedWords.has(text)
+            );
+            if (entry) take(letter, '1', entry);
         });
 
-        return result_letters.sort();
+        return sorted();
     },
 
     importText: function (content) {
-        const lines = content.split('\n'),
-            lineFormat = /^([^#]+)#([^#]+)(#(0|1)(#[A-Za-zÑñ])?)?$/,
-            words = lines.filter((line) => lineFormat.test(line.trim()));
-
-        if (words.length > 0) {
-            const swords = $exeDevice.getImportLetters(
-                $exeDevice.letters,
-                words
-            );
-            if (swords.length > 0) {
-                $exeDevice.updateImportFields(swords);
-                //$('.exe-form-tabs li:first-child a').click();
-            } else {
-                eXe.app.alert(_('Sorry, wrong file format'));
-            }
-        } else {
-            eXe.app.alert(_('Sorry, wrong file format'));
-        }
+        $exeDevice.insertWords(content.split('\n'));
     },
 
-    updateImportFields: function (wordsArray) {
+    // The fields are HTML source, which saving reads as text: a word and
+    // definition given as text are written for them. Each entry is one that
+    // getImportLetters returns.
+    updateImportFields: function (wordsArray, asText = false) {
+        const write = asText ? $exeDevicesEdition.iDevice.common.escapeTags : (text) => text;
         const resetFields = () => {
             $(
                 '.roscoDefinitionEdition, .roscoWordEdition, .roscoURLAudioEdition, .roscoURLImageEdition'
@@ -1859,14 +1855,12 @@ var $exeDevice = {
                     .eq(0)
                     .text()
                     .toUpperCase(),
-                wordData = wordsArray.find(
-                    (word) => word.split('#')[0].toUpperCase() === letter
-                );
+                wordData = wordsArray.find((entry) => entry.letter === letter);
 
             if (wordData) {
-                const [, wordType, word, definition] = wordData.split('#');
-                $this.find('.roscoDefinitionEdition').eq(0).val(definition);
-                $this.find('.roscoWordEdition').eq(0).val(word);
+                const { type: wordType, word, definition } = wordData;
+                $this.find('.roscoDefinitionEdition').eq(0).val(write(definition));
+                $this.find('.roscoWordEdition').eq(0).val(write(word));
                 $this
                     .find('h3.roscoLetterEdition')
                     .eq(0)
@@ -1909,17 +1903,5 @@ var $exeDevice = {
             $exeDevice.playerAudio.pause();
             $exeDevice.playerAudio.currentTime = 0;
         }
-    },
-    exportGame: function () {
-        const dataGame = this.validateData();
-        if (!dataGame) return false;
-
-        const blob = new Blob([JSON.stringify(dataGame)], {
-            type: 'text/plain',
-        });
-        return $exeDevicesEdition.iDevice.gamification.share.downloadBlob(
-            blob,
-            _('Activity') + '-Rosco.json'
-        );
     },
 };

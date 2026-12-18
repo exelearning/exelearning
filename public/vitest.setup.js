@@ -13,6 +13,7 @@ import { vi, expect, afterEach, describe, it, beforeEach, beforeAll, afterAll } 
 import { readFileSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { createRequire } from 'module';
 import EditionLifecycle, {
   setActiveEditionLifecycle,
 } from './app/workarea/project/idevices/content/editionLifecycle.js';
@@ -1335,7 +1336,24 @@ const mockGamificationMath = {
   }),
   hasLatex: vi.fn((text) => text && (text.includes('\\(') || text.includes('$$'))),
   updateLatex: vi.fn(() => {}),
+  ...readCommonMathMethods(),
 };
+
+/**
+ * escapeHtmlButKeepRenderedMath and isRenderedMath, read from common.js rather
+ * than copied: they decide which markup an export writes raw, and the iDevice
+ * tests have to check the real decision. If they move, this throws.
+ */
+function readCommonMathMethods() {
+  const source = readFileSync(join(__vitest_setup_dirname, 'app/common/common.js'), 'utf8');
+  const start = source.indexOf('escapeHtmlButKeepRenderedMath: function (str) {');
+  const end = source.indexOf('updateLatex: function (target, opts) {', start);
+  if (start === -1 || end === -1) {
+    throw new Error('vitest.setup: escapeHtmlButKeepRenderedMath and isRenderedMath not found in common.js');
+  }
+  // eslint-disable-next-line no-new-func
+  return new Function(`return { ${source.slice(start, end)} };`)();
+}
 
 const mockGamificationObservers = {
   debounce: vi.fn((func, wait) => func),
@@ -1401,8 +1419,42 @@ global.$exeDevices = {
   },
 };
 
+/**
+ * Imported-text helpers of common_edition.js, the real ones rather than copies:
+ * the iDevices strip, escape and sanitize imported text through them when they
+ * import, validate or save, and their tests have to check what the real ones
+ * leave. The file is loaded as common_edition.test.js loads it, so whatever its
+ * code holds (a "{" in a string or a regular expression included), and only
+ * these helpers go into the mock. If one is no longer there, this throws.
+ */
+function readCommonEditionTextMethods() {
+  const { common } = createRequire(import.meta.url)('./app/common/common_edition.js').iDevice;
+  const names = [
+    'removeTags',
+    'escapeTags',
+    'protectImportedLatex',
+    'sanitizeImportedHtml',
+    'readImportedXml',
+    'writeTextFileField',
+    'readTextFileField',
+    'readCardTextFileField',
+  ];
+  return Object.fromEntries(
+    names.map(name => {
+      if (typeof common[name] !== 'function') {
+        throw new Error(`vitest.setup: ${name} not found in app/common/common_edition.js`);
+      }
+      return [name, common[name]];
+    })
+  );
+}
+
+/** $exeDevicesEdition.iDevice.common of public/app/common/common_edition.js. */
+const mockIdeviceCommon = readCommonEditionTextMethods();
+
 global.$exeDevicesEdition = {
   iDevice: {
+    common: mockIdeviceCommon,
     // Wires the form's tab strip. Every iDevice with more than one tab calls
     // it from createForm, so a stub has to exist for those forms to render.
     tabs: {

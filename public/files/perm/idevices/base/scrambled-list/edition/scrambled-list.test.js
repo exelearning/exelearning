@@ -68,6 +68,23 @@ describe('scrambled-list iDevice', () => {
     it('exists as a function', () => {
       expect(typeof $exeDevice.addQuestions).toBe('function');
     });
+
+    it('sets imported elements as the values of the fields, not as markup', () => {
+      document.body.innerHTML = '<div id="sortableListFormList"><ol></ol></div>';
+      const imported = [
+        'First" autofocus onfocus="window.ran = true',
+        'Second"><img src="x" onerror="window.ran = true">',
+        'Third',
+      ];
+
+      $exeDevice.addQuestions(imported);
+
+      const fields = document.querySelectorAll('#sortableListFormList input');
+      expect(fields).toHaveLength($exeDevice.items_no);
+      expect(Array.from(fields, (field) => field.value).slice(0, 3)).toEqual(imported);
+      expect(fields[0].hasAttribute('onfocus')).toBe(false);
+      expect(document.querySelector('#sortableListFormList img')).toBeNull();
+    });
   });
 
   describe('normalizeOptions', () => {
@@ -161,6 +178,83 @@ describe('scrambled-list iDevice', () => {
       } finally {
         global.$exeDevicesEdition = previousEdition;
       }
+    });
+  });
+
+  // Saving can come before TinyMCE has rendered the instructions editor.
+  describe('save before the rich-text editors are ready', () => {
+    let previousEdition;
+
+    beforeEach(() => {
+      previousEdition = global.$exeDevicesEdition;
+      global.$exeDevicesEdition = {
+        ...previousEdition,
+        iDevice: {
+          ...previousEdition.iDevice,
+          gamification: {
+            ...previousEdition.iDevice.gamification,
+            progressBar: { getValues: vi.fn(() => ({ evaluation: false, evaluationID: '' })) },
+            passScore: { getValues: vi.fn(() => ({ passScoreMode: 'global', passScoreCustom: 5 })) },
+            scorm: { getValues: vi.fn(() => ({ isScorm: 0, textButtonScorm: '', repeatActivity: true, weighted: 100 })) },
+          },
+        },
+      };
+      document.body.innerHTML = `
+        <div id="editor">
+          <div id="sortableListFormList"><input value="One"><input value="Two"><input value="Three"></div>
+          <input id="sortableListButtonText" value="Check">
+          <input id="sortableListRightText" value="Right">
+          <input id="sortableListWrongText" value="Wrong">
+          <textarea id="eXeGameInstructions">Order them</textarea>
+          <textarea id="eXeIdeviceTextAfter">After</textarea>
+        </div>`;
+      $exeDevice.ideviceBody = document.getElementById('editor');
+    });
+
+    afterEach(() => {
+      global.$exeDevicesEdition = previousEdition;
+      vi.restoreAllMocks();
+      document.body.innerHTML = '';
+    });
+
+    it('reads the textareas while TinyMCE has not registered the editors', () => {
+      // The instructions used to be saved empty.
+      vi.spyOn(tinyMCE, 'get').mockReturnValue(null);
+
+      expect($exeDevice.save()).toMatchObject({
+        instructions: 'Order them',
+        textAfter: 'After',
+        options: ['One', 'Two', 'Three'],
+      });
+    });
+
+    it('reads the textareas while the editors are registered but not rendered', () => {
+      // An editor not rendered yet has no container: marking it used to throw.
+      vi.spyOn(tinyMCE, 'get').mockReturnValue({
+        initialized: false,
+        getContainer: () => null,
+        getContent: () => {
+          throw new Error('not rendered');
+        },
+      });
+
+      expect($exeDevice.save()).toMatchObject({ instructions: 'Order them', textAfter: 'After' });
+    });
+
+    it('reads a rendered editor and marks its container when it is empty', () => {
+      const containers = {};
+      vi.spyOn(tinyMCE, 'get').mockImplementation(id => {
+        containers[id] = document.createElement('div');
+        return {
+          initialized: true,
+          getContainer: () => containers[id],
+          getContent: () => (id === 'eXeGameInstructions' ? '<p>Order</p>' : ''),
+        };
+      });
+
+      expect($exeDevice.save()).toMatchObject({ instructions: '<p>Order</p>', textAfter: '' });
+      expect(containers.eXeGameInstructions.classList.contains('empty')).toBe(false);
+      expect(containers.eXeIdeviceTextAfter.classList.contains('empty')).toBe(true);
     });
   });
 
@@ -327,5 +421,41 @@ describe('scrambled-list minimum score text', () => {
     device.refreshTranslations();
 
     expect(device.ci18n.msgPassScore).toBe('Minimum score needed to pass this activity: %s');
+  });
+});
+
+describe('scrambled-list text import', () => {
+  const handler = '<img src="x" onerror="window.ran = true">';
+  let device;
+  let added;
+
+  beforeEach(() => {
+    global.$exeDevice = undefined;
+    device = global.loadIdevice(join(__dirname, 'scrambled-list.js'));
+    added = [];
+    vi.spyOn(device, 'addQuestions').mockImplementation(options => added.push(...options));
+  });
+
+  afterEach(() => {
+    delete window.SanitizeHtml;
+  });
+
+  it('rejects a file with a null byte, which is binary, not text', () => {
+    const alert = vi.spyOn(eXe.app, 'alert').mockImplementation(() => {});
+    const importText = vi.spyOn(device, 'importText');
+
+    device.importGame('One#Two\u0000#Three', 'text/plain');
+
+    expect(alert).toHaveBeenCalledWith('Sorry, wrong file format');
+    expect(importText).not.toHaveBeenCalled();
+    alert.mockRestore();
+  });
+
+  it('sanitizes each element of a line, from a file or from Create with AI', () => {
+    window.SanitizeHtml = { sanitizeImportedHtml: vi.fn(html => `sanitized:${html}`) };
+
+    device.insertWords([`H<sub>2</sub>O${handler}#R&D#Third`]);
+
+    expect(added).toEqual([`sanitized:H<sub>2</sub>O${handler}`, 'R&D', 'Third']);
   });
 });

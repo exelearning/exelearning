@@ -363,6 +363,125 @@ describe('word-search iDevice export', () => {
             expect($eXeSopa.instances[instance].counter).toBe(240);
         });
     });
+
+    describe('the list of words', () => {
+        it('keeps a quotation mark of a word inside its value attribute', () => {
+            document.body.innerHTML = '<ul id="sopaWords-0"></ul>';
+
+            window.WordFindGame.append($('#sopaWords-0'), 'a"onclick="x', 'A <b>definition</b>', 0, false, false);
+
+            const input = document.querySelector('#sopaWords-0 input.SSP-Word');
+            expect(input.value).toBe('a"onclick="x');
+            expect(input.getAttributeNames()).toEqual(['class', 'value']);
+            expect(document.querySelector('#sopaWords-0 b').textContent).toBe('definition');
+        });
+
+        // A word is stored as text, as the editor shows it: imported as
+        // "a&amp;lt;b", it is "a&lt;b", six characters.
+        it.each(['a&lt;b', 'a&lt;b&quot;c&amp;d', 'a"b&c', 'AT&T'])(
+            'keeps the stored word %s as text in both list builders',
+            (word) => {
+                document.body.innerHTML = '<ul id="sopaWords-0"><li id="wordAnchor"></li></ul>';
+
+                window.WordFindGame.append($('#sopaWords-0'), word, 'Definition', 0, false, false);
+                window.WordFindGame.insertWordBefore($('#wordAnchor'), word);
+
+                for (const input of document.querySelectorAll('#sopaWords-0 input.SSP-Word')) {
+                    expect(input.value).toBe(word);
+                    expect(input.getAttribute('value')).toBe(word);
+                    expect(input.getAttributeNames()).toEqual(['class', 'value']);
+                }
+                expect(document.querySelectorAll('#sopaWords-0 input.SSP-Word')).toHaveLength(2);
+            },
+        );
+    });
+
+    describe('playing with a quoted word', () => {
+        const words = ['a"b', 'cat'];
+
+        function createGame(instance, list = words) {
+            $('body').append(`<div id="sopaMainContainer-${instance}">
+                <ul id="sopaWords-${instance}"></ul>
+                <div id="sopaPuzzle-${instance}"></div>
+                <span id="sopaPHits-${instance}">0</span>
+                <span id="sopaPScore-${instance}">0</span>
+            </div>`);
+            list.forEach((word, index) => {
+                window.WordFindGame.append($(`#sopaWords-${instance}`), word, word, index, false, false);
+            });
+            $eXeSopa.instances[instance] = {
+                gameOver: false,
+                score: 0,
+                hits: 0,
+                wordsGame: list.map(word => ({ word, audio: '' })),
+                itinerary: { showClue: false },
+                isScorm: 0,
+            };
+            return new window.WordFindGame(`#sopaPuzzle-${instance}`, { instanceId: instance });
+        }
+
+        beforeEach(() => {
+            // Fix the grid so mouse selection tests the runtime's word handling,
+            // independently of the randomized puzzle placement.
+            vi.spyOn(window.wordfind, 'newPuzzleLax').mockImplementation(() => [
+                ['a', '"', 'b'],
+                ['c', 'a', 't'],
+            ]);
+            vi.spyOn($eXeSopa, 'getMessageAnswer').mockReturnValue('Found');
+            vi.spyOn($eXeSopa, 'showMessage').mockImplementation(() => {});
+            vi.spyOn($eXeSopa, 'saveEvaluation').mockImplementation(() => {});
+            vi.spyOn($eXeSopa, 'gameOver').mockImplementation(() => {});
+        });
+
+        it('solves quoted and ordinary words in only the requested instance', () => {
+            const game = createGame(0);
+            createGame(1);
+
+            game.solve();
+
+            expect($('#sopaWords-0 .SPP-WordFound').toArray().map(input => input.value)).toEqual(words);
+            expect($('#sopaPuzzle-0 .solved')).toHaveLength(6);
+            expect($('#sopaWords-1 .SPP-WordFound')).toHaveLength(0);
+            expect($('#sopaPuzzle-1 .solved')).toHaveLength(0);
+        });
+
+        it('solves a word written with capitals, which the puzzle finds in lower case', () => {
+            const game = createGame(0, ['a"b', 'Cat']);
+
+            game.solve();
+
+            expect($('#sopaWords-0 .SPP-WordFound').toArray().map(input => input.value)).toEqual(['a"b', 'Cat']);
+        });
+
+        it('scores a selected quoted word, then an ordinary word, without touching another instance', () => {
+            createGame(0);
+            createGame(1);
+            const selectRow = row => {
+                const cells = $(`#sopaPuzzle-0 .SPP-PuzzleSquare[y="${row}"]`);
+                cells.eq(0).trigger('mousedown');
+                cells.eq(1).trigger('mouseenter');
+                cells.eq(2).trigger('mouseenter').trigger('mouseup');
+            };
+
+            selectRow(0);
+
+            expect($eXeSopa.instances[0]).toMatchObject({ hits: 1, score: 5 });
+            expect($('#sopaPHits-0').text()).toBe('1');
+            expect($('#sopaPScore-0').text()).toBe('5');
+            expect($('#sopaWords-0 .SPP-WordFound').val()).toBe('a"b');
+            expect($('#sopaWords-0 .SPP-WordFound')).toHaveLength(1);
+            expect($eXeSopa.gameOver).not.toHaveBeenCalled();
+
+            selectRow(1);
+
+            expect($eXeSopa.instances[0]).toMatchObject({ hits: 2, score: 10 });
+            expect($('#sopaWords-0 .SPP-WordFound')).toHaveLength(2);
+            expect($eXeSopa.saveEvaluation).toHaveBeenCalledTimes(2);
+            expect($eXeSopa.gameOver).toHaveBeenCalledWith(0, 0);
+            expect($eXeSopa.instances[1]).toMatchObject({ hits: 0, score: 0 });
+            expect($('#sopaWords-1 .SPP-WordFound')).toHaveLength(0);
+        });
+    });
 });
 
 describe('word-search minimum score notice', () => {
