@@ -11,7 +11,51 @@ permissions:
   contents: read
 
 jobs:
+  # ---- Build the user manuals (doc/manual/<lang>/) ----
+  # Own job: `bun install` runs third-party lifecycle scripts, so it gets no
+  # secrets, a read-only token and no persisted credentials. Exported with the
+  # exporter of this checkout (the release tag on a release), so the web manual
+  # and the files attached to the release by manual.yml come from the same
+  # source revision.
+  build-manual:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Build user manuals
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          bun install
+          bun run build:all
+          if [ -n "${RELEASE_TAG:-}" ]; then export APP_VERSION="$RELEASE_TAG"; fi
+          bun run scripts/build-manual.ts
+          cp dist/manual/*.elpx dist/manual/site/
+
+      - name: Upload user manuals
+        uses: actions/upload-artifact@v7
+        with:
+          name: user-manual-site
+          path: dist/manual/site
+          if-no-files-found: error
+          retention-days: 1
+
   build-and-deploy:
+    # A failed manual build must not block the docs and APT/RPM publication:
+    # wait for it, then publish without /manual/ if it did not succeed.
+    needs: build-manual
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -57,6 +101,16 @@ jobs:
       # embedded website directly to preserve the authored theme and images.
       - name: Publish unified Spanish plugin manual
         run: python -m zipfile -e doc/plugins/manual.es.elpx site-docs/plugins/manual-es
+
+      # ---- User manuals, built by the build-manual job ----
+      # Published at /manual/<lang>/, with the editable project at the stable
+      # URL /manual/exelearning-manual-<lang>.elpx.
+      - name: Add user manuals
+        if: needs.build-manual.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: user-manual-site
+          path: site-docs/manual
 
       # ---- Tools for repo metadata ----
       - name: Install repo tools

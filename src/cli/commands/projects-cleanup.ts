@@ -229,7 +229,7 @@ ${colors.cyan('Options:')}
 
 ${colors.cyan('Behavior:')}
   - Deletes projects with saved_once=0 older than --unsaved-age hours
-  - Deletes projects owned by guest users (guest_*@guest.local) older than --guest-age days
+  - Deletes projects owned by guest users (ROLE_GUEST) older than --guest-age days
   - Removes associated assets, Yjs documents, and collaborator records
   - Cleans up asset files from disk
 
