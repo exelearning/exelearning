@@ -6,9 +6,17 @@ Thank you for considering contributing to eXeLearning! This page explains how to
 
 - Report bugs and suggest features via GitHub Issues.
 - Improve documentation and examples.
-- Fix bugs and implement small enhancements.
+- Fix bugs and implement approved enhancements.
 
-> New to the codebase? Start with docs or small issues labeled “good first issue”.
+> New to the codebase? Start with bug fixes or issues labeled `good first issue`.
+
+## External contributions
+
+External contributions are welcome. Pull requests may be submitted without prior approval only for focused fixes to existing bugs or issues labeled `good first issue`, within their defined scope. The `good first issue` label indicates that the task has already been defined and approved by the maintainers, so contributors can start implementing it without seeking further approval.
+
+New features, enhancements, refactoring, architectural changes, public API changes, and new dependencies must first be proposed in an issue, discussed with the maintainers, and explicitly approved before implementation. An open issue is not approval.
+
+Keep pull requests within the agreed scope and avoid unrelated changes. Maintainers may close pull requests that do not comply with this policy without detailed technical review. Approval of a proposal does not guarantee that its implementation will be merged. Existing contribution, testing and security requirements still apply.
 
 ## Generative AI and First-Time Contributors
 
@@ -45,7 +53,7 @@ Details: [development/version-control.md](version-control.md)
 
 ## Architecture Decisions & Change Documents
 
-Significant technical work is documented before or alongside the code.
+Significant technical work is discussed and approved before implementation, as described above; design documents are prepared before or alongside the code.
 
 **Start from the change's GitHub number.** That is its tracking issue if it has
 one, and otherwise its pull request — GitHub numbers issues and pull requests from
