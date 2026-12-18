@@ -904,14 +904,21 @@ export function generateStaticHtml(bundleData: object): string {
  * Generate PWA manifest.json (pure function, testable)
  * Creates a complete manifest for installable PWA
  *
- * @param version - The build version string
- * @param hash - The build hash string
+ * The manifest must describe the same application in every release, or an
+ * installed PWA never receives it (#2858):
+ * - There is no `id` member, so the identity defaults to the resolved
+ *   `start_url`. That is stable across releases and unique per deployment
+ *   path. A relative `id` would resolve against the origin instead, which the
+ *   build cannot make unique because it does not know where it is deployed.
+ * - `name` carries no version. Browsers hold a name change until the user
+ *   approves it, so a versioned name stays frozen at the installed version.
+ *
  * @returns JSON string of the manifest
  */
-export function generatePwaManifestContent(version: string, hash: string): string {
+export function generatePwaManifestContent(): string {
     return JSON.stringify(
         {
-            name: `eXeLearning Editor (${version})`,
+            name: 'eXeLearning Editor',
             short_name: 'eXeLearning',
             description: 'Create interactive educational content offline. Open source authoring tool for educators.',
             start_url: './index.html',
@@ -966,7 +973,6 @@ export function generatePwaManifestContent(version: string, hash: string): strin
             launch_handler: {
                 client_mode: 'navigate-existing',
             },
-            id: `exelearning-${version}-${hash}`,
         },
         null,
         2,
@@ -974,10 +980,10 @@ export function generatePwaManifestContent(version: string, hash: string): strin
 }
 
 /**
- * Generate PWA manifest.json using current build version and hash
+ * Generate PWA manifest.json for the current build
  */
 export function generatePwaManifest(): string {
-    return generatePwaManifestContent(buildVersion, buildHash);
+    return generatePwaManifestContent();
 }
 
 /**

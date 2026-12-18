@@ -676,18 +676,20 @@ describe('buildApiParameters', () => {
 
 describe('generatePwaManifestContent', () => {
     it('should return valid JSON', () => {
-        const result = generatePwaManifestContent('v1.0.0', 'abc123');
+        const result = generatePwaManifestContent();
         expect(() => JSON.parse(result)).not.toThrow();
     });
 
-    it('should include version in name', () => {
-        const result = generatePwaManifestContent('v3.1.0', 'abc123');
-        const parsed = JSON.parse(result);
-        expect(parsed.name).toBe('eXeLearning Editor (v3.1.0)');
+    it('should not put the release version in the app name', () => {
+        // The name is part of the installed app's identity: browsers do not apply a
+        // name change silently, so a versioned name stays frozen at the installed
+        // version (#2858). The version is shown inside the app instead.
+        const parsed = JSON.parse(generatePwaManifestContent());
+        expect(parsed.name).toBe('eXeLearning Editor');
     });
 
     it('should include required PWA fields', () => {
-        const result = generatePwaManifestContent('v1.0.0', 'abc123');
+        const result = generatePwaManifestContent();
         const parsed = JSON.parse(result);
 
         expect(parsed.short_name).toBe('eXeLearning');
@@ -699,7 +701,7 @@ describe('generatePwaManifestContent', () => {
     });
 
     it('should include icons array', () => {
-        const result = generatePwaManifestContent('v1.0.0', 'abc123');
+        const result = generatePwaManifestContent();
         const parsed = JSON.parse(result);
 
         expect(Array.isArray(parsed.icons)).toBe(true);
@@ -710,7 +712,7 @@ describe('generatePwaManifestContent', () => {
     });
 
     it('should include file handlers for .elpx and .elp', () => {
-        const result = generatePwaManifestContent('v1.0.0', 'abc123');
+        const result = generatePwaManifestContent();
         const parsed = JSON.parse(result);
 
         expect(Array.isArray(parsed.file_handlers)).toBe(true);
@@ -721,14 +723,39 @@ describe('generatePwaManifestContent', () => {
         expect(handler.accept['application/x-exelearning']).toContain('.elp');
     });
 
-    it('should include unique id with version and hash', () => {
-        const result = generatePwaManifestContent('v2.0.0', 'xyz789');
-        const parsed = JSON.parse(result);
-        expect(parsed.id).toBe('exelearning-v2.0.0-xyz789');
+    describe('application identity (#2858)', () => {
+        /**
+         * Resolve the identity a browser derives from a manifest, following the
+         * "process the id member" steps of the Web App Manifest spec: the identity
+         * is the start URL unless a same-origin `id` is given, and a relative `id`
+         * is resolved against the start URL's *origin*, not its path.
+         */
+        function resolveAppIdentity(manifest: { id?: unknown; start_url: string }, manifestUrl: string): string {
+            const startUrl = new URL(manifest.start_url, manifestUrl);
+            if (typeof manifest.id !== 'string' || manifest.id === '') return startUrl.href;
+            const id = new URL(manifest.id, startUrl.origin);
+            return id.origin === startUrl.origin ? id.href : startUrl.href;
+        }
+
+        it('identifies the app by its deployed start URL', () => {
+            const manifest = JSON.parse(generatePwaManifestContent());
+            expect(resolveAppIdentity(manifest, 'https://example.org/exe/manifest.json')).toBe(
+                'https://example.org/exe/index.html',
+            );
+        });
+
+        it('keeps two deployments on the same origin apart', () => {
+            // A relative `id` would resolve against the origin and make both
+            // deployments the same app; the build does not know its deployment path.
+            const manifest = JSON.parse(generatePwaManifestContent());
+            expect(resolveAppIdentity(manifest, 'https://example.org/exe/manifest.json')).not.toBe(
+                resolveAppIdentity(manifest, 'https://example.org/staging/manifest.json'),
+            );
+        });
     });
 
     it('should include share target', () => {
-        const result = generatePwaManifestContent('v1.0.0', 'abc123');
+        const result = generatePwaManifestContent();
         const parsed = JSON.parse(result);
 
         expect(parsed.share_target).toBeDefined();
