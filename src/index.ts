@@ -4,7 +4,6 @@
  */
 import { Elysia } from 'elysia';
 import { cors } from '@elysiajs/cors';
-import { staticPlugin } from '@elysiajs/static';
 import { healthRoutes, healthCheckAlias } from './routes/health';
 import { authRoutes } from './routes/auth';
 import { projectRoutes, symfonyCompatProjectRoutes } from './routes/project';
@@ -17,6 +16,7 @@ import { fileManagerRoutes } from './routes/filemanager';
 import { exportRoutes } from './routes/export';
 import { convertRoutes } from './routes/convert';
 import { pagesRoutes } from './routes/pages';
+import { staticFilesPlugin } from './routes/static-files';
 import { configRoutes } from './routes/config';
 import { idevicesRoutes } from './routes/idevices';
 import { gamesRoutes } from './routes/games';
@@ -55,9 +55,8 @@ import { warnIfProviderUrlsMissing } from './utils/platform-jwt';
 import { isRedisEnabled, connectRedis, disconnectRedis } from './redis/client';
 import { initializeCrossInstanceHandler } from './websocket/room-manager';
 import {
-    startScheduler as startCleanupScheduler,
+    applyPersistedConfigAtBoot as applyPersistedCleanupConfigAtBoot,
     stopScheduler as stopCleanupScheduler,
-    getConfigFromEnv as getCleanupConfigFromEnv,
 } from './services/cleanup-scheduler';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -476,13 +475,7 @@ const app = new Elysia()
         });
     })
     // Static files from public directory (served at root, BASE_PATH handled in onRequest)
-    .use(
-        staticPlugin({
-            assets: 'public',
-            prefix: '/',
-            alwaysStatic: false,
-        }),
-    );
+    .use(staticFilesPlugin);
 
 // Get BASE_PATH for route registration and add routes.
 //
@@ -756,8 +749,11 @@ async function bootstrap() {
     app.listen(PORT);
     initWebSocket();
 
-    // 7. Start cleanup scheduler (for unsaved and guest projects)
-    startCleanupScheduler(getCleanupConfigFromEnv());
+    // 7. Start cleanup scheduler (for unsaved and guest projects) from the
+    // effective configuration: /admin settings first, CLEANUP_* env as fallback.
+    // A failed settings read is logged and leaves the cleanup off: the server
+    // is already listening and must keep running.
+    await applyPersistedCleanupConfigAtBoot();
 
     // 7b. Start resource-bound sweepers: reap abandoned chunked uploads and
     // expired upload sessions so neither disk nor memory grows unbounded.
