@@ -2,7 +2,7 @@
  * PageExporter tests (Single Page HTML export)
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'bun:test';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, spyOn } from 'bun:test';
 import { loadIdeviceConfigs, resetIdeviceConfigCache } from '../../../services/idevice-config';
 import { PageExporter } from './PageExporter';
 import { zipSync, unzipSync, strToU8 } from 'fflate';
@@ -1126,5 +1126,301 @@ describe('PageExporter — internal link round-trip (#1927)', () => {
         expect(indexHtml).toContain('href="#page-2--sec"');
         expect(indexHtml).toContain('href="#section-page-1"');
         expect(indexHtml).not.toContain('exe-node:');
+    });
+});
+
+describe('PageExporter — provider failures and optional hooks', () => {
+    let resources: MockResourceProvider;
+    let zip: MockZipProvider;
+    let warnSpy: ReturnType<typeof spyOn>;
+
+    const exporterFor = (pages: ExportPage[] = samplePages, meta: Partial<ExportMetadata> = {}) =>
+        new PageExporter(new MockDocument(meta, pages), resources, new MockAssetProvider(), zip);
+
+    const text = (path: string): string => {
+        const content = zip.files.get(path);
+        if (content === undefined) throw new Error(`Missing ZIP entry: ${path}`);
+        return typeof content === 'string' ? content : new TextDecoder().decode(content);
+    };
+
+    const mermaidPages = (content: string): ExportPage[] => [
+        {
+            id: 'page-mermaid',
+            title: 'Diagrams',
+            parentId: null,
+            order: 0,
+            blocks: [
+                {
+                    id: 'block-mermaid',
+                    name: 'Content',
+                    order: 0,
+                    components: [
+                        { id: 'comp-mermaid', type: 'FreeTextIdevice', order: 0, content, properties: {} },
+                        {
+                            id: 'comp-plain',
+                            type: 'FreeTextIdevice',
+                            order: 1,
+                            content: '<p>No diagram here.</p>',
+                            properties: {},
+                        },
+                    ],
+                },
+            ],
+        },
+    ];
+
+    beforeEach(() => {
+        resources = new MockResourceProvider();
+        zip = new MockZipProvider();
+        warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        warnSpy.mockRestore();
+    });
+
+    describe('Mermaid pre-rendering', () => {
+        it('replaces only the components with Mermaid diagrams by the pre-rendered SVG', async () => {
+            const calls: string[] = [];
+            const exporter = exporterFor(mermaidPages('<pre class="mermaid">graph TD; A-->B</pre>'));
+
+            const result = await exporter.export({
+                preRenderMermaid: async html => {
+                    calls.push(html);
+                    return {
+                        html: '<svg id="rendered-diagram"></svg>',
+                        hasMermaid: true,
+                        mermaidRendered: true,
+                        count: 1,
+                    };
+                },
+            });
+
+            expect(result.success).toBe(true);
+            expect(calls).toEqual(['<pre class="mermaid">graph TD; A-->B</pre>']);
+            const html = text('index.html');
+            expect(html).toContain('<svg id="rendered-diagram"></svg>');
+            expect(html).not.toContain('graph TD; A--&gt;B');
+            expect(html).not.toContain('graph TD; A-->B');
+            expect(html).toContain('No diagram here.');
+        });
+
+        it('detects Mermaid blocks written with single-quoted class attributes', async () => {
+            const exporter = exporterFor(mermaidPages("<div class='mermaid'>graph LR; X-->Y</div>"));
+            let called = 0;
+
+            await exporter.export({
+                preRenderMermaid: async () => {
+                    called++;
+                    return {
+                        html: '<svg id="single-quoted"></svg>',
+                        hasMermaid: true,
+                        mermaidRendered: true,
+                        count: 1,
+                    };
+                },
+            });
+
+            expect(called).toBe(1);
+            expect(text('index.html')).toContain('<svg id="single-quoted"></svg>');
+        });
+
+        it('keeps the original content when the pre-renderer reports nothing was rendered', async () => {
+            const exporter = exporterFor(mermaidPages('<pre class="mermaid">graph TD; Keep-->Me</pre>'));
+
+            const result = await exporter.export({
+                preRenderMermaid: async () => ({
+                    html: '<svg id="must-not-be-used"></svg>',
+                    hasMermaid: true,
+                    mermaidRendered: false,
+                    count: 0,
+                }),
+            });
+
+            expect(result.success).toBe(true);
+            const html = text('index.html');
+            expect(html).not.toContain('must-not-be-used');
+            expect(html).toContain('mermaid');
+            expect(html).toContain('Keep');
+        });
+
+        it('warns and keeps the original diagram when the pre-renderer throws', async () => {
+            const exporter = exporterFor(mermaidPages('<pre class="mermaid">graph TD; Broken-->Diagram</pre>'));
+            const failure = new Error('mermaid crashed');
+
+            const result = await exporter.export({
+                preRenderMermaid: async () => {
+                    throw failure;
+                },
+            });
+
+            expect(result.success).toBe(true);
+            expect(warnSpy).toHaveBeenCalledWith(
+                '[PageExporter] Mermaid pre-render error for component comp-mermaid:',
+                failure,
+            );
+            expect(text('index.html')).toContain('Broken');
+        });
+
+        it('does not call the pre-renderer when no component contains Mermaid markup', async () => {
+            let called = false;
+            const exporter = exporterFor();
+
+            const result = await exporter.export({
+                preRenderMermaid: async html => {
+                    called = true;
+                    return { html, hasMermaid: false, mermaidRendered: false, count: 0 };
+                },
+            });
+
+            expect(result.success).toBe(true);
+            expect(called).toBe(false);
+        });
+    });
+
+    describe('resource provider failures', () => {
+        it('fails the export with a clear error when content/css/base.css is missing', async () => {
+            resources.fetchContentCss = async () => new Map();
+
+            const result = await exporterFor().export();
+
+            expect(result).toEqual({ success: false, error: 'Failed to fetch content/css/base.css' });
+            expect(zip.files.has('content/css/base.css')).toBe(false);
+        });
+
+        it('reports the message of an Error thrown by a provider', async () => {
+            resources.fetchContentCss = async () => {
+                throw new Error('content css unavailable');
+            };
+
+            const result = await exporterFor().export();
+
+            expect(result.success).toBe(false);
+            expect(result.error).toBe('content css unavailable');
+            expect(result.data).toBeUndefined();
+        });
+
+        it('stringifies a non-Error value thrown by a provider', async () => {
+            resources.fetchContentCss = async () => {
+                throw 'disk offline';
+            };
+
+            const result = await exporterFor().export();
+
+            expect(result).toEqual({ success: false, error: 'disk offline' });
+        });
+
+        it('still exports when the base libraries cannot be fetched', async () => {
+            resources.fetchBaseLibraries = async () => {
+                throw new Error('libs missing');
+            };
+
+            const result = await exporterFor().export();
+
+            expect(result.success).toBe(true);
+            expect(zip.files.has('libs/jquery/jquery.min.js')).toBe(false);
+            expect(zip.files.has('index.html')).toBe(true);
+            expect(zip.files.has('libs/common_i18n.js')).toBe(true);
+        });
+
+        it('still exports when the detected libraries cannot be fetched', async () => {
+            resources.fetchLibraryFiles = async () => {
+                throw new Error('library CDN down');
+            };
+
+            const result = await exporterFor().export();
+
+            expect(result.success).toBe(true);
+            expect(zip.files.has('libs/jquery/jquery.min.js')).toBe(true);
+            expect(zip.files.has('index.html')).toBe(true);
+        });
+
+        it('keeps a base library when a detected library has the same path', async () => {
+            resources.fetchLibraryFiles = async () =>
+                new Map([
+                    ['jquery/jquery.min.js', Buffer.from('// detected copy')],
+                    ['extra/extra.js', Buffer.from('// extra')],
+                ]);
+
+            const result = await exporterFor().export();
+
+            expect(result.success).toBe(true);
+            expect(text('libs/jquery/jquery.min.js')).toBe('// jquery');
+            expect(text('libs/extra/extra.js')).toBe('// extra');
+        });
+
+        it('adds each used iDevice resource under idevices/<type>/', async () => {
+            const requested: string[] = [];
+            resources.fetchIdeviceResources = async type => {
+                requested.push(type);
+                return new Map([['style.css', Buffer.from(`/* ${type} */`)]]);
+            };
+
+            const result = await exporterFor().export();
+
+            expect(result.success).toBe(true);
+            expect(requested).toEqual(['FreeTextIdevice']);
+            expect(text('idevices/FreeTextIdevice/style.css')).toBe('/* FreeTextIdevice */');
+        });
+
+        it('skips an iDevice whose resources cannot be fetched and keeps the others', async () => {
+            const pages: ExportPage[] = [
+                {
+                    ...samplePages[0],
+                    blocks: [
+                        {
+                            id: 'block-mixed',
+                            name: 'Content',
+                            order: 0,
+                            components: [
+                                { id: 'c-a', type: 'broken-idevice', order: 0, content: '<p>A</p>', properties: {} },
+                                { id: 'c-b', type: 'working-idevice', order: 1, content: '<p>B</p>', properties: {} },
+                            ],
+                        },
+                    ],
+                },
+            ];
+            resources.fetchIdeviceResources = async type => {
+                if (type === 'broken-idevice') throw new Error('no resources');
+                return new Map([['run.js', Buffer.from('// run')]]);
+            };
+
+            const result = await exporterFor(pages).export();
+
+            expect(result.success).toBe(true);
+            expect(zip.getFilePaths().some(p => p.startsWith('idevices/broken-idevice/'))).toBe(false);
+            expect(text('idevices/working-idevice/run.js')).toBe('// run');
+        });
+
+        it('adds the eXeLearning logo returned by the provider', async () => {
+            resources.fetchExeLogo = async () => new Uint8Array([137, 80, 78, 71]);
+
+            await exporterFor().export();
+
+            expect(zip.files.get('content/img/exe_powered_logo.png')).toEqual(new Uint8Array([137, 80, 78, 71]));
+        });
+    });
+
+    describe('custom filename', () => {
+        it('stores the final single-page HTML in index.html, not in an entry named after the archive', async () => {
+            const result = await exporterFor().export({ filename: 'custom.zip' });
+
+            expect(result.success).toBe(true);
+            expect(result.filename).toBe('custom.zip');
+            expect(zip.files.has('custom.zip')).toBe(false);
+            expect(zip.getFilePaths().filter(p => p.endsWith('.html') || p.endsWith('.zip'))).toEqual(['index.html']);
+        });
+
+        it('renders the single page once and stores that render in index.html', async () => {
+            const exporter = exporterFor();
+            const renderSpy = spyOn(exporter, 'generateSinglePageHtml');
+
+            const result = await exporter.export({ filename: 'custom.zip' });
+
+            expect(result.success).toBe(true);
+            expect(renderSpy).toHaveBeenCalledTimes(1);
+            expect(text('index.html')).toBe(renderSpy.mock.results[0].value as string);
+            expect(text('index.html')).toContain('Introduction');
+        });
     });
 });

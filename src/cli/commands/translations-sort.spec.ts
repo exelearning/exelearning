@@ -1,8 +1,9 @@
 /**
  * Tests for Translations Sort Command
  */
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import * as fs from 'fs-extra';
+import * as os from 'os';
 import * as path from 'path';
 
 // ---------------------------------------------------------------------------
@@ -432,6 +433,385 @@ describe('Translations Sort Command', () => {
             for (const line of lines) {
                 expect(line).toMatch(/^ {6}<trans-unit /);
             }
+        });
+    });
+
+    // -----------------------------------------------------------------------
+    // Execution flow, content preservation and known defects
+    // -----------------------------------------------------------------------
+
+    describe('execution flow', () => {
+        const keysABC = async () => new Set(['Key A', 'Key B', 'Key C']);
+        const esPath = () => path.join(testTranslationsDir, 'messages.es.xlf');
+        const tmpPath = () => path.join(testTranslationsDir, 'messages.tmp.xlf');
+        let logSpy: ReturnType<typeof spyOn>;
+        let warnSpy: ReturnType<typeof spyOn>;
+
+        beforeEach(() => {
+            logSpy = spyOn(console, 'log').mockImplementation(() => {});
+            warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+        });
+
+        afterEach(() => {
+            logSpy.mockRestore();
+            warnSpy.mockRestore();
+        });
+
+        it('should not scan sources or write files when the locale is unknown', async () => {
+            const { execute, configure } = await import('./translations-sort');
+            let extractCalls = 0;
+            configure({
+                extractKeys: async () => {
+                    extractCalls++;
+                    return keysABC();
+                },
+                findUntrustedGenerated: () => [],
+            });
+
+            const result = await execute([], { locale: 'xx-unknown' });
+
+            expect(result.success).toBe(false);
+            expect(result.message).toContain('Available: ');
+            expect(result.message).toContain('es');
+            expect(extractCalls).toBe(0);
+            expect(await fs.readFile(esPath(), 'utf-8')).toBe(esXlfShuffled);
+            expect(await fs.pathExists(tmpPath())).toBe(false);
+        });
+
+        it('should not scan sources when the reference file is missing', async () => {
+            await fs.remove(path.join(testTranslationsDir, 'messages.en.xlf'));
+            const { execute, configure } = await import('./translations-sort');
+            let extractCalls = 0;
+            configure({
+                extractKeys: async () => {
+                    extractCalls++;
+                    return keysABC();
+                },
+                findUntrustedGenerated: () => [],
+            });
+
+            const result = await execute([], { locale: 'es' });
+
+            expect(result.success).toBe(false);
+            expect(result.message).toContain(path.join(testTranslationsDir, 'messages.en.xlf'));
+            expect(extractCalls).toBe(0);
+        });
+
+        it('should leave locale files untouched when messages.en.xlf is out of sync', async () => {
+            const { execute, configure } = await import('./translations-sort');
+            configure({
+                extractKeys: async () => new Set(['Key A', 'Key B', 'Key C', 'Key D', 'Key E']),
+                findUntrustedGenerated: () => [],
+            });
+
+            const result = await execute([], {});
+
+            expect(result.success).toBe(false);
+            expect(result.message).toContain('  + Key D');
+            expect(result.message).toContain('  + Key E');
+            expect(result.message).not.toContain('+ Key A');
+            expect(await fs.readFile(esPath(), 'utf-8')).toBe(esXlfShuffled);
+        });
+
+        it('should treat stale keys in messages.en.xlf as in sync and keep them', async () => {
+            // Sorting never deletes: keys no longer found in the source do not block the sort.
+            const { execute, configure } = await import('./translations-sort');
+            configure({ extractKeys: async () => new Set(['Key A']), findUntrustedGenerated: () => [] });
+
+            const result = await execute([], { locale: 'es' });
+
+            expect(result.success).toBe(true);
+            const sorted = await fs.readFile(esPath(), 'utf-8');
+            expect(sorted).toContain('Clave B');
+            expect(sorted).toContain('Clave C');
+        });
+
+        it('should match XML-escaped resnames against the raw extracted keys', async () => {
+            const escapedUnit = {
+                id: 'id_E',
+                resname: 'Tom &amp; &quot;Jerry&quot;',
+                source: 'Tom &amp; "Jerry"',
+                target: '',
+            };
+            await fs.writeFile(
+                path.join(testTranslationsDir, 'messages.en.xlf'),
+                makeXlf('en', [unitA, escapedUnit, unitB, unitC]),
+            );
+            await fs.writeFile(
+                esPath(),
+                makeXlf('es', [
+                    { ...unitC, target: 'Clave C' },
+                    { ...escapedUnit, target: 'Tom &amp; "Jerry" ES' },
+                    { ...unitA, target: 'Clave A' },
+                    { ...unitB, target: 'Clave B' },
+                ]),
+            );
+            const { execute, configure } = await import('./translations-sort');
+            configure({
+                extractKeys: async () => new Set(['Key A', 'Tom & "Jerry"', 'Key B', 'Key C']),
+                findUntrustedGenerated: () => [],
+            });
+
+            const result = await execute([], { locale: 'es' });
+
+            expect(result.success).toBe(true);
+            const sorted = await fs.readFile(esPath(), 'utf-8');
+            const ids = [...sorted.matchAll(/<trans-unit id="([^"]+)"/g)].map(m => m[1]);
+            expect(ids).toEqual(['id_A', 'id_E', 'id_B', 'id_C']);
+            expect(sorted).toContain('resname="Tom &amp; &quot;Jerry&quot;"');
+            expect(sorted).toContain('<target>Tom &amp; "Jerry" ES</target>');
+        });
+
+        it('should count every sorted locale file and warn about the missing ones', async () => {
+            const { execute, configure } = await import('./translations-sort');
+            configure({ extractKeys: keysABC, findUntrustedGenerated: () => [] });
+
+            const result = await execute([], {});
+
+            // Only en and es exist in the fixture; every other locale is skipped with a warning.
+            expect(result.success).toBe(true);
+            expect(result.message).toContain('Successfully sorted 2 XLF file(s)');
+            const warnings = warnSpy.mock.calls.map((c: unknown[]) => String(c[0])).join('\n');
+            expect(warnings).toContain('skipping: messages.ca.xlf');
+            expect(warnings).not.toContain('messages.es.xlf');
+            expect(await fs.pathExists(tmpPath())).toBe(false);
+        });
+
+        it('should be idempotent when run twice', async () => {
+            const { execute, configure } = await import('./translations-sort');
+            configure({ extractKeys: keysABC, findUntrustedGenerated: () => [] });
+
+            await execute([], { locale: 'es' });
+            const first = await fs.readFile(esPath(), 'utf-8');
+            await execute([], { locale: 'es' });
+            const second = await fs.readFile(esPath(), 'utf-8');
+
+            expect(second).toBe(first);
+        });
+
+        it('should keep the XML prolog and file header outside <body> verbatim', async () => {
+            const { execute, configure } = await import('./translations-sort');
+            configure({ extractKeys: keysABC, findUntrustedGenerated: () => [] });
+
+            await execute([], { locale: 'es' });
+
+            const sorted = await fs.readFile(esPath(), 'utf-8');
+            const header = esXlfShuffled.slice(0, esXlfShuffled.indexOf('<body>'));
+            const footer = esXlfShuffled.slice(esXlfShuffled.indexOf('</body>'));
+            expect(sorted.startsWith(header)).toBe(true);
+            expect(sorted.endsWith(footer)).toBe(true);
+        });
+
+        it('should write an empty <target> for a trans-unit that had none', async () => {
+            const noTarget =
+                `<?xml version="1.0" encoding="utf-8"?>\n<xliff version="1.2">\n  <file target-language="es">\n    <body>\n` +
+                `      <trans-unit id="id_B" resname="Key B">\n        <source>Key B</source>\n      </trans-unit>\n` +
+                `      <trans-unit id="id_A" resname="Key A">\n        <source>Key A</source>\n` +
+                `        <target>Clave A</target>\n      </trans-unit>\n` +
+                `    </body>\n  </file>\n</xliff>`;
+            await fs.writeFile(esPath(), noTarget);
+            const { execute, configure } = await import('./translations-sort');
+            configure({ extractKeys: keysABC, findUntrustedGenerated: () => [] });
+
+            await execute([], { locale: 'es' });
+
+            const sorted = await fs.readFile(esPath(), 'utf-8');
+            expect(sorted.indexOf('id="id_A"')).toBeLessThan(sorted.indexOf('id="id_B"'));
+            expect(sorted).toContain(
+                '      <trans-unit id="id_B" resname="Key B">\n        <source>Key B</source>\n' +
+                    '        <target></target>\n      </trans-unit>',
+            );
+        });
+
+        it('should leave a locale file without trans-units structurally intact', async () => {
+            await fs.writeFile(esPath(), makeXlf('es', []));
+            const { execute, configure } = await import('./translations-sort');
+            configure({ extractKeys: keysABC, findUntrustedGenerated: () => [] });
+
+            const result = await execute([], { locale: 'es' });
+
+            expect(result.success).toBe(true);
+            const sorted = await fs.readFile(esPath(), 'utf-8');
+            expect(sorted).toContain('<body>\n    </body>');
+            expect(sorted).not.toContain('<trans-unit');
+        });
+
+        it('should log progress for scanning and for each sorted file', async () => {
+            const { execute, configure } = await import('./translations-sort');
+            configure({ extractKeys: keysABC, findUntrustedGenerated: () => [] });
+
+            await execute([], { locale: 'es' });
+
+            const logs = logSpy.mock.calls.map((c: unknown[]) => String(c[0])).join('\n');
+            expect(logs).toContain('Found 3 unique translation keys in source');
+            expect(logs).toContain('Sorted: messages.es.xlf');
+        });
+
+        it('should preserve dollar sequences in targets verbatim', async () => {
+            const tricky = 'Pay $$5 or $& or $1';
+            await fs.writeFile(
+                esPath(),
+                makeXlf('es', [
+                    { ...unitB, target: tricky },
+                    { ...unitA, target: 'Clave A' },
+                    { ...unitC, target: 'Clave C' },
+                ]),
+            );
+            const { execute, configure } = await import('./translations-sort');
+            configure({ extractKeys: keysABC, findUntrustedGenerated: () => [] });
+
+            await execute([], { locale: 'es' });
+
+            const sorted = await fs.readFile(esPath(), 'utf-8');
+            expect(sorted).toContain(`<target>${tricky}</target>`);
+            expect(sorted.match(/<trans-unit /g)?.length).toBe(3);
+        });
+
+        it('should not drop a trans-unit that shares a line with <body>', async () => {
+            const sameLine =
+                `<?xml version="1.0" encoding="utf-8"?>\n<xliff version="1.2">\n  <file target-language="es">\n` +
+                `    <body><trans-unit id="id_B" resname="Key B"><source>Key B</source>` +
+                `<target>Clave B</target></trans-unit>\n` +
+                `      <trans-unit id="id_A" resname="Key A">\n        <source>Key A</source>\n` +
+                `        <target>Clave A</target>\n      </trans-unit>\n` +
+                `    </body>\n  </file>\n</xliff>`;
+            await fs.writeFile(esPath(), sameLine);
+            const { execute, configure } = await import('./translations-sort');
+            configure({ extractKeys: keysABC, findUntrustedGenerated: () => [] });
+
+            const result = await execute([], { locale: 'es' });
+
+            const sorted = await fs.readFile(esPath(), 'utf-8');
+            expect(result.success).toBe(true);
+            expect(sorted).toContain('Clave B');
+        });
+
+        it('should refuse to sort and leave the file unchanged when two trans-units share an id', async () => {
+            const duplicated = makeXlf('es', [
+                { ...unitB, target: 'Clave B' },
+                { ...unitA, target: 'Clave A' },
+                { ...unitA, target: 'Clave A otra' },
+            ]);
+            await fs.writeFile(esPath(), duplicated);
+            const { execute, configure } = await import('./translations-sort');
+            configure({ extractKeys: keysABC, findUntrustedGenerated: () => [] });
+
+            const result = await execute([], { locale: 'es' });
+
+            expect(result.success).toBe(false);
+            expect(result.message).toContain('Refusing to sort messages.es.xlf (left unchanged)');
+            expect(result.message).toContain('found 3 trans-unit(s) but only 2 could be parsed');
+            expect(await fs.readFile(esPath(), 'utf-8')).toBe(duplicated);
+            expect(await fs.pathExists(tmpPath())).toBe(false);
+        });
+
+        it('should refuse to sort when a trans-unit has no id', async () => {
+            const original = makeXlf('es', [{ ...unitA, target: 'Clave A' }]).replace(
+                '</trans-unit>',
+                '</trans-unit>\n      <trans-unit resname="Key B">\n        <source>Key B</source>\n      </trans-unit>',
+            );
+            await fs.writeFile(esPath(), original);
+            const { execute, configure } = await import('./translations-sort');
+            configure({ extractKeys: keysABC, findUntrustedGenerated: () => [] });
+
+            const result = await execute([], { locale: 'es' });
+
+            expect(result.success).toBe(false);
+            expect(result.message).toContain('found 2 trans-unit(s) but only 1 could be parsed');
+            expect(await fs.readFile(esPath(), 'utf-8')).toBe(original);
+        });
+
+        it('should leave a locale file without a <body> element untouched', async () => {
+            const noBody = `<?xml version="1.0" encoding="utf-8"?>\n<xliff version="1.2">\n  <file target-language="es"/>\n</xliff>`;
+            await fs.writeFile(esPath(), noBody);
+            const { execute, configure } = await import('./translations-sort');
+            configure({ extractKeys: keysABC, findUntrustedGenerated: () => [] });
+
+            const result = await execute([], { locale: 'es' });
+
+            expect(result.success).toBe(true);
+            expect(await fs.readFile(esPath(), 'utf-8')).toBe(noBody);
+        });
+    });
+
+    // -----------------------------------------------------------------------
+    // Direct execution (import.meta.main) in a child process
+    // -----------------------------------------------------------------------
+
+    describe('direct execution', () => {
+        const scriptPath = path.join(import.meta.dir, 'translations-sort.ts');
+        let cliDir: string;
+
+        beforeEach(async () => {
+            // A fresh cwd with no source tree: extraction finds no keys, and nothing
+            // under the repository's real translations/ directory is read or written.
+            cliDir = await fs.mkdtemp(path.join(os.tmpdir(), 'translations-sort-cli-'));
+            await fs.ensureDir(path.join(cliDir, 'translations'));
+        });
+
+        afterEach(async () => {
+            await fs.remove(cliDir);
+        });
+
+        function runScript(...args: string[]): { exitCode: number; output: string } {
+            const proc = Bun.spawnSync([process.execPath, scriptPath, ...args], {
+                cwd: cliDir,
+                env: { ...process.env, NO_COLOR: '1' },
+                stdout: 'pipe',
+                stderr: 'pipe',
+            });
+            return { exitCode: proc.exitCode, output: proc.stdout.toString() + proc.stderr.toString() };
+        }
+
+        it('should print help and exit 0 with --help', () => {
+            const { exitCode, output } = runScript('--help');
+
+            expect(exitCode).toBe(0);
+            expect(output).toContain('translations:sort');
+            expect(output).toContain('--locale <code>');
+        });
+
+        it('should exit 1 and report an unknown locale', () => {
+            const { exitCode, output } = runScript('--locale=zz');
+
+            expect(exitCode).toBe(1);
+            expect(output).toContain('Unknown locale: zz');
+        });
+
+        it('should sort the files of its working directory and exit 0', async () => {
+            await fs.writeFile(path.join(cliDir, 'translations', 'messages.en.xlf'), enXlfContent);
+            await fs.writeFile(path.join(cliDir, 'translations', 'messages.es.xlf'), esXlfShuffled);
+
+            const { exitCode, output } = runScript('--locale=es');
+
+            expect(exitCode).toBe(0);
+            expect(output).toContain('Successfully sorted messages.es.xlf');
+            const sorted = await fs.readFile(path.join(cliDir, 'translations', 'messages.es.xlf'), 'utf-8');
+            expect(sorted.indexOf('id="id_A"')).toBeLessThan(sorted.indexOf('id="id_B"'));
+            expect(await fs.pathExists(path.join(cliDir, 'translations', 'messages.tmp.xlf'))).toBe(false);
+        });
+
+        it('should exit 1 when the source has strings missing from messages.en.xlf', async () => {
+            await fs.writeFile(path.join(cliDir, 'translations', 'messages.en.xlf'), enXlfContent);
+            await fs.ensureDir(path.join(cliDir, 'src'));
+            await fs.writeFile(path.join(cliDir, 'src', 'feature.ts'), "export const label = _('Brand new key');\n");
+
+            const { exitCode, output } = runScript();
+
+            expect(exitCode).toBe(1);
+            expect(output).toContain('not in sync');
+            expect(output).toContain('+ Brand new key');
+        });
+
+        it('should exit 1 with the error message when execution throws', async () => {
+            // A directory where the reference file should be passes the existence check
+            // but makes the read throw EISDIR, exercising the rejection handler.
+            await fs.ensureDir(path.join(cliDir, 'translations', 'messages.en.xlf'));
+
+            const { exitCode, output } = runScript();
+
+            expect(exitCode).toBe(1);
+            expect(output).toContain('EISDIR');
         });
     });
 });

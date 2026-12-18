@@ -2,7 +2,7 @@
  * BaseExporter tests
  */
 
-import { describe, it, expect, beforeEach } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import { BaseExporter, fetchNavLabels, resolveMaterialIconDataUris } from './BaseExporter';
 import type {
     ExportDocument,
@@ -15,6 +15,7 @@ import type {
     ExportAsset,
     ExportComponent,
     ExportResult,
+    ExportOptions,
 } from '../interfaces';
 
 // Mock document adapter
@@ -2228,5 +2229,698 @@ describe('fetchNavLabels', () => {
     it('leaves the license out when the project has none', async () => {
         const labels = await fetchNavLabels(new MockResourceProvider(), 'en', '');
         expect(labels.license).toBe('');
+    });
+});
+
+describe('BaseExporter coverage of edge cases', () => {
+    type DebugGlobal = {
+        window?: unknown;
+        eXeLearning?: unknown;
+    };
+
+    class EdgeCaseExporter extends TestExporter {
+        testNeedsElpxDownloadSupport(pages: ExportPage[]): boolean {
+            return this.needsElpxDownloadSupport(pages);
+        }
+
+        testGenerateI18nContent(language: string): Promise<string> {
+            return this.generateI18nContent(language);
+        }
+
+        testResolveMaterialIconDataUris(pages: ExportPage[]) {
+            return this.resolveMaterialIconDataUris(pages);
+        }
+
+        testAddPrefixedFiles(
+            files: Map<string, Uint8Array>,
+            prefix: string,
+            addFile: (path: string, content: Uint8Array) => void,
+            hasFile?: (path: string) => boolean,
+        ): void {
+            this.addPrefixedFiles(files, prefix, addFile, hasFile);
+        }
+
+        testGetManifestIdentifier(): string {
+            return this.getManifestIdentifier();
+        }
+
+        testGetBareProjectIdentifier(): string {
+            return this.getBareProjectIdentifier();
+        }
+
+        testGetRequiredLibraryFilesForPages(pages: ExportPage[]) {
+            return this.getRequiredLibraryFilesForPages(pages);
+        }
+
+        testShipsEditableSource(meta: ExportMetadata, options?: ExportOptions): boolean {
+            return this.shipsEditableSource(meta, options);
+        }
+    }
+
+    let resources: MockResourceProvider;
+    let assets: MockAssetProvider;
+    let zip: MockZipProvider;
+    let exporter: EdgeCaseExporter;
+    const debugGlobal = globalThis as unknown as DebugGlobal;
+    let hadWindow: boolean;
+    let originalWindow: unknown;
+    let hadExe: boolean;
+    let originalExe: unknown;
+    const spies: Array<{ mockRestore: () => void }> = [];
+
+    const silenceConsole = (method: 'warn' | 'log') => {
+        const spy = spyOn(console, method).mockImplementation(() => {});
+        spies.push(spy);
+        return spy;
+    };
+
+    const pageWithComponent = (component: Partial<ExportComponent>): ExportPage => ({
+        id: 'p1',
+        title: 'Page',
+        parentId: null,
+        order: 0,
+        blocks: [
+            {
+                id: 'b1',
+                name: 'Block',
+                order: 0,
+                components: [{ id: 'c1', type: 'text', order: 0, content: '', properties: {}, ...component }],
+            },
+        ],
+    });
+
+    const materialIconPage = (blocks: ExportPage['blocks']): ExportPage => ({
+        id: 'p1',
+        title: 'Page',
+        parentId: null,
+        order: 0,
+        blocks,
+    });
+
+    beforeEach(() => {
+        resources = new MockResourceProvider();
+        assets = new MockAssetProvider();
+        zip = new MockZipProvider();
+        exporter = new EdgeCaseExporter(new MockDocument(), resources, assets, zip);
+        hadWindow = 'window' in globalThis;
+        originalWindow = debugGlobal.window;
+        hadExe = 'eXeLearning' in globalThis;
+        originalExe = debugGlobal.eXeLearning;
+    });
+
+    afterEach(() => {
+        for (const spy of spies.splice(0)) spy.mockRestore();
+        if (hadWindow) debugGlobal.window = originalWindow;
+        else delete debugGlobal.window;
+        if (hadExe) debugGlobal.eXeLearning = originalExe;
+        else delete debugGlobal.eXeLearning;
+    });
+
+    describe('ELPX export debug tracing', () => {
+        it('records asset phases into the window trace and logs them when debugElpxExport is enabled', async () => {
+            const log = silenceConsole('log');
+            const trace = { startedMs: 0, entries: [] as Array<Record<string, unknown>> };
+            debugGlobal.window = {
+                eXeLearning: { config: { debugElpxExport: true } },
+                __currentElpxExportTrace: trace,
+            };
+            assets.addAsset('11111111-2222-3333-4444-555555555555', 'photo.jpg', 'image/jpeg', Buffer.from('x'));
+
+            await exporter.addAssetsToZipWithResourcePath();
+
+            expect(trace.entries.map(e => e.phase)).toEqual([
+                'exporter:assets-to-zip:start',
+                'exporter:asset-export-map:start',
+                'exporter:asset-export-map:end',
+                'exporter:assets-to-zip:end',
+            ]);
+            expect(trace.entries[2]).toMatchObject({ assets: 1, uniquePaths: 1 });
+            expect(trace.entries[3]).toMatchObject({ assetsAdded: 1, exportPaths: 1 });
+            expect(typeof trace.entries[3].ts).toBe('string');
+            expect(typeof trace.entries[3].elapsedMs).toBe('number');
+            expect(log).toHaveBeenCalledTimes(4);
+            expect(log.mock.calls[0][0]).toBe('[ELPX Export DEBUG]');
+        });
+
+        it('does not log anything when debug is enabled on the global config but no trace is open', async () => {
+            const log = silenceConsole('log');
+            delete debugGlobal.window;
+            debugGlobal.eXeLearning = { config: { debugElpxExport: true } };
+            assets.addAsset('11111111-2222-3333-4444-555555555555', 'photo.jpg', 'image/jpeg', Buffer.from('x'));
+
+            const count = await exporter.addAssetsToZipWithResourcePath();
+
+            expect(count).toBe(1);
+            expect(log).not.toHaveBeenCalled();
+        });
+
+        it('ignores an open trace when debugElpxExport is not strictly true', async () => {
+            const log = silenceConsole('log');
+            const trace = { startedMs: 0, entries: [] as Array<Record<string, unknown>> };
+            debugGlobal.window = {
+                eXeLearning: { config: { debugElpxExport: 'yes' } },
+                __currentElpxExportTrace: trace,
+            };
+
+            await exporter.addAssetsToZipWithResourcePath();
+
+            expect(trace.entries).toEqual([]);
+            expect(log).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('addAssetsToZip', () => {
+        it('warns and returns zero when the asset provider fails', async () => {
+            const warn = silenceConsole('warn');
+            assets.getAllAssets = async () => {
+                throw new Error('storage offline');
+            };
+
+            const count = await exporter.addAssetsToZip('content/');
+
+            expect(count).toBe(0);
+            expect(zip.files.size).toBe(0);
+            expect(warn).toHaveBeenCalledWith('[BaseExporter] Failed to add assets to ZIP:', expect.any(Error));
+        });
+
+        it('falls back to asset-<id> filenames and <id>/<filename> paths when metadata is missing', async () => {
+            assets.getAllAssets = async () => [
+                { id: 'abc', filename: '', originalPath: '', mime: 'image/png', data: Buffer.from('p') },
+            ];
+
+            const count = await exporter.addAssetsToZip();
+
+            expect(count).toBe(1);
+            expect(zip.getFilePaths()).toEqual(['abc/asset-abc']);
+        });
+    });
+
+    describe('addAssetsToZipWithResourcePath', () => {
+        it('does not overwrite a resource path that is already present in the ZIP', async () => {
+            zip.addFile('content/resources/photo.jpg', 'existing');
+            const tracking: string[] = [];
+            assets.addAsset('11111111-2222-3333-4444-555555555555', 'photo.jpg', 'image/jpeg', Buffer.from('new'));
+
+            const count = await exporter.addAssetsToZipWithResourcePath(tracking);
+
+            expect(count).toBe(0);
+            expect(zip.files.get('content/resources/photo.jpg')).toBe('existing');
+            expect(tracking).toEqual([]);
+        });
+
+        it('warns when a .srt subtitle yields no cues but still writes an empty WebVTT file', async () => {
+            const warn = silenceConsole('warn');
+            assets.addAsset(
+                '66666666-6666-6666-6666-666666666666',
+                'notes.srt',
+                'application/x-subrip',
+                Buffer.from('just some text without timestamps'),
+            );
+
+            await exporter.addAssetsToZipWithResourcePath();
+
+            expect(zip.files.get('content/resources/notes.vtt')).toBe('WEBVTT\n');
+            expect(warn).toHaveBeenCalledWith(
+                '[BaseExporter] SRT->WebVTT conversion produced no cues for subtitle asset "notes.srt": No subtitle cues could be parsed from the input',
+            );
+        });
+    });
+
+    describe('buildAssetFilenameMap', () => {
+        it('maps asset ids to filenames from getAllAssets, deriving a name from the MIME when missing', async () => {
+            assets.getAllAssets = async () => [
+                {
+                    id: 'aaaaaaaa-1111',
+                    filename: 'photo.jpg',
+                    originalPath: '',
+                    mime: 'image/jpeg',
+                    data: Buffer.from(''),
+                },
+                { id: 'bbbbbbbb-2222', filename: '', originalPath: '', mime: 'application/pdf', data: Buffer.from('') },
+                { id: 'cccccccc-3333', filename: '', originalPath: '', mime: '', data: Buffer.from('') },
+            ];
+
+            const map = await exporter.buildAssetFilenameMap();
+
+            expect(map.get('aaaaaaaa-1111')).toBe('photo.jpg');
+            expect(map.get('bbbbbbbb-2222')).toBe('asset-bbbbbbbb.pdf');
+            expect(map.get('cccccccc-3333')).toBe(
+                `asset-cccccccc${exporter.getExtensionFromMime('application/octet-stream')}`,
+            );
+        });
+
+        it('prefers listAssetMetadata over loading every asset and caches the result', async () => {
+            let metadataCalls = 0;
+            let allAssetCalls = 0;
+            const provider: AssetProvider = {
+                getAsset: async () => null,
+                getProjectAssets: async () => [],
+                getAllAssets: async () => {
+                    allAssetCalls++;
+                    return [];
+                },
+                listAssetMetadata: async () => {
+                    metadataCalls++;
+                    return [
+                        { id: 'dddddddd-4444', filename: 'clip.mp4', mime: 'video/mp4' },
+                        { id: 'eeeeeeee-5555', filename: '', mime: 'image/png' },
+                        { id: 'ffffffff-6666', filename: '', mime: '' },
+                    ];
+                },
+            };
+            const metaExporter = new EdgeCaseExporter(new MockDocument(), resources, provider, zip);
+
+            const first = await metaExporter.buildAssetFilenameMap();
+            const second = await metaExporter.buildAssetFilenameMap();
+
+            expect(second).toBe(first);
+            expect(metadataCalls).toBe(1);
+            expect(allAssetCalls).toBe(0);
+            expect(first.get('dddddddd-4444')).toBe('clip.mp4');
+            expect(first.get('eeeeeeee-5555')).toBe('asset-eeeeeeee.png');
+            expect(first.get('ffffffff-6666')).toBe(
+                `asset-ffffffff${metaExporter.getExtensionFromMime('application/octet-stream')}`,
+            );
+        });
+
+        it('warns and returns an empty map when the asset provider fails', async () => {
+            const warn = silenceConsole('warn');
+            assets.getAllAssets = async () => {
+                throw new Error('boom');
+            };
+
+            const map = await exporter.buildAssetFilenameMap();
+
+            expect(map.size).toBe(0);
+            expect(warn).toHaveBeenCalledWith('[BaseExporter] Failed to build asset map:', expect.any(Error));
+        });
+    });
+
+    describe('addFilenamesToAssetUrls legacy references', () => {
+        it('resolves a nested legacy asset:// path through its bare filename key', async () => {
+            assets.addAsset('photo.jpg', 'photo.jpg', 'image/jpeg', Buffer.from(''), 'images');
+
+            const result = await exporter.addFilenamesToAssetUrls('<img src="asset://old/folder/photo.jpg">');
+
+            expect(result).toBe('<img src="{{context_path}}/content/resources/images/photo.jpg">');
+        });
+
+        it('leaves an asset:// reference that already contains {{context_path}} untouched', async () => {
+            const content = '<a href="asset://{{context_path}}/content/resources/file.pdf">x</a>';
+
+            const result = await exporter.addFilenamesToAssetUrls(content);
+
+            expect(result).toBe(content);
+        });
+    });
+
+    describe('needsElpxDownloadSupport', () => {
+        it('detects a manual exe-package:elp link inside an ordinary text iDevice', () => {
+            const page = pageWithComponent({ content: '<a href="exe-package:elp">Get source</a>' });
+
+            expect(exporter.testNeedsElpxDownloadSupport([page])).toBe(true);
+            expect(exporter.testInjectElpxScripts('<body></body>', page, true)).toContain('libs/elpx-manifest.js');
+        });
+
+        it('detects the download-package link class and the legacy camel-case iDevice type', () => {
+            const byClass = pageWithComponent({ content: '<a class="exe-download-package-link">' });
+            const byType = pageWithComponent({ type: 'DownloadSourceFileIdevice' });
+
+            expect(exporter.testNeedsElpxDownloadSupport([byClass])).toBe(true);
+            expect(exporter.testNeedsElpxDownloadSupport([byType])).toBe(true);
+        });
+
+        it('returns false for pages without download content, including missing types and contents', () => {
+            const empty = materialIconPage([]);
+            const noType = pageWithComponent({ type: undefined as unknown as string, content: undefined });
+
+            expect(exporter.testNeedsElpxDownloadSupport([empty, noType])).toBe(false);
+            expect(exporter.testNeedsElpxDownloadSupport([])).toBe(false);
+        });
+    });
+
+    describe('ensureElpxDownloadLibraries', () => {
+        it('continues without the libraries when fetching them fails', async () => {
+            resources.fetchLibraryFiles = async () => {
+                throw new Error('network down');
+            };
+            const added: string[] = [];
+            const commonFiles: string[] = [];
+
+            await exporter.testEnsureElpxDownloadLibraries(path => added.push(path), commonFiles);
+
+            expect(added).toEqual([]);
+            expect(commonFiles).toEqual([]);
+        });
+
+        it('only requests the libraries that are missing from the ZIP', async () => {
+            zip.addFile('libs/fflate/fflate.umd.js', 'already');
+            const requested: string[][] = [];
+            resources.fetchLibraryFiles = async files => {
+                requested.push(files);
+                return new Map([['exe_elpx_download/exe_elpx_download.js', Buffer.from('elpx')]]);
+            };
+            const added: string[] = [];
+
+            await exporter.testEnsureElpxDownloadLibraries(path => added.push(path));
+
+            expect(requested).toEqual([['exe_elpx_download/exe_elpx_download.js']]);
+            expect(added).toEqual(['libs/exe_elpx_download/exe_elpx_download.js']);
+        });
+    });
+
+    describe('resolveMaterialIconDataUris', () => {
+        it('skips unknown icons when the sprite has no help fallback symbol', async () => {
+            const sprite =
+                '<svg xmlns="http://www.w3.org/2000/svg"><symbol id="alarm" viewBox="0 0 1 1"><path d="M0Z"/></symbol></svg>';
+            resources.setLibraryFiles(new Map([['material-icons/material-icons.svg', Buffer.from(sprite)]]));
+            const page = materialIconPage([
+                { id: 'b1', name: 'B', order: 0, components: [], iconName: 'mi-missing' },
+                { id: 'b2', name: 'B', order: 1, components: [], icon: { source: 'material', value: 'alarm' } },
+            ]);
+
+            const result = await resolveMaterialIconDataUris(resources, [page]);
+
+            expect(result.paths).toEqual(['material-icons/icons/alarm.svg']);
+            expect([...result.dataUris.keys()]).toEqual(['alarm']);
+            const svg = new TextDecoder().decode(result.files.get('material-icons/icons/alarm.svg'));
+            expect(svg).toContain('<path d="M0Z"/>');
+        });
+
+        it('returns an empty result without fetching the sprite when no block uses a Material icon', async () => {
+            let fetched = false;
+            resources.fetchLibraryFiles = async () => {
+                fetched = true;
+                return new Map();
+            };
+
+            const result = await resolveMaterialIconDataUris(resources, [pageWithComponent({})]);
+
+            expect(fetched).toBe(false);
+            expect(result.paths).toEqual([]);
+        });
+
+        it('returns an empty result when fetching the sprite throws', async () => {
+            resources.fetchLibraryFiles = async () => {
+                throw new Error('offline');
+            };
+            const page = materialIconPage([{ id: 'b1', name: 'B', order: 0, components: [], iconName: 'mi-alarm' }]);
+
+            const result = await resolveMaterialIconDataUris(resources, [page]);
+
+            expect(result.paths).toEqual([]);
+            expect(result.dataUris.size).toBe(0);
+        });
+
+        it('is exposed to subclasses through the injected resource provider', async () => {
+            const sprite =
+                '<svg xmlns="http://www.w3.org/2000/svg"><symbol id="help" viewBox="0 0 2 2"><path d="M9Z"/></symbol></svg>';
+            resources.setLibraryFiles(new Map([['material-icons/material-icons.svg', Buffer.from(sprite)]]));
+            const page = materialIconPage([{ id: 'b1', name: 'B', order: 0, components: [], iconName: 'mi-help' }]);
+
+            const result = await exporter.testResolveMaterialIconDataUris([page]);
+
+            expect(result.paths).toEqual(['material-icons/icons/help.svg']);
+            expect(result.dataUris.get('help')).toStartWith('data:image/svg+xml;utf8,');
+        });
+    });
+
+    describe('structure helpers', () => {
+        it('returns the pre-built i18n bundle for the requested language from the resource provider', async () => {
+            const requested: string[] = [];
+            resources.fetchI18nFile = async language => {
+                requested.push(language);
+                return `var $exe_i18n = { lang: '${language}' };`;
+            };
+
+            const content = await exporter.testGenerateI18nContent('gl');
+
+            expect(requested).toEqual(['gl']);
+            expect(content).toBe("var $exe_i18n = { lang: 'gl' };");
+        });
+
+        it('lists the distinct iDevice types of a single page, ignoring components without a type', () => {
+            const page = materialIconPage([
+                {
+                    id: 'b1',
+                    name: 'B',
+                    order: 0,
+                    components: [
+                        { id: 'c1', type: 'text', order: 0, content: '', properties: {} },
+                        { id: 'c2', type: 'quiz', order: 1, content: '', properties: {} },
+                        { id: 'c3', type: 'text', order: 2, content: '', properties: {} },
+                        { id: 'c4', type: '', order: 3, content: '', properties: {} },
+                    ],
+                },
+                { id: 'b2', name: 'B', order: 1, components: undefined as unknown as ExportComponent[] },
+            ]);
+            const noBlocks = { ...materialIconPage([]), blocks: undefined as unknown as ExportPage['blocks'] };
+
+            expect(exporter.getUsedIdevicesForPage(page)).toEqual(['text', 'quiz']);
+            expect(exporter.getUsedIdevicesForPage(noBlocks)).toEqual([]);
+        });
+
+        it('adds prefixed files only when the target path is not already present', () => {
+            zip.addFile('libs/a.js', 'old');
+            const files = new Map<string, Uint8Array>([
+                ['a.js', new Uint8Array([1])],
+                ['b.js', new Uint8Array([2])],
+            ]);
+            const added: string[] = [];
+
+            exporter.testAddPrefixedFiles(files, 'libs/', path => added.push(path));
+
+            expect(added).toEqual(['libs/b.js']);
+        });
+
+        it('adds prefixed files using a caller-supplied existence check', () => {
+            const files = new Map<string, Uint8Array>([
+                ['a.js', new Uint8Array([1])],
+                ['b.js', new Uint8Array([2])],
+            ]);
+            const added: string[] = [];
+
+            exporter.testAddPrefixedFiles(
+                files,
+                'theme/',
+                path => added.push(path),
+                path => path === 'theme/b.js',
+            );
+
+            expect(added).toEqual(['theme/a.js']);
+        });
+    });
+
+    describe('isPageVisible', () => {
+        const page = (id: string, parentId: string | null, visibility?: unknown): ExportPage => ({
+            id,
+            title: id,
+            parentId,
+            order: 0,
+            blocks: [],
+            ...(visibility === undefined ? {} : { properties: { visibility } as ExportPage['properties'] }),
+        });
+
+        it('always shows the first page even when it is marked hidden', () => {
+            const root = page('root', null, false);
+            expect(exporter.isPageVisible(root, [root])).toBe(true);
+        });
+
+        it('hides pages whose visibility is false or the string "false"', () => {
+            const root = page('root', null);
+            const hiddenBool = page('a', null, false);
+            const hiddenString = page('b', null, 'false');
+            const shown = page('c', null, true);
+            const all = [root, hiddenBool, hiddenString, shown];
+
+            expect(exporter.isPageVisible(hiddenBool, all)).toBe(false);
+            expect(exporter.isPageVisible(hiddenString, all)).toBe(false);
+            expect(exporter.isPageVisible(shown, all)).toBe(true);
+        });
+
+        it('hides every descendant of a hidden page and keeps pages with a missing parent visible', () => {
+            const root = page('root', null);
+            const hiddenParent = page('parent', 'root', 'false');
+            const child = page('child', 'parent');
+            const grandchild = page('grandchild', 'child');
+            const visibleChild = page('sibling', 'root');
+            const orphan = page('orphan', 'gone');
+            const all = [root, hiddenParent, child, grandchild, visibleChild, orphan];
+
+            expect(exporter.isPageVisible(child, all)).toBe(false);
+            expect(exporter.isPageVisible(grandchild, all)).toBe(false);
+            expect(exporter.isPageVisible(visibleChild, all)).toBe(true);
+            expect(exporter.isPageVisible(orphan, all)).toBe(true);
+        });
+    });
+
+    describe('manifest identifier', () => {
+        const exporterWith = (meta: Partial<ExportMetadata>) =>
+            new EdgeCaseExporter(new MockDocument(meta), resources, assets, zip);
+
+        it('uses the SCORM identifier verbatim and keeps it as the bare id when it has no prefix', () => {
+            const e = exporterWith({ scormIdentifier: 'custom-id', odeIdentifier: 'ignored' });
+
+            expect(e.testGetManifestIdentifier()).toBe('custom-id');
+            expect(e.testGetBareProjectIdentifier()).toBe('custom-id');
+        });
+
+        it('prefixes the ODE identifier and strips the prefix for the bare id', () => {
+            const e = exporterWith({ odeIdentifier: '20250101120000ABCDEF' });
+
+            expect(e.testGetManifestIdentifier()).toBe('eXe-MANIFEST-20250101120000ABCDEF');
+            expect(e.testGetBareProjectIdentifier()).toBe('20250101120000ABCDEF');
+        });
+
+        it('generates and memoizes an identifier for legacy projects without one', () => {
+            const e = exporterWith({});
+
+            const first = e.testGetManifestIdentifier();
+
+            expect(first).toMatch(/^eXe-MANIFEST-\d{14}[A-Z0-9]+$/);
+            expect(e.testGetManifestIdentifier()).toBe(first);
+            expect(e.testGetBareProjectIdentifier()).toBe(first.slice('eXe-MANIFEST-'.length));
+        });
+    });
+
+    describe('shipsEditableSource', () => {
+        it('follows the exportSource property unless the host forces an editable source', () => {
+            const meta = (exportSource?: boolean) => ({ title: 'T', exportSource }) as ExportMetadata;
+
+            expect(exporter.testShipsEditableSource(meta(undefined))).toBe(true);
+            expect(exporter.testShipsEditableSource(meta(true))).toBe(true);
+            expect(exporter.testShipsEditableSource(meta(false))).toBe(false);
+            expect(exporter.testShipsEditableSource(meta(false), { forceEditableSource: true })).toBe(true);
+            expect(exporter.testShipsEditableSource(meta(false), { forceEditableSource: false })).toBe(false);
+        });
+    });
+
+    describe('getRequiredLibraryFilesForPages', () => {
+        it('detects libraries in HTML content and JSON properties, excluding math libraries from properties', () => {
+            const page = materialIconPage([
+                {
+                    id: 'b1',
+                    name: 'B',
+                    order: 0,
+                    components: [
+                        {
+                            id: 'c1',
+                            type: 'text',
+                            order: 0,
+                            content: '<pre class="highlighted-code">x</pre>',
+                            properties: {},
+                        },
+                        {
+                            id: 'c2',
+                            type: 'json-game',
+                            order: 1,
+                            content: '',
+                            properties: { text: '<a href="a.jpg" rel="lightbox">img</a> \\(x^2\\)' },
+                        },
+                    ],
+                },
+            ]);
+
+            const { files, patterns } = exporter.testGetRequiredLibraryFilesForPages([page]);
+            const names = patterns.map(p => p.name);
+
+            expect(names).toContain('exe_highlighter');
+            expect(names).toContain('exe_lightbox');
+            expect(names).not.toContain('exe_math');
+            expect(files).toContain('exe_highlighter/exe_highlighter.js');
+            expect(files).toContain('exe_lightbox/exe_lightbox.js');
+        });
+
+        it('detects math libraries when the LaTeX lives in component HTML', () => {
+            const page = pageWithComponent({ content: '<p>\\(x^2\\)</p>' });
+
+            const { patterns } = exporter.testGetRequiredLibraryFilesForPages([page]);
+
+            expect(patterns.map(p => p.name)).toContain('exe_math');
+        });
+    });
+
+    describe('buildAssetExportPathMap', () => {
+        it('suffixes colliding filenames case-insensitively, inside folders and without extensions', async () => {
+            assets.addAsset('id-1', 'photo.jpg', 'image/jpeg', Buffer.from(''));
+            assets.addAsset('id-2', 'PHOTO.JPG', 'image/jpeg', Buffer.from(''));
+            assets.addAsset('id-3', 'photo.jpg', 'image/jpeg', Buffer.from(''));
+            assets.addAsset('id-4', 'pic.png', 'image/png', Buffer.from(''), 'images');
+            assets.addAsset('id-5', 'pic.png', 'image/png', Buffer.from(''), 'images');
+            assets.addAsset('id-6', 'README', 'application/octet-stream', Buffer.from(''));
+            assets.addAsset('id-7', 'README', 'application/octet-stream', Buffer.from(''));
+
+            const map = await exporter.buildAssetExportPathMap();
+
+            expect(Object.fromEntries(map)).toEqual({
+                'id-1': 'photo.jpg',
+                'id-2': 'PHOTO_1.JPG',
+                'id-3': 'photo_2.jpg',
+                'id-4': 'images/pic.png',
+                'id-5': 'images/pic_1.png',
+                'id-6': 'README',
+                'id-7': 'README_1',
+            });
+        });
+
+        it('uses listAssetMetadata when the provider offers it instead of loading asset data', async () => {
+            let allAssetCalls = 0;
+            const provider: AssetProvider = {
+                getAsset: async () => null,
+                getProjectAssets: async () => [],
+                getAllAssets: async () => {
+                    allAssetCalls++;
+                    return [];
+                },
+                listAssetMetadata: async () => [
+                    { id: 'm-1', filename: 'doc.pdf', folderPath: 'docs', mime: 'application/pdf' },
+                ],
+            };
+            const metaExporter = new EdgeCaseExporter(new MockDocument(), resources, provider, zip);
+
+            const map = await metaExporter.buildAssetExportPathMap();
+
+            expect(map.get('m-1')).toBe('docs/doc.pdf');
+            expect(allAssetCalls).toBe(0);
+        });
+
+        it('warns and leaves the map empty when listing assets fails, and addAssetsToZipWithResourcePath survives', async () => {
+            const warn = silenceConsole('warn');
+            assets.getAllAssets = async () => {
+                throw new Error('db gone');
+            };
+
+            const count = await exporter.addAssetsToZipWithResourcePath();
+
+            expect(count).toBe(0);
+            expect(zip.files.size).toBe(0);
+            expect(warn).toHaveBeenCalledWith(
+                '[BaseExporter] Failed to build asset export path map:',
+                expect.any(Error),
+            );
+            expect(warn).toHaveBeenCalledWith('[BaseExporter] Failed to add assets to ZIP:', expect.any(Error));
+        });
+    });
+
+    describe('addFilenamesToAssetUrls filename-based references', () => {
+        it('resolves legacy asset ids directly and through a resources/ prefixed key', async () => {
+            assets.addAsset('logo.png', 'logo.png', 'image/png', Buffer.from(''), 'img');
+            assets.addAsset('resources/manual.pdf', 'manual.pdf', 'application/pdf', Buffer.from(''));
+
+            const result = await exporter.addFilenamesToAssetUrls(
+                '<img src="asset://logo.png"><a href="asset://manual.pdf">m</a>',
+            );
+
+            expect(result).toBe(
+                '<img src="{{context_path}}/content/resources/img/logo.png"><a href="{{context_path}}/content/resources/manual.pdf">m</a>',
+            );
+        });
+
+        it('keeps an unresolved non-subtitle filename reference as-is under content/resources', async () => {
+            const result = await exporter.addFilenamesToAssetUrls('<img src="asset://missing/file.png">');
+
+            expect(result).toBe('<img src="{{context_path}}/content/resources/missing/file.png">');
+            expect(exporter.getUnresolvedAssetRefs()).toEqual([]);
+        });
     });
 });

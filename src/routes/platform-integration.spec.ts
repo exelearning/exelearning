@@ -2,7 +2,7 @@
  * Platform Integration Routes Tests
  * Tests for platform integration endpoints
  */
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import { SignJWT } from 'jose';
 import {
     platformIntegrationRoutes,
@@ -14,6 +14,7 @@ import {
     hashPlatformPackage,
     resetDependencies as resetServiceDependencies,
 } from '../services/platform-integration';
+import * as platformService from '../services/platform-integration';
 import { getJwtSecret } from './auth';
 import { fetchHost } from '../../test/helpers/fetch-host';
 
@@ -1217,6 +1218,258 @@ describe('Platform Integration Routes', () => {
             const response = await app.handle(buildBrowserUploadRequest(formData));
 
             expect(response.status).toBe(403);
+        });
+    });
+
+    describe('edge cases and failure paths', () => {
+        const OPEN_ENDPOINT = 'http://localhost/api/platform/integration/openPlatformElp';
+        const SET_ENDPOINT = 'http://localhost/api/platform/integration/set_platform_new_ode';
+        const BROWSER_ENDPOINT = 'http://localhost/api/platform/integration/set_platform_new_ode_browser';
+        const ZIP_BYTES = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x01, 0x02]);
+        const spies: Array<{ mockRestore: () => void }> = [];
+
+        afterEach(() => {
+            while (spies.length) spies.pop()?.mockRestore();
+        });
+
+        function silenceConsoleError() {
+            const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+            spies.push(errorSpy);
+            return errorSpy;
+        }
+
+        function postJson(url: string, body: unknown): Promise<Response> {
+            return app.handle(
+                new Request(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body),
+                }),
+            );
+        }
+
+        function postForm(token: string, fields: Record<string, string | Blob> = {}): Promise<Response> {
+            const formData = new FormData();
+            formData.append('jwt_token', token);
+            for (const [key, value] of Object.entries(fields)) {
+                formData.append(key, value);
+            }
+            return app.handle(new Request(BROWSER_ENDPOINT, { method: 'POST', body: formData }));
+        }
+
+        it('openPlatformElp returns no package hash and skips the project lookup when the platform sends no file', async () => {
+            const token = await createValidToken();
+            let projectLookups = 0;
+            configureService({
+                lookupFn: publicLookup,
+                findProjectByUuid: async () => {
+                    projectLookups++;
+                    return makeProjectRow({ uuid: 'bound-uuid', platform_id: '456' });
+                },
+            });
+            fetchHost.fetch = async () =>
+                new Response(JSON.stringify({ ode_file: '', ode_filename: 'empty.elp', status: '0' }), {
+                    status: 200,
+                });
+
+            const response = await postJson(OPEN_ENDPOINT, { jwt_token: token, projectUuid: 'bound-uuid' });
+
+            expect(response.status).toBe(200);
+            expect(await response.json()).toEqual({ responseMessage: 'OK', elpFile: '', elpFileName: 'empty.elp' });
+            expect(projectLookups).toBe(0);
+        });
+
+        it('openPlatformElp rejects a body without jwt_token before contacting the platform', async () => {
+            let fetchCalled = false;
+            fetchHost.fetch = async () => {
+                fetchCalled = true;
+                return new Response('{}', { status: 200 });
+            };
+
+            const response = await postJson(OPEN_ENDPOINT, { projectUuid: 'p-1' });
+
+            expect(response.status).toBe(422);
+            expect(fetchCalled).toBe(false);
+        });
+
+        it('set_platform_new_ode reports "Upload failed" when the service fails without an error message', async () => {
+            const token = await createValidToken();
+            configurePlatformIntegrationRoutes({ findProjectByUuid: async () => undefined });
+            const setSpy = spyOn(platformService, 'platformPetitionSet').mockResolvedValue({ success: false });
+            spies.push(setSpy);
+
+            const response = await postJson(SET_ENDPOINT, { projectUuid: 'p-1', jwt_token: token });
+
+            expect(response.status).toBe(500);
+            expect(await response.json()).toEqual({ responseMessage: 'Upload failed' });
+            expect(setSpy).toHaveBeenCalledTimes(1);
+            expect(setSpy.mock.calls[0]?.[1]).toBe(token);
+            expect(setSpy.mock.calls[0]?.[2]).toBe('p-1');
+        });
+
+        it('set_platform_new_ode answers 500 with the message when the export service throws', async () => {
+            const token = await createValidToken();
+            configurePlatformIntegrationRoutes({ findProjectByUuid: async () => undefined });
+            spies.push(spyOn(platformService, 'platformPetitionSet').mockRejectedValue(new Error('Exporter crashed')));
+            const errorSpy = silenceConsoleError();
+
+            const response = await postJson(SET_ENDPOINT, { projectUuid: 'p-1', jwt_token: token });
+
+            expect(response.status).toBe(500);
+            expect(await response.json()).toEqual({ responseMessage: 'Exporter crashed' });
+            expect(errorSpy).toHaveBeenCalledWith(
+                '[PlatformIntegration] set_platform_new_ode error:',
+                'Exporter crashed',
+            );
+        });
+
+        it('set_platform_new_ode stringifies a non-Error rejection from the export service', async () => {
+            const token = await createValidToken();
+            configurePlatformIntegrationRoutes({ findProjectByUuid: async () => undefined });
+            spies.push(spyOn(platformService, 'platformPetitionSet').mockRejectedValue('disk full'));
+            silenceConsoleError();
+
+            const response = await postJson(SET_ENDPOINT, { projectUuid: 'p-1', jwt_token: token });
+
+            expect(response.status).toBe(500);
+            expect(await response.json()).toEqual({ responseMessage: 'disk full' });
+        });
+
+        it('set_platform_new_ode does not reach the export service when the token is invalid', async () => {
+            const setSpy = spyOn(platformService, 'platformPetitionSet');
+            spies.push(setSpy);
+
+            const response = await postJson(SET_ENDPOINT, { projectUuid: 'p-1', jwt_token: 'forged.token.value' });
+
+            expect(response.status).toBe(401);
+            expect(setSpy).not.toHaveBeenCalled();
+        });
+
+        it('set_platform_new_ode_browser answers 400 when the package field is not a file', async () => {
+            const token = await createValidToken();
+            let fetchCalled = false;
+            fetchHost.fetch = async () => {
+                fetchCalled = true;
+                return new Response(JSON.stringify({ status: '0' }), { status: 200 });
+            };
+            const errorSpy = silenceConsoleError();
+
+            // A JSON body can carry an object where a multipart file is expected.
+            const response = await postJson(BROWSER_ENDPOINT, { jwt_token: token, package: { name: 'x.zip' } });
+
+            expect(response.status).toBe(400);
+            expect(await response.json()).toEqual({ responseMessage: 'Could not read uploaded package' });
+            expect(fetchCalled).toBe(false);
+            expect(errorSpy).toHaveBeenCalledTimes(1);
+            expect(errorSpy.mock.calls[0]?.[0]).toBe('[PlatformIntegration] Could not read uploaded package:');
+        });
+
+        it('set_platform_new_ode_browser names the package "package.zip" when the upload has a blank filename', async () => {
+            const token = await createValidToken();
+            const forwardSpy = spyOn(platformService, 'platformPetitionSetForward').mockResolvedValue({
+                success: true,
+            });
+            spies.push(forwardSpy);
+
+            const response = await postForm(token, {
+                package: new File([ZIP_BYTES], '   ', { type: 'application/zip' }),
+            });
+
+            expect(response.status).toBe(200);
+            expect(await response.json()).toEqual({
+                responseMessage: 'OK',
+                returnUrl: 'https://moodle.example.com/mod/exescorm/view.php?id=1',
+            });
+            expect(forwardSpy).toHaveBeenCalledTimes(1);
+            const [, jwt, projectUuid, buffer, filename, options] = forwardSpy.mock.calls[0]!;
+            expect(jwt).toBe(token);
+            // No projectUuid: nothing to authorize or bind, so the service gets an empty UUID.
+            expect(projectUuid).toBe('');
+            expect(new Uint8Array(buffer as Buffer)).toEqual(ZIP_BYTES);
+            expect(filename).toBe('package.zip');
+            expect(options).toEqual({ projectSaved: false });
+        });
+
+        it('set_platform_new_ode_browser skips the ownership lookup when no projectUuid is sent', async () => {
+            const token = await createValidToken();
+            let routeLookups = 0;
+            configurePlatformIntegrationRoutes({
+                findProjectByUuid: async () => {
+                    routeLookups++;
+                    return makeProjectRow({ platform_id: '999' });
+                },
+            });
+            spies.push(spyOn(platformService, 'platformPetitionSetForward').mockResolvedValue({ success: true }));
+
+            const response = await postForm(token, { package: new File([ZIP_BYTES], 'pkg.zip') });
+
+            expect(response.status).toBe(200);
+            expect(routeLookups).toBe(0);
+        });
+
+        it('set_platform_new_ode_browser reports "Upload failed" when the forward fails without an error message', async () => {
+            const token = await createValidToken();
+            configurePlatformIntegrationRoutes({ findProjectByUuid: async () => undefined });
+            spies.push(spyOn(platformService, 'platformPetitionSetForward').mockResolvedValue({ success: false }));
+
+            const response = await postForm(token, { projectUuid: 'p-1', package: new File([ZIP_BYTES], 'pkg.zip') });
+
+            expect(response.status).toBe(500);
+            expect(await response.json()).toEqual({ responseMessage: 'Upload failed' });
+        });
+
+        it('set_platform_new_ode_browser answers 500 with the message when the forward throws', async () => {
+            const token = await createValidToken();
+            configurePlatformIntegrationRoutes({ findProjectByUuid: async () => undefined });
+            spies.push(
+                spyOn(platformService, 'platformPetitionSetForward').mockRejectedValue(new Error('Socket hang up')),
+            );
+            const errorSpy = silenceConsoleError();
+
+            const response = await postForm(token, { projectUuid: 'p-1', package: new File([ZIP_BYTES], 'pkg.zip') });
+
+            expect(response.status).toBe(500);
+            expect(await response.json()).toEqual({ responseMessage: 'Socket hang up' });
+            expect(errorSpy).toHaveBeenCalledWith(
+                '[PlatformIntegration] set_platform_new_ode_browser error:',
+                'Socket hang up',
+            );
+        });
+
+        it('set_platform_new_ode_browser stringifies a non-Error rejection from the forward', async () => {
+            const token = await createValidToken();
+            configurePlatformIntegrationRoutes({ findProjectByUuid: async () => undefined });
+            spies.push(spyOn(platformService, 'platformPetitionSetForward').mockRejectedValue('quota'));
+            silenceConsoleError();
+
+            const response = await postForm(token, { projectUuid: 'p-1', package: new File([ZIP_BYTES], 'pkg.zip') });
+
+            expect(response.status).toBe(500);
+            expect(await response.json()).toEqual({ responseMessage: 'quota' });
+        });
+
+        it('set_platform_new_ode_browser treats only the exact projectSaved value "1" as saved', async () => {
+            const token = await createValidToken();
+            configurePlatformIntegrationRoutes({ findProjectByUuid: async () => undefined });
+            const forwardSpy = spyOn(platformService, 'platformPetitionSetForward').mockResolvedValue({
+                success: true,
+            });
+            spies.push(forwardSpy);
+
+            for (const projectSaved of ['1', 'true', '0']) {
+                const response = await postForm(token, {
+                    projectUuid: 'p-1',
+                    projectSaved,
+                    package: new File([ZIP_BYTES], 'pkg.zip'),
+                });
+                expect(response.status).toBe(200);
+            }
+
+            expect(forwardSpy.mock.calls.map(call => call[5])).toEqual([
+                { projectSaved: true },
+                { projectSaved: false },
+                { projectSaved: false },
+            ]);
         });
     });
 });

@@ -45,7 +45,7 @@ import {
 import { getSession as getSessionDefault } from '../services/session-manager';
 import { type QueueStats, serverPriorityQueue as serverPriorityQueueDefault } from '../services/asset-priority-queue';
 import { castRequestBody } from './types/request-payloads';
-import { isSafePathSegment, safeJoin, sanitizeFileExtension } from '../utils/safe-path';
+import { isSafePathSegment, safeJoin, sanitizeFileExtension, sanitizeFolderPath } from '../utils/safe-path';
 import { buildAssetStoragePath } from '../utils/asset-paths';
 
 // Upload bodies. Fields stay optional so a missing one keeps the handlers' own
@@ -550,6 +550,12 @@ export function createAssetsRoutes(deps: AssetsDependencies = defaultDependencie
                 }
 
                 const upload = chunkUploads.get(`${projectId}:${identifier}`);
+                // Chunk numbers are 1-based and bounded by the total recorded for the upload (#2847).
+                if (chunkNumber < 1 || (upload && chunkNumber > upload.totalChunks)) {
+                    set.status = 400;
+                    return { success: false, error: 'Invalid resumableChunkNumber' };
+                }
+
                 if (upload?.uploadedChunks.has(chunkNumber)) {
                     // Chunk exists, skip upload
                     set.status = 200;
@@ -592,6 +598,16 @@ export function createAssetsRoutes(deps: AssetsDependencies = defaultDependencie
                         if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > MAX_TOTAL_CHUNKS) {
                             set.status = 400;
                             return { success: false, error: 'Invalid resumableTotalChunks' };
+                        }
+
+                        // Chunk numbers are 1-based and must lie within the declared total. Once an
+                        // upload is tracked, its first recorded total wins so a later chunk cannot widen
+                        // the range. An out-of-range chunk would otherwise count towards completion and
+                        // make finalize fail on a missing chunk file (#2847).
+                        const trackedTotal = chunkUploads.get(`${projectId}:${identifier}`)?.totalChunks ?? totalChunks;
+                        if (chunkNumber < 1 || chunkNumber > trackedTotal) {
+                            set.status = 400;
+                            return { success: false, error: 'Invalid resumableChunkNumber' };
                         }
 
                         // Resolve the chunk buffer early so we can enforce the per-chunk size cap
@@ -851,8 +867,14 @@ export function createAssetsRoutes(deps: AssetsDependencies = defaultDependencie
 
                 // Resolve the project row (handles both UUID and numeric strings)
                 const project = await resolveProject(projectId);
+                // Never run the lookup without a project filter: client ids are not unique across
+                // projects, so an unscoped query could serve another project's asset (#2845).
+                if (!project) {
+                    set.status = 404;
+                    return { success: false, error: 'Project not found' };
+                }
 
-                const asset = await queries.findAssetByClientId(database, clientId, project?.id);
+                const asset = await queries.findAssetByClientId(database, clientId, project.id);
                 if (!asset) {
                     set.status = 404;
                     return { success: false, error: 'Asset not found' };
@@ -1476,23 +1498,4 @@ function serializeAsset(asset: Asset): SerializedAsset {
         createdAt: asset.created_at,
         updatedAt: asset.updated_at,
     };
-}
-
-/**
- * Helper: Sanitize folder path to prevent path traversal
- * Returns empty string for root, or sanitized path like "images/icons"
- */
-function sanitizeFolderPath(folderPath: string | undefined | null): string {
-    if (!folderPath) return '';
-
-    // Remove leading/trailing slashes and normalize
-    let sanitized = folderPath.trim().replace(/^\/+|\/+$/g, '');
-
-    // Remove any path traversal attempts
-    sanitized = sanitized.replace(/\.\./g, '').replace(/\/+/g, '/');
-
-    // Remove any invalid characters (keep alphanumeric, dash, underscore, dot, slash)
-    sanitized = sanitized.replace(/[^a-zA-Z0-9\-_./]/g, '_');
-
-    return sanitized;
 }
