@@ -5,7 +5,10 @@
 services:
 
   exelearning:
-    build: .
+    build:
+      context: .
+      args:
+        EXE_ENABLE_TEMML: "${EXE_ENABLE_TEMML:-false}"
     container_name: exelearning
     hostname: exelearning # Important! To be called from chrome container
     env_file:
