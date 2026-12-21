@@ -205,6 +205,36 @@ DB_USER=root
 DB_PASSWORD=secret
 ```
 
+### Optional EdiCuaTeX assets
+
+[EdiCuaTeX 1.6.0](https://github.com/edicuatex/edicuatex.github.io/blob/v1.6.0/RENDERERS.md)
+fixes formula insertion and adds an experimental Temml preview. MathJax remains
+the default in both builds. Exported SVG and assistive MathML are unchanged.
+
+```sh
+export EXE_ENABLE_TEMML=false  # use true to include the experimental runtime
+make build-static            # rebuilds public/ and dist/static
+bun scripts/vendor-edicuatex.ts --check
+bun x --bun playwright test edicuatex.spec.ts --project=static
+bun x --bun playwright test edicuatex.spec.ts --project=chromium --project=firefox
+```
+
+Only literal `true` enables distribution. Keep the same environment for building
+and checking. Repeat with `false` to remove previous assets. Use `make build`
+for Compose, `--build-arg EXE_ENABLE_TEMML=true` for direct Docker builds,
+or `bun run package:prepare` for Electron staging. Build with dev dependencies.
+The installed npm package contains both engines. Only generated files ship
+in the application, so production dependencies need no second editor copy.
+
+The standard vendor plan omits `js/temml/` (630,561 bytes in 1.6.0) and marks
+both editor pages `data-mathjax-only`. The same plan generates `engines.js` for
+TinyMCE. In an experimental build, set `tinymce.activeEditor.settings.edicuatex_engine = 'temml'`
+in the development console before opening the dialog to test native MathML.
+MathJax still handles fallback and PNG conversion. The static service worker
+separates the two caches. It caches the editor on use, so open it online before
+testing disconnected use and serve nested HTML files without stripping their paths.
+See [#2909](https://github.com/exelearning/exelearning/issues/2909) for future export work.
+
 ## Real-Time Collaboration
 
 eXeLearning uses **Yjs** for real-time collaborative editing over WebSocket.

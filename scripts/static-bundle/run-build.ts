@@ -118,7 +118,9 @@ export async function buildStaticBundle() {
     // 3. Generate PWA files
     console.log('\n3. Generating PWA files...');
     fs.writeFileSync(path.join(outputDir, 'manifest.json'), generatePwaManifest());
-    fs.writeFileSync(path.join(outputDir, 'service-worker.js'), generateServiceWorker());
+    // Rebuilding the same revision with different editor assets must retire the previous cache.
+    const withTemml = fs.existsSync(path.join(projectRoot, 'public/app/common/edicuatex/js/temml'));
+    fs.writeFileSync(path.join(outputDir, 'service-worker.js'), generateServiceWorker(withTemml));
     console.log('  Created manifest.json');
     console.log('  Created service-worker.js');
 

@@ -332,6 +332,8 @@ var $exeTinyMCE = {
             // e.g., at /dist/static/index.html → ./app/... resolves to /dist/static/app/...
             // e.g., at /index.html → ./app/... resolves to /app/...
             // In server mode, use getAssetURL() to add version for cache busting
+            edicuatex_available_engines: window.exeEdicuatexEngines || ['mathjax'],
+            edicuatex_engine: 'mathjax',
             edicuatex_url: (eXeLearning.config?.isStaticMode || eXeLearning.config?.isOfflineInstallation)
                 ? './app/common/edicuatex/index.html'
                 : this.getAssetURL(this.edicuatex_url),

@@ -815,7 +815,8 @@ describe('Translations Command', () => {
          */
         const writePinnedPackage = async (): Promise<Record<string, string>> => {
             const files: Record<string, string> = {
-                'index.html': '<!doctype html>',
+                'index.html': '<script src="js/math-renderer.js"></script>',
+                'menus/editor.html': '<script src="../js/math-renderer.js"></script>',
                 'favicon.svg': '<svg/>',
                 'LICENSE.txt': 'AGPL-3.0-or-later',
                 'css/editor.css': '.editor{}',
@@ -832,7 +833,10 @@ describe('Translations Command', () => {
                 await fs.writeFile(target, contents);
             }
 
-            return files;
+            const { buildVendorPlan } = await import('../../../scripts/vendor-edicuatex');
+            return Object.fromEntries(
+                buildVendorPlan(packageRoot).map(entry => [entry.relativePath, entry.content.toString()]),
+            );
         };
 
         const mirrorIntoGeneratedTree = async (files: Record<string, string>): Promise<void> => {
@@ -867,18 +871,9 @@ describe('Translations Command', () => {
             // The vendored edicuatex tree is compared against the pinned package, which the
             // fixture does not carry. Stand a package in whose plan the tree cannot satisfy:
             // an interrupted vendor run leaves exactly this shape.
-            const packageRoot = path.join(testDir, 'node_modules', 'edicuatex');
-            await fs.ensureDir(path.join(packageRoot, 'lang'));
-            await fs.writeFile(path.join(packageRoot, 'index.html'), '<!doctype html>');
-            await fs.writeFile(path.join(packageRoot, 'favicon.svg'), '<svg/>');
-            await fs.writeFile(path.join(packageRoot, 'LICENSE.txt'), 'AGPL-3.0-or-later');
-            await fs.writeFile(path.join(packageRoot, 'lang', 'en.js'), 'export default {};');
-            for (const directory of ['css', 'icons', 'js', 'menus']) {
-                await fs.ensureDir(path.join(packageRoot, directory));
-            }
-
-            // The tree holds the licence but never received the language file.
-            await fs.writeFile(path.join(generatedSourceDir, 'LICENSE.txt'), 'AGPL-3.0-or-later');
+            const files = await writePinnedPackage();
+            delete files['lang/en.js'];
+            await mirrorIntoGeneratedTree(files);
 
             const problems = findUntrustedGeneratedSources(testDir);
 
@@ -891,15 +886,7 @@ describe('Translations Command', () => {
         });
 
         it('should refuse to remove obsolete trans-units when a generated tree is incomplete', async () => {
-            const packageRoot = path.join(testDir, 'node_modules', 'edicuatex');
-            await fs.ensureDir(path.join(packageRoot, 'lang'));
-            await fs.writeFile(path.join(packageRoot, 'index.html'), '<!doctype html>');
-            await fs.writeFile(path.join(packageRoot, 'favicon.svg'), '<svg/>');
-            await fs.writeFile(path.join(packageRoot, 'LICENSE.txt'), 'AGPL-3.0-or-later');
-            await fs.writeFile(path.join(packageRoot, 'lang', 'en.js'), 'export default {};');
-            for (const directory of ['css', 'icons', 'js', 'menus']) {
-                await fs.ensureDir(path.join(packageRoot, directory));
-            }
+            await writePinnedPackage();
 
             const { execute } = await import('./translations');
             const result = await execute([], { locale: 'es', 'clean-only': true, 'remove-obsolete': true });

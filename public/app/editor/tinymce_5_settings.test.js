@@ -450,6 +450,17 @@ describe('TinyMCE 5 Settings', () => {
     });
 
     describe('edicuatex URLs', () => {
+      it('keeps MathJax selected even when the build includes Temml', () => {
+        window.exeEdicuatexEngines = ['mathjax', 'temml'];
+        try {
+          globalThis.$exeTinyMCE.init('single', '#editor');
+          const config = globalThis.tinymce.init.mock.calls[0][0];
+          expect(config.edicuatex_available_engines).toEqual(['mathjax', 'temml']);
+          expect(config.edicuatex_engine).toBe('mathjax');
+        } finally {
+          delete window.exeEdicuatexEngines;
+        }
+      });
       let originalLocation;
 
       beforeEach(() => {
@@ -469,6 +480,8 @@ describe('TinyMCE 5 Settings', () => {
         globalThis.$exeTinyMCE.init('single', '#editor');
         const config = globalThis.tinymce.init.mock.calls[0][0];
 
+        expect(config.edicuatex_available_engines).toEqual(['mathjax']);
+        expect(config.edicuatex_engine).toBe('mathjax');
         expect(config.edicuatex_url).toBe('http://localhost/exelearning/v3.0.0/app/common/edicuatex/index.html');
         expect(config.edicuatex_mathjax_url).toBe('http://localhost/exelearning/v3.0.0/app/common/exe_math/tex-mml-svg.js');
       });

@@ -523,6 +523,9 @@ describe('generateStaticHtml', () => {
 });
 
 describe('generatePwaManifest / generateServiceWorker', () => {
+    it('isolates experimental editor caches on the same revision', () => {
+        expect(generateServiceWorker(true)).toContain(`exelearning-static-${getBuildVersion()}-${getBuildHash()}-temml'`);
+    });
     it('generates a manifest carrying the current version and hash', () => {
         const manifest = JSON.parse(generatePwaManifest());
         expect(manifest.id).toBe(`exelearning-${getBuildVersion()}-${getBuildHash()}`);
