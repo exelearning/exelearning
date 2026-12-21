@@ -3,6 +3,23 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ModalFilemanager from './modalFileManager.js';
 
+// The modal reads display URLs through these AssetManager methods (#2621); over a
+// mock they fall back to the mock's caches, or create one from the blob.
+function displayUrlMethods() {
+  const cached = (am, id) => am.getBlobURLSynced?.(id) ?? am.blobURLCache?.get(id);
+  return {
+    getDisplayBlobURLSync(asset) {
+      return cached(this, asset.id) ?? (asset.blob ? URL.createObjectURL(asset.blob) : undefined);
+    },
+    async resolveAssetURL(assetUrl) {
+      return cached(this, String(assetUrl).replace(/^asset:\/\//, '').split(/[./]/)[0]) ?? null;
+    },
+    async resolveViewerURL(assetId) {
+      return cached(this, assetId) ?? null;
+    },
+  };
+}
+
 // The upload <input> lives in the server-rendered Nunjucks view, not in this
 // module, so the most direct way to catch a regression here is to read the
 // real template source (see AGENTS.md -- no view-rendering harness exists on
@@ -28,6 +45,27 @@ describe('filemanager.njk upload input accept attribute (issue #2034)', () => {
   });
 });
 
+// Firefox resolves src="" against the document base URL, issues a GET for it
+// and immediately aborts it (NS_BINDING_ABORTED), which pollutes the console
+// and hits the server (or the embedding script named by <base href>) with a
+// useless request. The template must not ship empty src attributes.
+describe('filemanager.njk media preview empty src (issue #2691)', () => {
+  const previewClasses = [
+    'media-library-preview-img',
+    'media-library-preview-video',
+    'media-library-preview-audio',
+  ];
+
+  it.each(previewClasses)('renders .%s without a src attribute', (className) => {
+    const njkPath = join(process.cwd(), 'views', 'workarea', 'modals', 'pages', 'filemanager.njk');
+    const source = readFileSync(njkPath, 'utf-8');
+
+    const tagMatch = source.match(new RegExp(`<[a-z]+[^>]*class="${className}"[^>]*>`));
+    expect(tagMatch).not.toBeNull();
+    expect(tagMatch[0]).not.toMatch(/\ssrc=/);
+  });
+});
+
 describe('ModalFilemanager', () => {
   let modal;
   let mockManager;
@@ -48,6 +86,7 @@ describe('ModalFilemanager', () => {
             odeId: 'proj-123',
             _yjsBridge: {
                 assetManager: {
+                    ...displayUrlMethods(),
                     getProjectAssets: vi.fn().mockResolvedValue([]),
                     formatFileSize: vi.fn(b => `${b} bytes`),
                     insertImage: vi.fn().mockResolvedValue(),
@@ -1028,6 +1067,202 @@ it('should filter by accept=3d for 3D models', () => {
       expect(autoSelectSpy).toHaveBeenCalledWith('test-uuid');
     });
 
+    describe('size limits (#2794)', () => {
+      const MB = 1024 * 1024;
+      // A File whose reported size is large without allocating the bytes.
+      const sizedFile = (name, size, type = 'application/octet-stream') => {
+        const file = new File(['x'], name, { type });
+        Object.defineProperty(file, 'size', { value: size });
+        return file;
+      };
+
+      beforeEach(() => {
+        vi.spyOn(modal, 'loadAssets').mockResolvedValue();
+        vi.spyOn(modal, 'autoSelectUploadedAsset').mockResolvedValue();
+        window.eXeLearning.app.api = {
+          getUploadLimits: vi.fn().mockResolvedValue({ maxFileSize: 100 * MB, maxFileSizeFormatted: '100.00 MB' }),
+        };
+      });
+
+      it('keeps the media library open (no alert modal)', async () => {
+        await modal.uploadFiles([sizedFile('huge.glb', 312 * MB)]);
+
+        expect(window.eXeLearning.app.modals.alert.show).not.toHaveBeenCalled();
+        expect(window.eXeLearning.app.toasts.createToast).toHaveBeenCalledTimes(1);
+      });
+
+      it('rejects files above the configured upload limit and uploads the rest', async () => {
+        const insertImage = window.eXeLearning.app.project._yjsBridge.assetManager.insertImage;
+        const big = sizedFile('Estromboliano_GLB.glb', 312 * MB, 'model/gltf-binary');
+        const small = sizedFile('photo.png', 1 * MB, 'image/png');
+
+        await modal.uploadFiles([big, small]);
+
+        expect(insertImage).toHaveBeenCalledTimes(1);
+        expect(insertImage).toHaveBeenCalledWith(small, { folderPath: '', forceNewId: false });
+        const toast = window.eXeLearning.app.toasts.createToast;
+        expect(toast).toHaveBeenCalledTimes(1);
+        const { title, body } = toast.mock.calls[0][0];
+        expect(title).toBe('File too large');
+        expect(toast.mock.calls[0][0]).toMatchObject({ icon: 'error', error: true, modal: true });
+        expect(body).toContain('Estromboliano_GLB.glb');
+        expect(body).toContain('100.00 MB');
+      });
+
+      it('warns, without blocking, when a large 3D model is uploaded', async () => {
+        const insertImage = window.eXeLearning.app.project._yjsBridge.assetManager.insertImage;
+        const model = sizedFile('volcano.glb', 60 * MB, 'model/gltf-binary');
+
+        await modal.uploadFiles([model]);
+
+        expect(insertImage).toHaveBeenCalledWith(model, { folderPath: '', forceNewId: false });
+        const toast = window.eXeLearning.app.toasts.createToast;
+        expect(toast).toHaveBeenCalledTimes(1);
+        const { title, body } = toast.mock.calls[0][0];
+        expect(title).toBe('Large 3D model');
+        expect(toast.mock.calls[0][0]).toMatchObject({ icon: 'warning', error: false, modal: true });
+        expect(body).toContain('volcano.glb');
+      });
+
+      it('does not warn about small 3D models or large non-3D files', async () => {
+        await modal.uploadFiles([
+          sizedFile('small.stl', 10 * MB),
+          sizedFile('video.mp4', 90 * MB, 'video/mp4'),
+        ]);
+
+        expect(window.eXeLearning.app.toasts.createToast).not.toHaveBeenCalled();
+      });
+
+      it('does not warn when a large 3D model fails to upload', async () => {
+        window.eXeLearning.app.project._yjsBridge.assetManager.insertImage.mockRejectedValueOnce(new Error('fail'));
+
+        await modal.uploadFiles([sizedFile('volcano.gltf', 60 * MB)]);
+
+        expect(window.eXeLearning.app.toasts.createToast).not.toHaveBeenCalled();
+      });
+
+      it('escapes file names in the message', async () => {
+        await modal.uploadFiles([sizedFile('<img src=x onerror=alert(1)>.glb', 312 * MB)]);
+
+        const { body } = window.eXeLearning.app.toasts.createToast.mock.calls[0][0];
+        expect(body).not.toContain('<img');
+        expect(body).toContain('&lt;img');
+      });
+
+      it('shows both messages in one toast when needed', async () => {
+        await modal.uploadFiles([sizedFile('huge.glb', 312 * MB), sizedFile('big.stl', 60 * MB)]);
+
+        const toast = window.eXeLearning.app.toasts.createToast;
+        expect(toast).toHaveBeenCalledTimes(1);
+        const { title, body } = toast.mock.calls[0][0];
+        expect(title).toBe('File too large');
+        expect(body).toContain('huge.glb');
+        expect(body).toContain('big.stl');
+      });
+
+      it('skips the hard limit when the limits are unavailable', async () => {
+        window.eXeLearning.app.api.getUploadLimits.mockRejectedValueOnce(new Error('offline'));
+        const insertImage = window.eXeLearning.app.project._yjsBridge.assetManager.insertImage;
+
+        await modal.uploadFiles([sizedFile('huge.png', 312 * MB, 'image/png')]);
+
+        expect(insertImage).toHaveBeenCalledTimes(1);
+        expect(window.eXeLearning.app.toasts.createToast).not.toHaveBeenCalled();
+      });
+
+      it('loads the limits once and reuses them for later uploads', async () => {
+        await modal.uploadFiles([sizedFile('a.png', 1 * MB, 'image/png')]);
+        await modal.uploadFiles([sizedFile('b.png', 1 * MB, 'image/png')]);
+
+        expect(window.eXeLearning.app.api.getUploadLimits).toHaveBeenCalledTimes(1);
+      });
+
+      it('retries loading the limits after a failure', async () => {
+        window.eXeLearning.app.api.getUploadLimits.mockRejectedValueOnce(new Error('offline'));
+
+        await modal.uploadFiles([sizedFile('huge.png', 312 * MB, 'image/png')]);
+        await modal.uploadFiles([sizedFile('huge2.png', 312 * MB, 'image/png')]);
+
+        expect(window.eXeLearning.app.api.getUploadLimits).toHaveBeenCalledTimes(2);
+        // The second upload had limits and was rejected.
+        expect(window.eXeLearning.app.toasts.createToast).toHaveBeenCalledTimes(1);
+      });
+
+      it('does not hold the upload when the limits take too long', async () => {
+        vi.useFakeTimers();
+        try {
+          window.eXeLearning.app.api.getUploadLimits.mockReturnValue(new Promise(() => {}));
+          const insertImage = window.eXeLearning.app.project._yjsBridge.assetManager.insertImage;
+
+          const upload = modal.uploadFiles([sizedFile('huge.png', 312 * MB, 'image/png')]);
+          await vi.advanceTimersByTimeAsync(ModalFilemanager.UPLOAD_LIMITS_WAIT_MS);
+          await upload;
+
+          expect(insertImage).toHaveBeenCalledTimes(1);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it('starts loading the limits when the media library opens', async () => {
+        vi.useFakeTimers();
+        try {
+          await modal.show();
+          vi.advanceTimersByTime(500);
+          expect(window.eXeLearning.app.api.getUploadLimits).toHaveBeenCalledTimes(1);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it('reads a dropped file list before waiting for the limits', async () => {
+        const insertImage = window.eXeLearning.app.project._yjsBridge.assetManager.insertImage;
+        const file = sizedFile('photo.png', 1 * MB, 'image/png');
+        // A live FileList that empties once the drop event is over.
+        const live = [file];
+        window.eXeLearning.app.api.getUploadLimits.mockImplementation(async () => {
+          live.length = 0;
+          return { maxFileSize: 100 * MB, maxFileSizeFormatted: '100.00 MB' };
+        });
+
+        await modal.uploadFiles(live);
+
+        expect(insertImage).toHaveBeenCalledWith(file, { folderPath: '', forceNewId: false });
+      });
+
+      it('treats a limit of 0 as no limit', async () => {
+        window.eXeLearning.app.api.getUploadLimits.mockResolvedValue({ maxFileSize: 0, maxFileSizeFormatted: '0 B' });
+        const insertImage = window.eXeLearning.app.project._yjsBridge.assetManager.insertImage;
+
+        await modal.uploadFiles([sizedFile('photo.png', 5 * MB, 'image/png')]);
+
+        expect(insertImage).toHaveBeenCalledTimes(1);
+      });
+
+      it('detects 3D models by MIME type as well as extension', async () => {
+        await modal.uploadFiles([sizedFile('scan.bin', 60 * MB, 'model/gltf-binary')]);
+
+        const { title } = window.eXeLearning.app.toasts.createToast.mock.calls[0][0];
+        expect(title).toBe('Large 3D model');
+      });
+
+      it('removes the size toast after a while', async () => {
+        await modal.uploadFiles([sizedFile('huge.glb', 312 * MB)]);
+
+        expect(window.eXeLearning.app.toasts.createToast.mock.calls[0][0].remove).toBe(ModalFilemanager.SIZE_TOAST_MS);
+      });
+
+      it('skips the hard limit in static mode (no server)', async () => {
+        window.eXeLearning.app.capabilities = { storage: { remote: false } };
+        const insertImage = window.eXeLearning.app.project._yjsBridge.assetManager.insertImage;
+
+        await modal.uploadFiles([sizedFile('huge.png', 312 * MB, 'image/png')]);
+
+        expect(window.eXeLearning.app.api.getUploadLimits).not.toHaveBeenCalled();
+        expect(insertImage).toHaveBeenCalledTimes(1);
+      });
+    });
+
     it('should not auto-select when multiple files are uploaded', async () => {
       vi.spyOn(modal, 'loadAssets').mockResolvedValue();
       const autoSelectSpy = vi.spyOn(modal, 'autoSelectUploadedAsset').mockResolvedValue();
@@ -1290,21 +1525,21 @@ it('should filter by accept=3d for 3D models', () => {
   });
 
   describe('insertSelectedAsset', () => {
-    it('should call onSelect callback and close', () => {
+    it('should call onSelect callback and close', async () => {
       modal.selectedAsset = { id: '1', filename: 'a.png', mime: 'image/png', blob: new Blob(['x']) };
       const cb = vi.fn();
       const closeSpy = vi.spyOn(modal, 'close');
       modal.onSelectCallback = cb;
-      modal.insertSelectedAsset();
+      await modal.insertSelectedAsset();
       expect(cb).toHaveBeenCalledWith(expect.objectContaining({ assetUrl: 'asset://1.png' }));
       expect(closeSpy).toHaveBeenCalled();
     });
 
-    it('should insert into editor when available', () => {
+    it('should insert into editor when available', async () => {
       window.tinymce = { activeEditor: { insertContent: vi.fn() } };
       modal.selectedAsset = { id: '1', filename: 'a.png', mime: 'image/png', blob: new Blob(['x']) };
       const closeSpy = vi.spyOn(modal, 'close');
-      modal.insertSelectedAsset();
+      await modal.insertSelectedAsset();
       expect(window.tinymce.activeEditor.insertContent).toHaveBeenCalled();
       expect(closeSpy).toHaveBeenCalled();
     });
@@ -1312,11 +1547,11 @@ it('should filter by accept=3d for 3D models', () => {
     it('should copy to clipboard when no editor', async () => {
       window.tinymce = null;
       modal.selectedAsset = { id: '1', filename: 'a.txt', mime: 'text/plain' };
-      modal.insertSelectedAsset();
+      await modal.insertSelectedAsset();
       expect(navigator.clipboard.writeText).toHaveBeenCalledWith('asset://1.txt');
     });
 
-    it('should insert HTML as iframe with data-mce-html attribute', () => {
+    it('should insert HTML as iframe with data-mce-html attribute', async () => {
       window.tinymce = { activeEditor: { insertContent: vi.fn() } };
       modal.selectedAsset = {
         id: 'abc12345-def6-7890-abcd-ef1234567890',
@@ -1325,7 +1560,7 @@ it('should filter by accept=3d for 3D models', () => {
         blob: new Blob(['<html><body>Test</body></html>'], { type: 'text/html' }),
       };
 
-      modal.insertSelectedAsset();
+      await modal.insertSelectedAsset();
 
       // HTML files should be inserted as iframe with data-mce-html attribute
       expect(window.tinymce.activeEditor.insertContent).toHaveBeenCalledWith(
@@ -1339,7 +1574,7 @@ it('should filter by accept=3d for 3D models', () => {
       );
     });
 
-    it('should detect HTML by file extension for .htm files', () => {
+    it('should detect HTML by file extension for .htm files', async () => {
       window.tinymce = { activeEditor: { insertContent: vi.fn() } };
       modal.selectedAsset = {
         id: 'def56789-0abc-1234-5678-90abcdef1234',
@@ -1348,14 +1583,14 @@ it('should filter by accept=3d for 3D models', () => {
         blob: new Blob(['<html><body>HTM file</body></html>'], { type: 'text/html' }),
       };
 
-      modal.insertSelectedAsset();
+      await modal.insertSelectedAsset();
 
       expect(window.tinymce.activeEditor.insertContent).toHaveBeenCalledWith(
         expect.stringContaining('data-mce-html="true"')
       );
     });
 
-    it('should not add data-mce-html for non-HTML files', () => {
+    it('should not add data-mce-html for non-HTML files', async () => {
       window.tinymce = { activeEditor: { insertContent: vi.fn() } };
       modal.selectedAsset = {
         id: 'pdf-uuid-1234',
@@ -1364,7 +1599,7 @@ it('should filter by accept=3d for 3D models', () => {
         blob: new Blob(['PDF content'], { type: 'application/pdf' }),
       };
 
-      modal.insertSelectedAsset();
+      await modal.insertSelectedAsset();
 
       // PDF files should not have data-mce-html attribute
       expect(window.tinymce.activeEditor.insertContent).not.toHaveBeenCalledWith(
@@ -1387,13 +1622,32 @@ it('should filter by accept=3d for 3D models', () => {
       modal.acceptFilter = 'image';
       modal.searchInput.value = 'query';
       modal.close();
-      expect(modal.previewVideo.getAttribute('src') || '').toBe('');
-      expect(modal.previewAudio.getAttribute('src') || '').toBe('');
+      // Clearing with src = '' would make Firefox re-request the base URL.
+      expect(modal.previewVideo.hasAttribute('src')).toBe(false);
+      expect(modal.previewAudio.hasAttribute('src')).toBe(false);
       expect(modal.selectedAsset).toBeNull();
       expect(modal.onSelectCallback).toBeNull();
       expect(modal.acceptFilter).toBeNull();
       expect(modal.searchInput.value).toBe('');
       expect(modal.currentPage).toBe(1);
+    });
+
+    it('should drop the image preview src instead of emptying it (issue #2691)', () => {
+      modal.previewImg.src = 'blob:image';
+      modal.close();
+      expect(modal.previewImg.hasAttribute('src')).toBe(false);
+    });
+
+    it('should reload media elements after dropping their src (issue #2691)', () => {
+      const videoLoad = vi.fn();
+      const audioLoad = vi.fn();
+      modal.previewVideo.load = videoLoad;
+      modal.previewAudio.load = audioLoad;
+      modal.previewVideo.src = 'blob:video';
+      modal.previewAudio.src = 'blob:audio';
+      modal.close();
+      expect(videoLoad).toHaveBeenCalled();
+      expect(audioLoad).toHaveBeenCalled();
     });
 
     it('should reset typeFilter and filterSelect', () => {
@@ -2720,6 +2974,7 @@ describe('getMimeTypeFromFilename', () => {
     beforeEach(() => {
       modal.initElements();
       modal.assetManager = {
+        ...displayUrlMethods(),
         getAssetUrl: vi.fn((id, filename) => `asset://${id}`),
         getBlobURLSynced: vi.fn(() => 'blob:test-url'),
         blobURLCache: new Map([['asset1', 'blob:cached-url']]),
@@ -2741,40 +2996,30 @@ describe('getMimeTypeFromFilename', () => {
         expect(appendSpy).not.toHaveBeenCalled();
       });
 
-      it('should download asset using blob URL from getBlobURLSynced', () => {
+      it('downloads the stored bytes, never the cached display copy (#2621)', () => {
+        modal.assetManager.blobURLCache.set('asset1', 'blob:display-copy');
+        const original = new Blob(['<svg onload="x()"/>'], { type: 'image/svg+xml' });
+        modal.selectedAsset.blob = original;
+        const createURLSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:original');
+        const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
         const appendSpy = vi.spyOn(document.body, 'appendChild');
         const removeSpy = vi.spyOn(document.body, 'removeChild');
+        vi.useFakeTimers();
 
-        modal.downloadSelectedAsset();
+        try {
+          modal.downloadSelectedAsset();
 
-        expect(appendSpy).toHaveBeenCalled();
-        expect(removeSpy).toHaveBeenCalled();
-        const link = appendSpy.mock.calls[0][0];
-        expect(link.download).toBe('test-image.jpg');
-      });
-
-      it('should use blobURLCache if getBlobURLSynced not available', () => {
-        modal.assetManager.getBlobURLSynced = undefined;
-        modal.assetManager.blobURLCache.set('asset1', 'blob:from-cache');
-
-        const appendSpy = vi.spyOn(document.body, 'appendChild');
-        modal.downloadSelectedAsset();
-
-        expect(appendSpy).toHaveBeenCalled();
-      });
-
-      it('should create blob URL from asset.blob if no cached URL', () => {
-        modal.assetManager.getBlobURLSynced = vi.fn(() => null);
-        modal.assetManager.blobURLCache = new Map();
-        modal.selectedAsset.blob = new Blob(['test'], { type: 'image/jpeg' });
-
-        const createURLSpy = vi.spyOn(URL, 'createObjectURL');
-        const appendSpy = vi.spyOn(document.body, 'appendChild');
-
-        modal.downloadSelectedAsset();
-
-        expect(createURLSpy).toHaveBeenCalled();
-        expect(appendSpy).toHaveBeenCalled();
+          expect(createURLSpy).toHaveBeenCalledWith(original);
+          const link = appendSpy.mock.calls[0][0];
+          expect(link.href).toBe('blob:original');
+          expect(link.download).toBe('test-image.jpg');
+          expect(removeSpy).toHaveBeenCalledWith(link);
+          expect(revokeSpy).not.toHaveBeenCalled();
+          vi.advanceTimersByTime(60000);
+          expect(revokeSpy).toHaveBeenCalledWith('blob:original');
+        } finally {
+          vi.useRealTimers();
+        }
       });
 
       it('should not download if no blob URL available', () => {
@@ -2826,8 +3071,11 @@ describe('getMimeTypeFromFilename', () => {
     });
 
     describe('viewFullSize', () => {
+      let viewer;
+
       beforeEach(() => {
-        window.open = vi.fn();
+        viewer = { location: { href: 'about:blank' }, close: vi.fn() };
+        window.open = vi.fn(() => viewer);
       });
 
       it('should do nothing if no asset selected', () => {
@@ -2838,41 +3086,36 @@ describe('getMimeTypeFromFilename', () => {
         expect(window.open).not.toHaveBeenCalled();
       });
 
-      it('should open asset in new tab', () => {
-        modal.viewFullSize();
+      it('opens the tab before resolving, then shows the viewer URL (#2621)', async () => {
+        let resolve;
+        modal.assetManager.resolveViewerURL = vi.fn(() => new Promise(r => (resolve = r)));
+        modal.selectedAsset.blob = new Blob(['<script>parent.x=1</script>'], { type: 'text/html' });
+        const createURLSpy = vi.spyOn(URL, 'createObjectURL');
 
-        expect(window.open).toHaveBeenCalledWith('blob:test-url', '_blank');
+        const pending = modal.viewFullSize();
+        // Still inside the click: a later window.open would be blocked as a popup
+        expect(window.open).toHaveBeenCalledWith('', '_blank');
+        resolve('blob:opaque-page');
+        await pending;
+
+        expect(modal.assetManager.resolveViewerURL).toHaveBeenCalledWith('asset1');
+        expect(createURLSpy).not.toHaveBeenCalled();
+        expect(viewer.location.href).toBe('blob:opaque-page');
       });
 
-      it('should use blobURLCache if getBlobURLSynced not available', () => {
-        modal.assetManager.getBlobURLSynced = undefined;
+      it('closes the tab if no viewer URL is available', async () => {
+        modal.assetManager.resolveViewerURL = vi.fn().mockResolvedValue(null);
 
-        modal.viewFullSize();
+        await modal.viewFullSize();
 
-        expect(window.open).toHaveBeenCalledWith('blob:cached-url', '_blank');
+        expect(viewer.close).toHaveBeenCalled();
+        expect(viewer.location.href).toBe('about:blank');
       });
 
-      it('should create blob URL from asset.blob if no cached URL', () => {
-        modal.assetManager.getBlobURLSynced = vi.fn(() => null);
-        modal.assetManager.blobURLCache = new Map();
-        modal.selectedAsset.blob = new Blob(['test'], { type: 'image/jpeg' });
+      it('does not fail when the popup is blocked', async () => {
+        window.open = vi.fn(() => null);
 
-        const createURLSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:created-url');
-
-        modal.viewFullSize();
-
-        expect(createURLSpy).toHaveBeenCalled();
-        expect(window.open).toHaveBeenCalledWith('blob:created-url', '_blank');
-      });
-
-      it('should not open if no blob URL available', () => {
-        modal.assetManager.getBlobURLSynced = vi.fn(() => null);
-        modal.assetManager.blobURLCache = new Map();
-        modal.selectedAsset.blob = null;
-
-        modal.viewFullSize();
-
-        expect(window.open).not.toHaveBeenCalled();
+        await expect(modal.viewFullSize()).resolves.toBeUndefined();
       });
     });
   });
@@ -3251,6 +3494,7 @@ describe('getMimeTypeFromFilename', () => {
     beforeEach(() => {
       modal.initElements();
       modal.assetManager = {
+        ...displayUrlMethods(),
         renameFolder: vi.fn().mockResolvedValue(),
         renameAsset: vi.fn().mockResolvedValue(),
         getAssetUrl: vi.fn((id) => `asset://${id}`),
@@ -3502,6 +3746,7 @@ describe('getMimeTypeFromFilename', () => {
       ];
       modal.isSearchMode = false;
       modal.assetManager = {
+        ...displayUrlMethods(),
         blobURLCache: new Map(),
         reverseBlobCache: new Map(),
         getBlobURLSynced: vi.fn(() => 'blob:test'),
@@ -3549,6 +3794,7 @@ describe('getMimeTypeFromFilename', () => {
       modal.currentPath = '';
       modal.assets = [];
       modal.assetManager = {
+        ...displayUrlMethods(),
         formatFileSize: vi.fn(() => '1 KB'),
         blobURLCache: new Map(),
         reverseBlobCache: new Map(),
@@ -3768,6 +4014,7 @@ describe('getMimeTypeFromFilename', () => {
       modal.folderPicker = document.createElement('div');
       modal.folderPicker.style.display = 'flex';
       modal.assetManager = {
+        ...displayUrlMethods(),
         moveFolder: vi.fn().mockResolvedValue(),
         updateAssetFolderPath: vi.fn().mockResolvedValue(),
       };
@@ -3950,6 +4197,7 @@ describe('getMimeTypeFromFilename', () => {
         { id: 'a3', filename: 'photo-backup.jpg', folderPath: 'backup', mime: 'image/jpeg' },
       ];
       modal.assetManager = {
+        ...displayUrlMethods(),
         blobURLCache: new Map(),
         reverseBlobCache: new Map(),
         getBlobURLSynced: vi.fn(() => 'blob:test'),
@@ -3986,6 +4234,7 @@ describe('getMimeTypeFromFilename', () => {
       modal.listContainer = document.createElement('div');
       modal.listTbody = document.createElement('tbody');
       modal.assetManager = {
+        ...displayUrlMethods(),
         blobURLCache: new Map(),
         reverseBlobCache: new Map(),
         getBlobURLSynced: vi.fn(() => 'blob:test'),
@@ -4024,6 +4273,7 @@ describe('getMimeTypeFromFilename', () => {
       modal.initElements();
       modal.listTbody = document.createElement('tbody');
       modal.assetManager = {
+        ...displayUrlMethods(),
         blobURLCache: new Map(),
         reverseBlobCache: new Map(),
         getBlobURLSynced: vi.fn(() => 'blob:test'),
@@ -4099,6 +4349,7 @@ describe('getMimeTypeFromFilename', () => {
     beforeEach(() => {
       modal.initElements();
       modal.assetManager = {
+        ...displayUrlMethods(),
         formatFileSize: vi.fn((bytes) => `${bytes} bytes`),
       };
       modal.locationRow = document.createElement('div');
@@ -4124,6 +4375,7 @@ describe('getMimeTypeFromFilename', () => {
     beforeEach(() => {
       modal.initElements();
       modal.assetManager = {
+        ...displayUrlMethods(),
         blobURLCache: new Map(),
         reverseBlobCache: new Map(),
         getBlobURLSynced: vi.fn(() => 'blob:test'),
@@ -4180,12 +4432,31 @@ describe('getMimeTypeFromFilename', () => {
 
       expect(row).not.toBeNull();
     });
+
+    it('marks a not-yet-sanitized SVG thumbnail so the DOM update can swap it (#2621)', () => {
+      modal.assetManager.getDisplayBlobURLSync = vi.fn(() => undefined);
+      const row = modal.createListRow({ id: 's1', filename: 'a.svg', mime: 'image/svg+xml', blob: new Blob(['<svg/>']) });
+      const img = row.querySelector('.col-thumb img');
+
+      expect(img.getAttribute('src')).toBe('placeholder');
+      expect(img.dataset.assetId).toBe('s1');
+      expect(img.dataset.assetLoading).toBe('true');
+    });
+
+    it('does not mark a ready thumbnail as loading', () => {
+      const row = modal.createListRow({ id: 'a1', filename: 'photo.jpg', mime: 'image/jpeg' });
+      const img = row.querySelector('.col-thumb img');
+
+      expect(img.getAttribute('src')).toBe('blob:test');
+      expect(img.hasAttribute('data-asset-loading')).toBe(false);
+    });
   });
 
   describe('createGridItem', () => {
     beforeEach(() => {
       modal.initElements();
       modal.assetManager = {
+        ...displayUrlMethods(),
         blobURLCache: new Map(),
         reverseBlobCache: new Map(),
         getBlobURLSynced: vi.fn(() => 'blob:test-url'),
@@ -4205,6 +4476,26 @@ describe('getMimeTypeFromFilename', () => {
       expect(item.classList.contains('media-library-item')).toBe(true);
       expect(item.dataset.assetId).toBe('a1');
       expect(item.dataset.filename).toBe('photo.jpg');
+    });
+
+    it('marks a local SVG still being sanitized as loading without a peer fetch (#2621)', () => {
+      modal.assetManager.getDisplayBlobURLSync = vi.fn(() => undefined);
+      const fetchSpy = vi.spyOn(modal, 'triggerAssetFetch').mockImplementation(() => {});
+      const item = modal.createGridItem({ id: 's1', filename: 'a.svg', mime: 'image/svg+xml', blob: new Blob(['<svg/>']) });
+      const img = item.querySelector('img');
+
+      expect(img.dataset.assetId).toBe('s1');
+      expect(img.dataset.assetLoading).toBe('true');
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('fetches from peers when the asset has no local blob', () => {
+      modal.assetManager.getBlobURLSynced = vi.fn(() => undefined);
+      const fetchSpy = vi.spyOn(modal, 'triggerAssetFetch').mockImplementation(() => {});
+
+      modal.createGridItem({ id: 'r1', filename: 'remote.jpg', mime: 'image/jpeg' });
+
+      expect(fetchSpy).toHaveBeenCalledWith('r1');
     });
 
     it('should create grid item for video asset with icon', () => {
@@ -4598,6 +4889,7 @@ describe('getMimeTypeFromFilename', () => {
   describe('duplicateSelectedAsset edge cases', () => {
     beforeEach(() => {
       modal.assetManager = {
+        ...displayUrlMethods(),
         getAsset: vi.fn(),
         insertImage: vi.fn().mockResolvedValue(),
         formatFileSize: vi.fn(() => '1 KB'),
@@ -4643,6 +4935,7 @@ describe('getMimeTypeFromFilename', () => {
   describe('renameSelectedAsset edge cases', () => {
     beforeEach(() => {
       modal.assetManager = {
+        ...displayUrlMethods(),
         renameAsset: vi.fn().mockResolvedValue(true),
         formatFileSize: vi.fn(() => '1 KB'),
         blobURLCache: new Map(),
