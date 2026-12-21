@@ -426,10 +426,15 @@
     color: #333;
 }
 
-.lomloe-saber-s2 {
+.lomloe-saber-s2,
+.lomloe-saber-s3 {
     font-size: 0.8em;
     color: #555;
     margin-top: 0.1em;
+}
+
+.lomloe-saber-s3 {
+    padding-left: 1em;
 }
 
 /* Competencias */

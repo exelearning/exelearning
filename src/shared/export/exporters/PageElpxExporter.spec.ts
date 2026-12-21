@@ -7,7 +7,7 @@
  * 3. Includes ONLY assets referenced by the exported pages (not all project assets)
  */
 
-import { describe, it, expect, beforeAll } from 'bun:test';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, spyOn } from 'bun:test';
 import { PageElpxExporter } from './PageElpxExporter';
 import type {
     ExportDocument,
@@ -773,5 +773,243 @@ describe('PageElpxExporter Unit Tests', () => {
             // The asset should be included
             expect(resourceFiles.some(f => f.includes('gallery-image.png'))).toBe(true);
         });
+    });
+});
+
+describe('PageElpxExporter — block icons, asset map gaps and asset failures', () => {
+    const ICON_ID = 'cccccccc-1111-2222-3333-444444444444';
+    const LEGACY_ICON_ID = 'dddddddd-1111-2222-3333-444444444444';
+    const BODY_ID = 'eeeeeeee-1111-2222-3333-444444444444';
+    const UNUSED_ID = 'ffffffff-1111-2222-3333-444444444444';
+
+    const asset = (id: string, filename: string): ExportAsset => ({
+        id,
+        filename,
+        originalPath: filename,
+        mime: 'image/png',
+        data: new Uint8Array([id.charCodeAt(0), 1, 2]),
+    });
+
+    const allAssets: ExportAsset[] = [
+        asset(ICON_ID, 'icon.png'),
+        asset(LEGACY_ICON_ID, 'legacy-icon.png'),
+        asset(BODY_ID, 'body.png'),
+        asset(UNUSED_ID, 'unused.png'),
+    ];
+
+    const documentWith = (pages: ExportPage[]): ExportDocument => ({
+        getMetadata: () => ({
+            title: 'Icon Test',
+            author: 'Test',
+            language: 'en',
+            description: '',
+            license: 'CC-BY-SA',
+            theme: 'base',
+        }),
+        getNavigation: () => pages,
+    });
+
+    const iconPages = (): ExportPage[] => [
+        { id: 'root', title: 'Root', parentId: null, order: 0, blocks: [] },
+        {
+            id: 'page-icons',
+            title: 'Icons',
+            parentId: 'root',
+            order: 0,
+            blocks: [
+                {
+                    id: 'block-asset-icon',
+                    name: 'Asset icon',
+                    order: 0,
+                    icon: { source: 'asset', value: `asset://${ICON_ID}.png` },
+                    components: [],
+                },
+                {
+                    id: 'block-legacy-icon',
+                    name: 'Legacy icon name',
+                    order: 1,
+                    iconName: `asset://${LEGACY_ICON_ID}/legacy-icon.png`,
+                    components: [],
+                },
+                {
+                    id: 'block-material-icon',
+                    name: 'Material icon',
+                    order: 2,
+                    icon: { source: 'material', value: 'lightbulb' },
+                    iconName: 'lightbulb',
+                    components: [
+                        {
+                            id: 'comp-body',
+                            type: 'text',
+                            order: 0,
+                            content: `<img src="asset://${BODY_ID}.png">`,
+                            properties: {},
+                        },
+                    ],
+                },
+            ],
+        },
+    ];
+
+    let resources: MockResourceProvider;
+    let zip: CapturingZipProvider;
+    let warnSpy: ReturnType<typeof spyOn>;
+    let logSpy: ReturnType<typeof spyOn>;
+
+    const resourcePaths = () => zip.getFilePaths().filter(f => f.startsWith('content/resources/'));
+
+    beforeEach(() => {
+        resources = new MockResourceProvider();
+        zip = new CapturingZipProvider();
+        warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+        logSpy = spyOn(console, 'log').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        warnSpy.mockRestore();
+        logSpy.mockRestore();
+    });
+
+    it('includes assets referenced only by block icons (icon object and legacy iconName)', async () => {
+        const assets = {
+            getAsset: async (id: string) => allAssets.find(a => a.id === id) ?? null,
+            getAllAssets: async () => allAssets,
+            getProjectAssets: async () => allAssets,
+        } as unknown as AssetProvider;
+        const exporter = new PageElpxExporter(documentWith(iconPages()), resources, assets, zip);
+
+        const result = await exporter.export({ rootPageId: 'page-icons' } as ElpxExportOptions);
+
+        expect(result.success).toBe(true);
+        expect(resourcePaths().sort()).toEqual([
+            'content/resources/body.png',
+            'content/resources/icon.png',
+            'content/resources/legacy-icon.png',
+        ]);
+        expect(zip.files.get('content/resources/icon.png')).toEqual(allAssets[0].data);
+        expect(logSpy).toHaveBeenCalledWith('[PageElpxExporter] Extracted 3 asset IDs from 1 pages');
+        expect(logSpy).toHaveBeenCalledWith('[PageElpxExporter] Added 3 filtered assets to ZIP');
+    });
+
+    it('warns and skips a referenced asset that has no export path', async () => {
+        // The metadata listing (used to build the export path map) does not know the icon asset,
+        // while the streaming iteration still yields it.
+        const assets = {
+            getAsset: async (id: string) => allAssets.find(a => a.id === id) ?? null,
+            getAllAssets: async () => allAssets,
+            getProjectAssets: async () => allAssets,
+            listAssetMetadata: async () =>
+                allAssets
+                    .filter(a => a.id !== ICON_ID)
+                    .map(({ id, filename, mime }) => ({ id, filename, mime, folderPath: '' })),
+        } as unknown as AssetProvider;
+        const exporter = new PageElpxExporter(documentWith(iconPages()), resources, assets, zip);
+
+        const result = await exporter.export({ rootPageId: 'page-icons' } as ElpxExportOptions);
+
+        expect(result.success).toBe(true);
+        expect(warnSpy).toHaveBeenCalledWith(`[PageElpxExporter] No export path for referenced asset: ${ICON_ID}`);
+        expect(resourcePaths().sort()).toEqual(['content/resources/body.png', 'content/resources/legacy-icon.png']);
+        expect(logSpy).toHaveBeenCalledWith('[PageElpxExporter] Added 2 filtered assets to ZIP');
+    });
+
+    it('warns and still exports the subtree when iterating assets fails', async () => {
+        const failure = new Error('asset store unavailable');
+        const assets = {
+            getAsset: async () => null,
+            getAllAssets: async () => allAssets,
+            getProjectAssets: async () => allAssets,
+            forEachAsset: async () => {
+                throw failure;
+            },
+        } as unknown as AssetProvider;
+        const exporter = new PageElpxExporter(documentWith(iconPages()), resources, assets, zip);
+
+        const result = await exporter.export({ rootPageId: 'page-icons' } as ElpxExportOptions);
+
+        expect(result.success).toBe(true);
+        expect(warnSpy).toHaveBeenCalledWith('[PageElpxExporter] Failed to add assets to ZIP:', failure);
+        expect(resourcePaths()).toEqual([]);
+        expect(zip.getFileAsString('content.xml')).toContain('Icons');
+    });
+
+    it('returns the number of filtered assets written and records them in the tracking list', async () => {
+        const assets = {
+            getAsset: async (id: string) => allAssets.find(a => a.id === id) ?? null,
+            getAllAssets: async () => allAssets,
+            getProjectAssets: async () => allAssets,
+        } as unknown as AssetProvider;
+        const exporter = new PageElpxExporter(documentWith(iconPages()), resources, assets, zip);
+        await exporter.export({ rootPageId: 'page-icons' } as ElpxExportOptions);
+        zip.files.clear();
+        const tracking: string[] = [];
+
+        const added = await exporter.addAssetsToZipWithResourcePath(tracking);
+
+        expect(added).toBe(3);
+        expect(tracking.sort()).toEqual([
+            'content/resources/body.png',
+            'content/resources/icon.png',
+            'content/resources/legacy-icon.png',
+        ]);
+        expect(zip.files.has('content/resources/unused.png')).toBe(false);
+    });
+
+    it('collects descendants depth-first sorted by order and re-roots the selected page', async () => {
+        const pages: ExportPage[] = [
+            { id: 'root', title: 'Root', parentId: null, order: 0, blocks: [] },
+            { id: 'section', title: 'Section', parentId: 'root', order: 3, blocks: [] },
+            { id: 'second', title: 'Second', parentId: 'section', order: 2, blocks: [] },
+            { id: 'first', title: 'First', parentId: 'section', order: 1, blocks: [] },
+            { id: 'first-child', title: 'First child', parentId: 'first', order: 0, blocks: [] },
+            { id: 'outside', title: 'Outside', parentId: 'root', order: 1, blocks: [] },
+        ];
+        const exporter = new PageElpxExporter(
+            documentWith(pages),
+            resources,
+            { getAsset: async () => null, getAllAssets: async () => [], getProjectAssets: async () => [] },
+            zip,
+        );
+        await exporter.export({ rootPageId: 'section' } as ElpxExportOptions);
+
+        const subtree = exporter.buildPageList();
+
+        expect(subtree.map(p => p.id)).toEqual(['section', 'first', 'first-child', 'second']);
+        expect(subtree[0].parentId).toBeNull();
+        // The original page object is not mutated by re-rooting.
+        expect(pages[1].parentId).toBe('root');
+    });
+
+    it('does not duplicate a selected page whose parentId points to itself', async () => {
+        const pages: ExportPage[] = [
+            { id: 'loop', title: 'Loop', parentId: 'loop', order: 0, blocks: [] },
+            { id: 'loop-child', title: 'Loop child', parentId: 'loop', order: 1, blocks: [] },
+        ];
+        const exporter = new PageElpxExporter(
+            documentWith(pages),
+            resources,
+            { getAsset: async () => null, getAllAssets: async () => [], getProjectAssets: async () => [] },
+            zip,
+        );
+        await exporter.export({ rootPageId: 'loop' } as ElpxExportOptions);
+
+        const subtree = exporter.buildPageList();
+
+        expect(subtree.map(p => p.id)).toEqual(['loop', 'loop-child']);
+        expect(subtree[0].parentId).toBeNull();
+    });
+
+    it('warns when the requested root page does not exist and falls back to the whole project', async () => {
+        const exporter = new PageElpxExporter(
+            documentWith(iconPages()),
+            resources,
+            { getAsset: async () => null, getAllAssets: async () => [], getProjectAssets: async () => [] },
+            zip,
+        );
+
+        await exporter.export({ rootPageId: 'missing-page' } as ElpxExportOptions);
+
+        expect(warnSpy).toHaveBeenCalledWith('[PageElpxExporter] Root page missing-page not found, exporting all.');
+        expect(exporter.buildPageList().map(p => p.id)).toEqual(['root', 'page-icons']);
     });
 });

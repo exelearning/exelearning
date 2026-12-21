@@ -323,7 +323,13 @@ export class GameHandler extends BaseLegacyHandler {
                         'i',
                     );
                     if (regex.test(html)) {
-                        return html.replace(regex, `$1${this.escapeHtml(newJson)}$2`);
+                        // Use a replacer function: game text is user content, and a
+                        // replacement string would expand "$1", "$&", "$'"... in it.
+                        const escapedJson = this.escapeHtml(newJson);
+                        return html.replace(
+                            regex,
+                            (_match, openTag: string, closeTag: string) => `${openTag}${escapedJson}${closeTag}`,
+                        );
                     }
                 }
                 break;
@@ -336,10 +342,13 @@ export class GameHandler extends BaseLegacyHandler {
     /**
      * Extract properties from game data div
      * Looks for *-DataGame divs and parses the JSON (encrypted or plain)
+     *
+     * @param context - Handler context; its reference resolver lets a DataGame field
+     *   stored as a `<reference key="N">` be read (issue #2852, follow-up to #2167)
      */
-    extractProperties(dict: Element, _ideviceId?: string): Record<string, unknown> {
+    extractProperties(dict: Element, _ideviceId?: string, context?: IdeviceHandlerContext): Record<string, unknown> {
         // We need the raw HTML to find the DataGame div
-        const rawHtml = this.extractHtmlView(dict);
+        const rawHtml = this.extractHtmlView(dict, context);
         if (!rawHtml) return {};
 
         // Detect which game type this is and extract data

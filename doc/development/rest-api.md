@@ -481,8 +481,13 @@ Content-Type: multipart/form-data
 
 file: <binary>
 clientId: (optional) UUID for the asset
-folderPath: (optional) Virtual folder path
+folderPath: (optional) Virtual folder path, e.g. "images/icons" ("" is the root)
 ```
+
+`folderPath` is stored as a relative POSIX path: `\` is treated as `/`, empty, `.` and `..`
+segments are dropped (not resolved), leading/trailing dots are stripped from each segment and other
+characters outside `[A-Za-z0-9_.-]` become `_`. For example, `../media` is stored as `media` and
+`/images/../etc/` as `images/etc`.
 
 **Response (201 Created):**
 ```json

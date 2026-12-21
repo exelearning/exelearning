@@ -55,9 +55,8 @@ import { warnIfProviderUrlsMissing } from './utils/platform-jwt';
 import { isRedisEnabled, connectRedis, disconnectRedis } from './redis/client';
 import { initializeCrossInstanceHandler } from './websocket/room-manager';
 import {
-    startScheduler as startCleanupScheduler,
+    applyPersistedConfigAtBoot as applyPersistedCleanupConfigAtBoot,
     stopScheduler as stopCleanupScheduler,
-    getConfigFromEnv as getCleanupConfigFromEnv,
 } from './services/cleanup-scheduler';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -750,8 +749,11 @@ async function bootstrap() {
     app.listen(PORT);
     initWebSocket();
 
-    // 7. Start cleanup scheduler (for unsaved and guest projects)
-    startCleanupScheduler(getCleanupConfigFromEnv());
+    // 7. Start cleanup scheduler (for unsaved and guest projects) from the
+    // effective configuration: /admin settings first, CLEANUP_* env as fallback.
+    // A failed settings read is logged and leaves the cleanup off: the server
+    // is already listening and must keep running.
+    await applyPersistedCleanupConfigAtBoot();
 
     // 7b. Start resource-bound sweepers: reap abandoned chunked uploads and
     // expired upload sessions so neither disk nor memory grows unbounded.
