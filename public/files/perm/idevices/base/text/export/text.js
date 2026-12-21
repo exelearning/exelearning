@@ -143,6 +143,7 @@ var $text = {
             $btn.off('click')
                 .closest('.feedback-button')
                 .removeClass('clearfix');
+            $text.initFeedbackState($btn);
 
             $btn.on('click', function () {
                 if ($text.working) return false;
@@ -154,11 +155,13 @@ var $text = {
 
                 if (feedbackEl.is(':visible')) {
                     btn.val(btn.attr('data-text-a'));
+                    $text.setFeedbackState(btn, false);
                     feedbackEl.fadeOut(() => {
                         $text.working = false;
                     });
                 } else {
                     btn.val(btn.attr('data-text-b'));
+                    $text.setFeedbackState(btn, true);
                     feedbackEl.fadeIn(() => {
                         $text.working = false;
                     });
@@ -175,6 +178,39 @@ var $text = {
                 '.exe-text-template'
             );
         }
+    },
+
+    feedbackIdCount: 0,
+
+    /**
+     * Link the feedback button to its feedback and expose its state to
+     * assistive technologies (aria-controls / aria-expanded). Kept inside
+     * the iDevice: the toggler is a candidate shared component for #2769.
+     * @param {jQuery} $btn - The feedback toggle button
+     */
+    initFeedbackState($btn) {
+        const button = $btn[0];
+        const feedbackEl = $btn.closest('.feedback-button').next('.feedback')[0];
+        if (!button || !feedbackEl) return;
+        if (!feedbackEl.id) {
+            let id;
+            do {
+                $text.feedbackIdCount += 1;
+                id = `exe-text-feedback-${$text.feedbackIdCount}`;
+            } while (document.getElementById(id));
+            feedbackEl.id = id;
+        }
+        button.setAttribute('aria-controls', feedbackEl.id);
+        $text.setFeedbackState($btn, $(feedbackEl).is(':visible'));
+    },
+
+    /**
+     * Update the state of the feedback button.
+     * @param {jQuery} $btn
+     * @param {boolean} expanded - Whether the feedback is now shown
+     */
+    setFeedbackState($btn, expanded) {
+        if ($btn[0]) $btn[0].setAttribute('aria-expanded', expanded ? 'true' : 'false');
     },
 
     replaceResourceDirectoryPaths(newDir, htmlString) {
