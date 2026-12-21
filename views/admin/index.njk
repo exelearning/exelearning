@@ -1593,6 +1593,76 @@
                         </div>
                     </div>
                 </div>
+                <!-- Project cleanup: part of the project management, below the project list -->
+                <div class="admin-card mt-4" id="projectCleanup">
+                    <div class="admin-card-header">
+                        <h5>
+                            <span class="mi mi-sm">delete_sweep</span>
+                            {{ t.cleanup or 'Project Cleanup' }}
+                        </h5>
+                    </div>
+                    <div class="admin-card-body">
+                        <div class="admin-settings-actions">
+                            <button id="cleanupSaveBtn" class="btn-admin-primary">
+                                <span class="mi mi-sm">save</span>
+                                {{ t.save or 'Save' }}
+                            </button>
+                            <span id="cleanupSaveStatus" class="admin-settings-status"></span>
+                        </div>
+
+                        <div class="maintenance-status-card maintenance-status-active">
+                            <div class="maintenance-status-icon">
+                                <span class="mi">warning</span>
+                            </div>
+                            <div class="maintenance-status-info">
+                                <strong>{{ t.cleanup_warning or 'Only two kinds of private projects without collaborators are deleted: drafts that were never saved and projects owned by guest users. Projects saved by registered users are never deleted. Deletion is permanent: their version history and files are removed and cannot be recovered.' }}</strong>
+                                <p>{{ t.cleanup_runs_immediately or 'A first cleanup runs as soon as you enable this, and then once per interval.' }}</p>
+                            </div>
+                        </div>
+
+                        <div class="admin-settings-group">
+                            <h6>{{ t.cleanup_settings or 'Automatic project cleanup' }}</h6>
+                            <div class="admin-settings-grid">
+                                <div class="admin-field">
+                                    <label for="cleanupEnabledToggle">CLEANUP_ENABLED</label>
+                                    <div class="form-check-custom">
+                                        <input type="checkbox" id="cleanupEnabledToggle" data-cleanup-setting-key="CLEANUP_ENABLED" data-setting-type="boolean" {% if adminSettings.cleanup.cleanup_enabled %}checked{% endif %}>
+                                        <span>{{ t.active or 'Active' }}</span>
+                                    </div>
+                                    <small>{{ t.cleanup_enabled_desc or 'Periodically deletes drafts that were never saved and projects owned by guest users.' }}</small>
+                                </div>
+                                <div class="admin-field">
+                                    <label for="cleanupIntervalInput">CLEANUP_INTERVAL_HOURS</label>
+                                    <input id="cleanupIntervalInput" class="admin-input" type="number" min="{{ cleanupLimits.intervalHours.min }}" max="{{ cleanupLimits.intervalHours.max }}" step="1" data-cleanup-setting-key="CLEANUP_INTERVAL_HOURS" data-setting-type="number" value="{{ adminSettings.cleanup.cleanup_interval_hours }}">
+                                    <small>{{ t.cleanup_interval_desc or 'Hours between cleanup runs.' }}</small>
+                                </div>
+                                <div class="admin-field">
+                                    <label for="cleanupUnsavedInput">CLEANUP_UNSAVED_AGE_HOURS</label>
+                                    <input id="cleanupUnsavedInput" class="admin-input" type="number" min="{{ cleanupLimits.unsavedAgeHours.min }}" max="{{ cleanupLimits.unsavedAgeHours.max }}" step="1" data-cleanup-setting-key="CLEANUP_UNSAVED_AGE_HOURS" data-setting-type="number" value="{{ adminSettings.cleanup.cleanup_unsaved_age_hours }}">
+                                    <small>{{ t.cleanup_unsaved_desc or 'Delete never-saved drafts after this many hours.' }}</small>
+                                </div>
+                                <div class="admin-field">
+                                    <label for="cleanupGuestInput">CLEANUP_GUEST_AGE_DAYS</label>
+                                    <input id="cleanupGuestInput" class="admin-input" type="number" min="{{ cleanupLimits.guestAgeDays.min }}" max="{{ cleanupLimits.guestAgeDays.max }}" step="1" data-cleanup-setting-key="CLEANUP_GUEST_AGE_DAYS" data-setting-type="number" value="{{ adminSettings.cleanup.cleanup_guest_age_days }}">
+                                    <small>{{ t.cleanup_guest_desc or 'Delete projects owned by guest users after this many days.' }}</small>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="admin-settings-group">
+                            <h6>{{ t.cleanup_preview_title or 'Projects eligible right now' }}</h6>
+                            <div class="admin-settings-actions">
+                                <button id="cleanupPreviewBtn" class="btn-admin-outline btn-sm">
+                                    <span class="mi mi-sm">refresh</span>
+                                    {{ t.cleanup_preview_refresh or 'Refresh count' }}
+                                </button>
+                                <span id="cleanupPreviewStatus" class="admin-settings-status"></span>
+                            </div>
+                            <p id="cleanupPreviewResult" class="mb-1">—</p>
+                            <small>{{ t.cleanup_preview_help or 'Informational count with the retention values in the form, saved or not. It is not a deletion and the number can change before the next run.' }}</small>
+                        </div>
+                    </div>
+                </div>
             </section>
 
             <!-- Styles Section -->
@@ -2285,6 +2355,7 @@ window.$eXeLearningCustom = {
             confirm_delete_bulk: '{{ t.confirm_delete_bulk or "Are you sure you want to delete {count} users?" }}',
             confirm_delete_project: '{{ t.confirm_delete_project or "Are you sure you want to delete this project?" }}',
             confirm_delete_project_bulk: '{{ t.confirm_delete_project_bulk or "Are you sure you want to delete {count} projects?" }}',
+            cleanup_confirm_enable: '{{ t.cleanup_confirm_enable or "Enabling the cleanup permanently deletes {count} projects right now, and more once per interval. Continue?" }}',
             loading: '{{ t.loading or "Loading" }}',
             dashboard: '{{ t.dashboard or "Dashboard" }}',
             users: '{{ t.users or "Users" }}',
@@ -2517,6 +2588,140 @@ window.$eXeLearningCustom = {
                     }
                 } finally {
                     sharingSaveBtn.removeAttribute('disabled');
+                }
+            });
+        }
+
+        // Project cleanup settings
+        const cleanupSaveBtn = document.getElementById('cleanupSaveBtn');
+        const cleanupSaveStatus = document.getElementById('cleanupSaveStatus');
+        const cleanupPreviewBtn = document.getElementById('cleanupPreviewBtn');
+        const cleanupPreviewStatus = document.getElementById('cleanupPreviewStatus');
+        const cleanupPreviewResult = document.getElementById('cleanupPreviewResult');
+
+        const cleanupEnabledToggle = document.getElementById('cleanupEnabledToggle');
+        const cleanupUnsavedInput = document.getElementById('cleanupUnsavedInput');
+        const cleanupGuestInput = document.getElementById('cleanupGuestInput');
+        // Whether the cleanup is on in the saved settings: turning it on runs a
+        // sweep at once, so that save asks for confirmation first.
+        let cleanupEnabledSaved = !!(cleanupEnabledToggle && cleanupEnabledToggle.checked);
+
+        // Count with the retention values in the form, saved or not, so the
+        // administrator sees what enabling would delete before doing it.
+        async function fetchCleanupPreview() {
+            const params = new URLSearchParams();
+            if (cleanupUnsavedInput && cleanupUnsavedInput.value) params.set('unsavedAgeHours', cleanupUnsavedInput.value);
+            if (cleanupGuestInput && cleanupGuestInput.value) params.set('guestAgeDays', cleanupGuestInput.value);
+            const res = await fetch(`${API_BASE}/cleanup/preview?${params}`, { credentials: 'include' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.message || 'Failed to load preview');
+            return data;
+        }
+
+        async function loadCleanupPreview() {
+            if (!cleanupPreviewResult) return;
+            if (cleanupPreviewStatus) {
+                cleanupPreviewStatus.textContent = '{{ t.loading or "Loading..." }}';
+                cleanupPreviewStatus.classList.remove('success', 'error');
+            }
+            try {
+                const data = await fetchCleanupPreview();
+                cleanupPreviewResult.textContent =
+                    '{{ t.cleanup_preview_total or "Total" }}: ' + data.total +
+                    ' ({{ t.cleanup_preview_unsaved or "Never-saved drafts" }}: ' + data.unsaved +
+                    ', {{ t.cleanup_preview_guest or "Guest projects" }}: ' + data.guest + ')';
+                if (cleanupPreviewStatus) cleanupPreviewStatus.textContent = '';
+            } catch (err) {
+                cleanupPreviewResult.textContent = '—';
+                if (cleanupPreviewStatus) {
+                    cleanupPreviewStatus.textContent = '{{ t.cleanup_preview_error or "Could not read the count" }}';
+                    cleanupPreviewStatus.classList.add('error');
+                }
+            }
+        }
+
+        if (cleanupPreviewBtn) {
+            cleanupPreviewBtn.addEventListener('click', loadCleanupPreview);
+        }
+
+        let cleanupPreviewTimer = null;
+        for (const input of [cleanupUnsavedInput, cleanupGuestInput]) {
+            input?.addEventListener('input', () => {
+                clearTimeout(cleanupPreviewTimer);
+                cleanupPreviewTimer = setTimeout(loadCleanupPreview, 400);
+            });
+        }
+
+        // The card lives in the Projects section: count when it is shown.
+        document.querySelector('.admin-nav-link[data-section="projects"]')?.addEventListener('click', () => {
+            loadCleanupPreview();
+        });
+
+        if (cleanupSaveBtn) {
+            cleanupSaveBtn.addEventListener('click', async () => {
+                cleanupSaveBtn.setAttribute('disabled', 'disabled');
+                if (cleanupSaveStatus) {
+                    cleanupSaveStatus.textContent = '{{ t.saving or "Saving..." }}';
+                    cleanupSaveStatus.classList.remove('success', 'error');
+                }
+
+                try {
+                    const toggle = cleanupEnabledToggle;
+                    const intervalInput = document.getElementById('cleanupIntervalInput');
+                    const unsavedInput = cleanupUnsavedInput;
+                    const guestInput = cleanupGuestInput;
+
+                    // Enabling deletes at once: confirm with the count for the
+                    // values about to be saved. Cancelling saves nothing.
+                    if (toggle && toggle.checked && !cleanupEnabledSaved) {
+                        const preview = await fetchCleanupPreview();
+                        if (!confirm(T.cleanup_confirm_enable.replace('{count}', preview.total))) {
+                            if (cleanupSaveStatus) cleanupSaveStatus.textContent = '';
+                            return;
+                        }
+                    }
+
+                    // Send what the form holds. The old per-field fallbacks
+                    // restated the defaults a fourth time, and a missing input
+                    // is a template bug, not a reason to save a guessed value.
+                    const settings = [
+                        { key: 'CLEANUP_ENABLED', value: toggle && toggle.checked ? 'true' : 'false', type: 'boolean' },
+                    ];
+                    for (const input of [intervalInput, unsavedInput, guestInput]) {
+                        if (input) {
+                            settings.push({
+                                key: input.getAttribute('data-cleanup-setting-key'),
+                                value: input.value,
+                                type: 'number',
+                            });
+                        }
+                    }
+                    const res = await fetch(`${API_BASE}/settings`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        credentials: 'include',
+                        body: JSON.stringify({ settings }),
+                    });
+                    const resData = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(resData.message || 'Failed to save');
+                    cleanupEnabledSaved = !!(toggle && toggle.checked);
+
+                    if (cleanupSaveStatus) {
+                        cleanupSaveStatus.textContent = '{{ t.saved or "Saved" }}';
+                        cleanupSaveStatus.classList.add('success');
+                        setTimeout(() => {
+                            cleanupSaveStatus.textContent = '';
+                            cleanupSaveStatus.classList.remove('success');
+                        }, 3000);
+                    }
+                    loadCleanupPreview();
+                } catch (err) {
+                    if (cleanupSaveStatus) {
+                        cleanupSaveStatus.textContent = err.message || '{{ t.error_saving or "Error saving" }}';
+                        cleanupSaveStatus.classList.add('error');
+                    }
+                } finally {
+                    cleanupSaveBtn.removeAttribute('disabled');
                 }
             });
         }
