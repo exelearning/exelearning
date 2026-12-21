@@ -807,6 +807,45 @@ describe('Assets API v1', () => {
             expect(body.success).toBe(true);
             // Path traversal should be sanitized
             expect(body.data.folderPath).not.toContain('..');
+            expect(body.data.folderPath).toBe('etc/passwd');
+        });
+
+        it.each([
+            ['../media', 'media'],
+            ['a/../../b', 'a/b'],
+            ['/a/', 'a'],
+            ['a//b', 'a/b'],
+            ['./a', 'a'],
+            ['a\\b\\', 'a/b'],
+            ['/../etc/', 'etc'],
+            ['   ', ''],
+        ])('stores folderPath %p as the relative POSIX path %p', async (input, expected) => {
+            const projectUuid = `user-project-folder-${crypto.randomUUID()}`;
+            await db
+                .insertInto('projects')
+                .values({ uuid: projectUuid, title: 'User Project', owner_id: userId, created_at: now() })
+                .execute();
+
+            const formData = new FormData();
+            formData.append('file', new Blob(['test'], { type: 'text/plain' }), 'test.txt');
+            formData.append('folderPath', input);
+
+            const response = await app.handle(
+                new Request(`http://localhost/projects/${projectUuid}/assets`, {
+                    method: 'POST',
+                    headers: { Authorization: `Bearer ${userToken}` },
+                    body: formData,
+                }),
+            );
+            expect(response.status).toBe(201);
+            const body = (await response.json()) as { success: boolean; data: { id: number; folderPath: string } };
+            expect(body.data.folderPath).toBe(expected);
+            const stored = await db
+                .selectFrom('assets')
+                .select('folder_path')
+                .where('id', '=', body.data.id)
+                .executeTakeFirstOrThrow();
+            expect(stored.folder_path).toBe(expected);
         });
 
         it('should return 404 when downloading asset with missing file on disk', async () => {

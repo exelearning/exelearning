@@ -886,6 +886,7 @@ export function generateStaticHtml(bundleData: object): string {
 
     // Replace placeholders with dynamic content
     html = html.replace(/\{\{BUILD_VERSION\}\}/g, buildVersion);
+    html = html.replace('{{UI_LOCALES_JSON}}', JSON.stringify(LOCALES));
     html = html.replace('{{MENU_STRUCTURE_HTML}}', generateMenuStructureHtml());
     html = html.replace('{{MENU_IDEVICES_HTML}}', generateMenuIdevicesHtml());
     html = html.replace('{{MENU_HEAD_TOP_HTML}}', generateMenuHeadTopHtml());
