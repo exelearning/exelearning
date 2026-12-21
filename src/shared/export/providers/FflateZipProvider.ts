@@ -11,6 +11,13 @@
 import * as fflate from 'fflate';
 import type { ZipProvider, ZipArchive } from '../interfaces';
 
+/**
+ * General purpose bit 3 (data descriptor), as fflate's `flag` expects it: fflate writes `flag << 1`.
+ * Its streaming Zip sets the bit only in local headers, and 7-Zip reports the mismatch with the
+ * central directory as a header error (#2931). Setting it here writes it in both.
+ */
+const DATA_DESCRIPTOR_FLAG = 4;
+
 /** Compression level accepted by fflate (0 = store, 9 = max). */
 type ZipCompressionLevel = NonNullable<fflate.DeflateOptions['level']>;
 
@@ -167,7 +174,9 @@ export class FflateZipProvider implements ZipProvider, ZipArchive {
                 const file = shouldDeflate
                     ? new fflate.ZipDeflate(filePath, { level: 6 })
                     : new fflate.ZipPassThrough(filePath);
-                zipper.add(file);
+                const entry: fflate.ZipInputFile = file;
+                entry.flag = (entry.flag ?? 0) | DATA_DESCRIPTOR_FLAG;
+                zipper.add(entry);
                 file.push(data, true);
 
                 if (shouldDeflate) {
