@@ -714,6 +714,34 @@ describe('Summary HTML generation', () => {
         expect(saved.lomloeSummaryHtml).toContain('data-lomloe-tip="Números naturales');
     });
 
+    it('summary tooltip includes the third-level text of a saber', async () => {
+        const selId = makeSaberSelId('Educación Primaria', '1º Primaria', 'MAT', 'I. Sentido numérico', 'PM01SBI.1.1.1');
+        $exeDevice.init(el, {
+            lomloeDataset: 'ES-CN',
+            lomloeSelections: [
+                {
+                    id: selId,
+                    type: 'saber',
+                    dataset: 'ES-CN',
+                    etapa: 'Educación Primaria',
+                    nivel: '1º Primaria',
+                    codArea: 'MAT',
+                    denominacion: 'Matemáticas',
+                    bloque: 'I. Sentido numérico',
+                    nombre: 'PM01SBI.1.1.1',
+                    subtitulo1: '1. Números naturales',
+                    subtitulo2: '1.1. Conteo',
+                    subtitulo3: '1.1.1. Conteo de diez en diez',
+                },
+            ],
+        });
+        await new Promise(r => setTimeout(r, 50));
+        const saved = $exeDevice.save();
+        expect(saved.lomloeSummaryHtml).toContain(
+            'data-lomloe-tip="1. Números naturales — 1.1. Conteo — 1.1.1. Conteo de diez en diez"',
+        );
+    });
+
     it('saberes appear in a shared rowspan cell when criterios also exist', async () => {
         const saberId = makeSaberSelId(
             'Educación Primaria',
