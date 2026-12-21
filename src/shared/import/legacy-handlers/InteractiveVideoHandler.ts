@@ -17,6 +17,7 @@
  * 4. Convert to <script id="exe-interactive-video-contents" type="application/json">
  */
 
+import { resolveFieldInstances } from '../resolveFieldInstances';
 import { BaseLegacyHandler } from './BaseLegacyHandler';
 import type { IdeviceHandlerContext, FeedbackResult } from './IdeviceHandler';
 
@@ -51,14 +52,14 @@ export class InteractiveVideoHandler extends BaseLegacyHandler {
      * Based on Symfony OdeXmlUtil.php lines 2441-2476
      *
      * @param dict - Dictionary element
-     * @param _context - Context with language, etc.
+     * @param context - Context with language and the `<reference>` resolver
      * @returns Transformed HTML content
      */
-    extractHtmlView(dict: Element, _context?: IdeviceHandlerContext): string {
+    extractHtmlView(dict: Element, context?: IdeviceHandlerContext): string {
         if (!dict) return '';
 
         // Get raw HTML from fields (JsIdevice format)
-        const rawHtml = this.extractFieldsHtml(dict);
+        const rawHtml = this.extractFieldsHtml(dict, context);
         if (!rawHtml) return '';
 
         // Check if this is an interactive video
@@ -331,10 +332,14 @@ export class InteractiveVideoHandler extends BaseLegacyHandler {
      * Uses a custom extraction that doesn't convert \n to newlines,
      * since the JSON inside the script tag uses \n as escape sequences.
      *
+     * Fields serialized earlier in contentv3.xml appear as `<reference key="N">`
+     * back-pointers; they are resolved through `context.resolveReference` (#2853).
+     *
      * @param dict - Dictionary element
+     * @param context - Optional handler context providing the reference resolver
      * @returns HTML content
      */
-    private extractFieldsHtml(dict: Element): string {
+    private extractFieldsHtml(dict: Element, context?: IdeviceHandlerContext): string {
         const contents: string[] = [];
         const children = this.getChildElements(dict);
 
@@ -349,7 +354,7 @@ export class InteractiveVideoHandler extends BaseLegacyHandler {
                 const listEl = children[i + 1];
                 if (listEl && listEl.tagName === 'list') {
                     // Extract content from each field
-                    const fieldInstances = this.getChildElements(listEl).filter(el => el.tagName === 'instance');
+                    const fieldInstances = resolveFieldInstances(listEl, context?.resolveReference);
 
                     for (const fieldInst of fieldInstances) {
                         const fieldClass = fieldInst.getAttribute('class') || '';
@@ -415,14 +420,14 @@ export class InteractiveVideoHandler extends BaseLegacyHandler {
      *
      * @param dict - Dictionary element
      * @param ideviceId - ID of the iDevice
-     * @param _context - Context with language, etc.
+     * @param context - Context with language and the `<reference>` resolver
      * @returns Properties object
      */
-    extractProperties(dict: Element, ideviceId?: string, _context?: IdeviceHandlerContext): Record<string, unknown> {
+    extractProperties(dict: Element, ideviceId?: string, context?: IdeviceHandlerContext): Record<string, unknown> {
         if (!dict) return {};
 
         // Get the transformed HTML (which has the JSON script)
-        const html = this.extractHtmlView(dict);
+        const html = this.extractHtmlView(dict, context);
         if (!html) return {};
 
         // Extract JSON from the transformed script

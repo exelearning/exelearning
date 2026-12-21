@@ -5,6 +5,7 @@ import {
     isWithinBase,
     safeJoin,
     sanitizeFileExtension,
+    sanitizeFolderPath,
     UnsafePathError,
 } from './safe-path';
 
@@ -135,6 +136,51 @@ describe('safe-path', () => {
         it('returns empty string for non-string input', () => {
             expect(sanitizeFileExtension(undefined)).toBe('');
             expect(sanitizeFileExtension(null)).toBe('');
+        });
+    });
+    describe('sanitizeFolderPath', () => {
+        it.each([
+            ['images', 'images'],
+            ['images/icons', 'images/icons'],
+            ['../media', 'media'],
+            ['/../etc/', 'etc'],
+            ['/images/../../etc/', 'images/etc'],
+            ['a/../../b', 'a/b'],
+            ['../../..', ''],
+            ['/a/', 'a'],
+            ['///a///b///', 'a/b'],
+            ['a//b', 'a/b'],
+            ['./a', 'a'],
+            ['a/./b/.', 'a/b'],
+            ['.hidden/v1.', 'hidden/v1'],
+            ['...', ''],
+            ['a..b', 'a..b'],
+            ['a\\b', 'a/b'],
+            ['..\\..\\windows', 'windows'],
+            [' docs / unit 1 ', 'docs/unit_1'],
+            ['images/<script>', 'images/_script_'],
+            ['', ''],
+            ['   ', ''],
+            ['/', ''],
+        ])('normalizes %p to %p', (input, expected) => {
+            expect(sanitizeFolderPath(input)).toBe(expected);
+        });
+
+        it('never yields a leading/trailing slash or an empty, "." or ".." segment', () => {
+            for (const input of ['../x', 'x/..', '/./../x/./', '\\x\\', '.././x//y/.']) {
+                const result = sanitizeFolderPath(input);
+                expect(result.startsWith('/')).toBe(false);
+                expect(result.endsWith('/')).toBe(false);
+                for (const segment of result.split('/')) {
+                    expect(['', '.', '..']).not.toContain(segment);
+                }
+            }
+        });
+
+        it('returns the root for non-string input', () => {
+            expect(sanitizeFolderPath(undefined)).toBe('');
+            expect(sanitizeFolderPath(null)).toBe('');
+            expect(sanitizeFolderPath(42)).toBe('');
         });
     });
 });
