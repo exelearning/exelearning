@@ -148,6 +148,42 @@ describe('FflateZipProvider', () => {
                 expect(new TextDecoder().decode(unzipped['test.txt'])).toBe('Test content');
             });
 
+            it('writes the same flags in local and central headers', async () => {
+                const archive = newArchive();
+                archive.addFile('index.html', '<p>deflated</p>');
+                archive.addFile('image.png', new Uint8Array([1, 2, 3]));
+                archive.addFile('año.html', '<p>UTF-8 name</p>');
+
+                const zipBuffer = await archive.generate();
+                const view = new DataView(zipBuffer.buffer, zipBuffer.byteOffset, zipBuffer.byteLength);
+                const endRecord = zipBuffer.length - 22; // No archive comment
+                expect(view.getUint32(endRecord, true)).toBe(0x06054b50);
+
+                const entryCount = view.getUint16(endRecord + 10, true);
+                expect(entryCount).toBe(3);
+
+                let central = view.getUint32(endRecord + 16, true);
+                for (let i = 0; i < entryCount; i++) {
+                    expect(view.getUint32(central, true)).toBe(0x02014b50);
+                    const local = view.getUint32(central + 42, true);
+                    expect(view.getUint32(local, true)).toBe(0x04034b50);
+
+                    const centralFlags = view.getUint16(central + 8, true);
+                    expect(centralFlags).toBe(view.getUint16(local + 6, true));
+                    expect(centralFlags & 8).toBe(8); // Data descriptor
+                    central +=
+                        46 +
+                        view.getUint16(central + 28, true) +
+                        view.getUint16(central + 30, true) +
+                        view.getUint16(central + 32, true);
+                }
+
+                const unzipped = unzipSync(zipBuffer);
+                expect(new TextDecoder().decode(unzipped['index.html'])).toBe('<p>deflated</p>');
+                expect(unzipped['image.png']).toEqual(new Uint8Array([1, 2, 3]));
+                expect(new TextDecoder().decode(unzipped['año.html'])).toBe('<p>UTF-8 name</p>');
+            });
+
             it('should generate empty ZIP for empty archive', async () => {
                 const archive = newArchive();
                 const zipBuffer = await archive.generate();
