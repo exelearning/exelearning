@@ -1,0 +1,188 @@
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { installDom, query } from '../../shared/idevice/testing/dom';
+import { type FormBuilderData, formBuilderData, textFor } from './data';
+import { formBuilderRuntime, shuffled } from './runtime';
+
+const texts = {
+    check: 'Check',
+    right: 'Correct',
+    wrong: 'Incorrect',
+    retry: 'Try again',
+    hint: 'Hint',
+    choose: 'Select an answer.',
+    score: 'Score',
+};
+
+const question = (id: string) => ({
+    id,
+    text: `<b>${id}</b>?`,
+    options: [
+        { id: 'a', text: 'Yes' },
+        { id: 'b', text: 'No' },
+    ],
+    correctOptionId: 'a',
+    feedbackWrong: 'Read $& again',
+    hint: 'Think',
+});
+
+const sample = (behaviour: Partial<FormBuilderData['behaviour']> = {}, ideviceId = 'one') => ({
+    version: 1,
+    ideviceId,
+    instructions: 'First\n\nSecond\nline',
+    questions: [question('q1'), question('q2')],
+    behaviour,
+    defaultTexts: texts,
+});
+
+describe('form-builder runtime', () => {
+    let restore: () => void;
+    const runtime = formBuilderRuntime();
+
+    const show = (data: ReturnType<typeof sample>) => {
+        const host = document.body.appendChild(document.createElement('div'));
+        host.id = data.ideviceId;
+        host.innerHTML = runtime.renderView(data, null, '<div class="t">{content}</div>') as string;
+        runtime.renderBehaviour(data);
+        runtime.init();
+        return host;
+    };
+    const card = (host: Element, position: number) => {
+        const element = host.querySelectorAll<HTMLElement>('.exe-activity-question')[position];
+        return {
+            element,
+            answer: (value: string) => {
+                query<HTMLInputElement>(`input[value="${value}"]`, element).checked = true;
+            },
+            check: () => query<HTMLButtonElement>('.exe-activity-check', element),
+            retry: () => query<HTMLButtonElement>('.exe-activity-retry', element),
+            result: () => query('.exe-activity-result', element),
+        };
+    };
+    const score = (host: Element) => query('.exe-activity-score', host).textContent;
+
+    beforeEach(() => {
+        restore = installDom();
+    });
+    afterEach(() => restore());
+
+    it('has nothing to show without data', () => {
+        expect(runtime.renderView({}, null, '{content}')).toBe(false);
+        runtime.renderBehaviour(null);
+        runtime.renderBehaviour(sample());
+        expect(document.querySelector('.exe-activity')).toBeNull();
+    });
+
+    it('shows author texts as text', () => {
+        const host = show(sample());
+        expect(query('legend', host).textContent).toBe('<b>q1</b>?');
+        expect(query('.exe-activity-instructions', host).innerHTML).toBe('<p>First</p><p>Second<br>line</p>');
+        expect(query('.t', host).firstElementChild?.className).toBe('exe-activity exe-form-builder');
+    });
+
+    it('is complete without JavaScript, and does not offer buttons that would not work', () => {
+        const html = runtime.renderView(sample(), null, '') as string;
+        expect(html.match(/<button/g)?.length).toBe(html.match(/<button[^>]* hidden>/g)?.length);
+    });
+
+    it('asks for an answer, corrects it and lets the learner try again', () => {
+        const host = show(sample());
+        const first = card(host, 0);
+        first.check().click();
+        expect(first.result().textContent).toBe('Select an answer.');
+        expect(document.activeElement).toBe(query('input', first.element));
+
+        first.answer('b');
+        first.check().click();
+        expect(first.result().className).toContain('is-wrong');
+        expect(first.result().textContent).toBe('IncorrectRead $& again');
+        expect(first.check().hidden).toBe(true);
+        expect(document.activeElement).toBe(first.retry());
+
+        first.retry().click();
+        expect(first.result().textContent).toBe('');
+        expect(query<HTMLInputElement>('input:checked, input', first.element).disabled).toBe(false);
+        first.answer('a');
+        first.check().click();
+        expect(first.result().className).toContain('is-right');
+        expect(first.retry().hidden).toBe(true);
+        expect(score(host)).toBe('');
+
+        const second = card(host, 1);
+        second.answer('b');
+        second.check().click();
+        expect(score(host)).toBe('Score: 1 / 2');
+        second.retry().click();
+        expect(score(host)).toBe('');
+    });
+
+    it('can correct all the questions at the end', () => {
+        const host = show(sample({ feedback: 'end', retry: false }));
+        const all = query<HTMLButtonElement>('.exe-activity-check', host);
+        expect(host.querySelectorAll('.exe-activity-check')).toHaveLength(1);
+        card(host, 0).answer('a');
+        all.click();
+        expect(card(host, 1).result().className).toContain('is-unanswered');
+        expect(all.hidden).toBe(false);
+        card(host, 1).answer('b');
+        all.click();
+        expect(all.hidden).toBe(true);
+        expect(score(host)).toBe('Score: 1 / 2');
+        expect(host.querySelector('.exe-activity-retry')).toBeNull();
+    });
+
+    it('brings the common button back when a question is tried again', () => {
+        const host = show(sample({ feedback: 'end' }));
+        const all = query<HTMLButtonElement>('.exe-activity > .exe-activity-check', host);
+        card(host, 0).answer('b');
+        card(host, 1).answer('a');
+        all.click();
+        card(host, 0).retry().click();
+        expect(all.hidden).toBe(false);
+    });
+
+    it('keeps two copies in the same page apart, and starts each one once', () => {
+        const one = show(sample());
+        const two = show(sample({}, 'two'));
+        runtime.renderBehaviour(sample());
+        card(one, 0).answer('b');
+        card(two, 0).answer('a');
+        expect(query<HTMLInputElement>('input', one).name).not.toBe(query<HTMLInputElement>('input', two).name);
+        card(one, 0).check().click();
+        expect(card(one, 0).result().className).toContain('is-wrong');
+        expect(card(two, 0).result().textContent).toBe('');
+    });
+
+    it('shuffles without losing anything', () => {
+        const host = show(sample({ shuffleQuestions: true, shuffleOptions: true }));
+        const ids = [...host.querySelectorAll<HTMLElement>('[data-question]')].map(item => item.dataset.question);
+        expect(ids.sort()).toEqual(['q1', 'q2']);
+        expect(host.querySelectorAll('input')).toHaveLength(4);
+        expect(shuffled([1, 2, 3], () => 0)).toEqual([2, 3, 1]);
+    });
+});
+
+describe('form-builder data', () => {
+    it('repairs incomplete data', () => {
+        const data = formBuilderData.parse({
+            questions: [null, { options: [{ text: 'Only' }], correctOptionId: 'x' }],
+        });
+        expect(data.questions).toHaveLength(2);
+        expect(data.questions.every(item => item.options.length === 2 && item.correctOptionId === '')).toBe(true);
+        expect(data.behaviour).toEqual({
+            feedback: 'each',
+            retry: true,
+            shuffleQuestions: false,
+            shuffleOptions: false,
+        });
+    });
+
+    it('prefers the text of the author to the default one', () => {
+        const data = formBuilderData.parse({
+            texts: { check: ' Go ' },
+            defaultTexts: { check: 'Check', right: 'Yes' },
+        });
+        expect(textFor(data, 'check')).toBe('Go');
+        expect(textFor(data, 'right')).toBe('Yes');
+        expect(textFor(data, 'wrong')).toBe('wrong');
+    });
+});

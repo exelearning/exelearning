@@ -3177,6 +3177,51 @@ describe('IdeviceNode', () => {
             vi.useRealTimers();
         });
 
+        describe('with an edition that reports its own errors', () => {
+            beforeEach(() => {
+                vi.useFakeTimers();
+                idevice.mode = 'edition';
+                idevice.toogleIdeviceButtonsState = vi.fn();
+                idevice.releaseYjsEditingLock = vi.fn();
+                eXeLearning.app.modals.alert.show = vi.fn();
+            });
+
+            afterEach(() => {
+                vi.useRealTimers();
+                delete global.$exeDevice;
+            });
+
+            it('keeps the editor open, locked and without dialogs while there are errors', async () => {
+                global.$exeDevice = { validateBeforeSave: vi.fn().mockReturnValue(false) };
+
+                const result = await idevice.save(true);
+                vi.advanceTimersByTime(1000);
+
+                expect(result).toBe(false);
+                expect(idevice.saveIdeviceProcess).not.toHaveBeenCalled();
+                expect(idevice.releaseYjsEditingLock).not.toHaveBeenCalled();
+                expect(idevice.toogleIdeviceButtonsState).toHaveBeenCalledWith(false);
+                expect(eXeLearning.app.modals.alert.show).not.toHaveBeenCalled();
+            });
+
+            it('saves once there are no errors', async () => {
+                global.$exeDevice = { validateBeforeSave: vi.fn().mockReturnValue(true) };
+
+                await expect(idevice.save(true)).resolves.toBe(true);
+                expect(idevice.saveIdeviceProcess).toHaveBeenCalled();
+            });
+
+            it('does not ask the open edition when this iDevice is not the one in edition', async () => {
+                idevice.mode = 'export';
+                global.$exeDevice = { validateBeforeSave: vi.fn().mockReturnValue(false) };
+
+                await idevice.save(true);
+
+                expect(global.$exeDevice.validateBeforeSave).not.toHaveBeenCalled();
+                expect(idevice.saveIdeviceProcess).toHaveBeenCalled();
+            });
+        });
+
         it('releases lock in Yjs when enabled', async () => {
             eXeLearning.app.project._yjsEnabled = true;
             idevice.yjsComponentId = 'yjs-comp';

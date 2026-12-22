@@ -1,0 +1,85 @@
+import type { Page } from '@playwright/test';
+import { test, expect } from '../../fixtures/auth.fixture';
+import {
+    addIdevice,
+    editIdevice,
+    getPreviewFrame,
+    gotoWorkarea,
+    saveIdevice,
+    saveProject,
+    selectFirstPage,
+    waitForAppReady,
+    waitForPreviewContent,
+} from '../../helpers/workarea-helpers';
+
+/**
+ * form-builder is the reference iDevice of the shared kit (Refs #2769): errors are shown next to the fields, never in
+ * a dialog, and nothing written is lost.
+ */
+
+const NODE = '#node-content article .idevice_node.form-builder';
+
+async function openWorkarea(page: Page, projectUuid: string): Promise<void> {
+    await gotoWorkarea(page, projectUuid);
+    await waitForAppReady(page);
+    await selectFirstPage(page);
+}
+
+test.describe('form-builder iDevice', () => {
+    test('explains errors in the form, saves once fixed and works for learners', async ({
+        authenticatedPage: page,
+        createProject,
+    }) => {
+        const projectUuid = await createProject(page, 'Form builder');
+        await openWorkarea(page, projectUuid);
+        await addIdevice(page, 'form-builder');
+
+        const node = page.locator(NODE).first();
+        const form = node.locator('.exe-kit');
+        await expect(form).toBeVisible();
+        await expect(form.locator('[aria-invalid="true"]')).toHaveCount(0);
+        const id = (await node.getAttribute('id')) as string;
+
+        // Saving with everything empty: still in edition, no dialog, focus on the first error.
+        await node.locator('.btn-save-idevice').click();
+        await expect(form.locator('.exe-kit-alert.alert-danger li')).toHaveCount(4);
+        const statement = form.locator('textarea').first();
+        await expect(statement).toBeFocused();
+        await expect(statement).toHaveAttribute('aria-invalid', 'true');
+        // The dialog of classic iDevices opens half a second after a failed save.
+        await page.waitForTimeout(800);
+        await expect(page.locator('.modal.show')).toHaveCount(0);
+        await expect(node).toHaveAttribute('mode', 'edition');
+
+        await statement.fill('Capital of Italy?');
+        const options = form.locator('.exe-kit-option .exe-kit-input');
+        await options.nth(0).fill('Rome');
+        await options.nth(1).fill('Venice');
+        await form.locator('input[type="radio"]').first().check();
+        await expect(form.locator('.exe-kit-alert.alert-danger')).toBeHidden();
+        await saveIdevice(page, id);
+
+        const activity = page.locator(NODE).first().locator('.exe-form-builder');
+        await expect(activity.locator('legend')).toHaveText('Capital of Italy?');
+
+        // What was saved survives a reload and can be edited again.
+        await saveProject(page);
+        await openWorkarea(page, projectUuid);
+        await editIdevice(page, id);
+        await expect(page.locator(`${NODE} textarea`).first()).toHaveValue('Capital of Italy?');
+        await expect(page.locator(`${NODE} input[type="radio"]`).first()).toBeChecked();
+        await saveIdevice(page, id);
+
+        // And the exported activity corrects the answers.
+        expect(await waitForPreviewContent(page)).toBe(true);
+        const preview = getPreviewFrame(page).locator('.exe-form-builder');
+        await preview.locator('input[type="radio"]').nth(1).check();
+        await preview.locator('.exe-activity-check').click();
+        await expect(preview.locator('.exe-activity-result')).toHaveClass(/is-wrong/);
+        await preview.locator('.exe-activity-retry').click();
+        await preview.locator('input[type="radio"]').first().check();
+        await preview.locator('.exe-activity-check').click();
+        await expect(preview.locator('.exe-activity-result')).toHaveClass(/is-right/);
+        await expect(preview.locator('.exe-activity-score')).toContainText('1 / 1');
+    });
+});

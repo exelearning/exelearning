@@ -891,6 +891,7 @@ export default class IdeviceNode {
             .querySelector('#saveIdevice' + this.odeIdeviceId)
             .addEventListener('click', (e) => {
                 if (e.target.disabled) return;
+                if (this.hasUnresolvedEditionErrors()) return;
 
                 this.toogleIdeviceButtonsState(true);
                 // Save and desactivate component flag
@@ -3092,9 +3093,28 @@ export default class IdeviceNode {
      *******************************************************************************/
 
     /**
+     * Whether the open edition has errors that it has already shown to the author.
+     *
+     * Optional part of the edition contract: an edition with `validateBeforeSave()`
+     * explains next to each field what is missing, so nothing is saved, the
+     * editing lock is kept and no error dialog is opened. Editions without it
+     * keep reporting from `save()`.
+     *
+     * @returns {Boolean}
+     */
+    hasUnresolvedEditionErrors() {
+        if (this.mode !== 'edition' || typeof $exeDevice === 'undefined' || !$exeDevice) return false;
+        return typeof $exeDevice.validateBeforeSave === 'function' && $exeDevice.validateBeforeSave() === false;
+    }
+
+    /**
      * Edition -> Export
      */
     async save(loadPage) {
+        if (this.hasUnresolvedEditionErrors()) {
+            this.toogleIdeviceButtonsState(false);
+            return false;
+        }
         clearInterval(this.checkDeviceLoadInterval);
         // Stop any playing audio when exiting edition mode
         if (typeof $exeDevicesEdition !== 'undefined' && $exeDevicesEdition.iDevice?.gamification?.helpers?.stopSound) {

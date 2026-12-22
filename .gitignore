@@ -107,6 +107,8 @@ symfony.lock
 .idea/
 
 runtime/
+# Shared iDevice code for exported content (src/shared/idevice).
+!src/shared/idevice/runtime/
 symfony_legacy
 nestjs_legacy
 test-results/

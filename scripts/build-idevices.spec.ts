@@ -1,0 +1,41 @@
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join, resolve } from 'path';
+import { buildIdevice, isEditorModule } from './build-idevices';
+
+const root = resolve(import.meta.dir, '..');
+
+describe('build-idevices', () => {
+    let folder: string;
+    beforeEach(() => {
+        folder = mkdtempSync(join(tmpdir(), 'exe-idevices-'));
+    });
+    afterEach(() => rmSync(folder, { recursive: true, force: true }));
+
+    it('tells editor modules apart', () => {
+        expect(isEditorModule('C:\\kit\\editor\\form.ts')).toBe(true);
+        expect(isEditorModule('/kit/questions/single-choice/editor.ts')).toBe(true);
+        expect(isEditorModule('/kit/runtime/html.ts')).toBe(false);
+    });
+
+    it('keeps the committed files of form-builder up to date', async () => {
+        const written = await buildIdevice('form-builder', undefined, folder);
+        expect(written).toHaveLength(4);
+        for (const path of written) {
+            const committed = path.replace(folder, join(root, 'public/files/perm/idevices/base/form-builder'));
+            expect(readFileSync(path, 'utf8')).toBe(readFileSync(committed, 'utf8').replace(/\r\n/g, '\n'));
+        }
+        const [, , script] = written;
+        expect(readFileSync(script, 'utf8')).toContain('$formbuilder');
+        expect(readFileSync(script, 'utf8')).not.toContain('exe-kit');
+    });
+
+    it('stops when the export imports editor code', async () => {
+        mkdirSync(join(folder, 'editor'));
+        writeFileSync(join(folder, 'editor/panel.ts'), 'export const panel = 1;');
+        writeFileSync(join(folder, 'edition.entry.ts'), "import { panel } from './editor/panel'; console.log(panel);");
+        writeFileSync(join(folder, 'export.entry.ts'), "import { panel } from './editor/panel'; console.log(panel);");
+        await expect(buildIdevice('sample', folder, join(folder, 'out'))).rejects.toThrow();
+    });
+});

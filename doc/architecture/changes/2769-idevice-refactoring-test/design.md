@@ -113,6 +113,96 @@ The three shared sections cover distinct cases: one with a rich-text editor, one
 
 - No hiding: this is a development branch seen only by developers.
 
+### D9. Errors are shown in the form and block saving
+
+- Only what is required is an error: a missing statement, an empty option, no option marked as correct. An empty
+  optional field is a possibility, never something missing, and is not marked.
+- Saving is always available. With errors nothing is saved and nothing is lost: the editor stays open, a summary links
+  to each field, the fields are marked and the focus goes to the first one. No dialog and no drafts.
+- An error appears when its field is left or on saving, so something just added is never born in red.
+- Required fields carry a coloured asterisk from the start, explained once at the top of the section ("Required
+  field"); assistive technology gets `aria-required`.
+- A missing value is shown as a red border and an icon on the left, inside the field, so nothing moves. Its message
+  ("Option A is empty.") is read by assistive technology and listed in the summary, but not shown under the field:
+  colour alone would fail WCAG 1.4.1, and 3.3.1 asks for the error in text, which the summary gives.
+- A visible message only where the field does not explain itself (no option marked as correct, no question). It
+  takes the place of the help text, in the same line, so nothing moves either.
+- Summary and notices are Bootstrap alerts (`alert alert-danger`, `alert alert-info`) with a class of the kit,
+  `exe-kit-alert`, to tell them apart and restyle them. No close button: a notice goes away with the next change.
+- "With data / without data" is a different, neutral state that an iDevice may use when it helps (the letters of a word
+  wheel), not part of every form.
+- `IdeviceNode` asks the edition through an optional method, `validateBeforeSave()`, before it releases the editing
+  lock. Editions without it behave as before.
+
+### D10. Sections are shown as tabs
+
+- A side panel was considered. With a 1280 px window the form gets 776 px, too little for two columns.
+- Save, discard and delete belong to the toolbar of the application; the form does not repeat them.
+- The number of tabs depends on the iDevice: a form with a single section shows no tabs, and there may be more than
+  four. The main tab is named by each iDevice after what it holds (questions, words, cards…), as `config.titles` does
+  in #2700.
+- The form is centred, with its width in one variable, `--kit-width` (1000 px).
+
+### D11. One look for each component
+
+- Consistent with the application (colour, typeface, icons), different from the classic forms. Each component has a
+  single form in the edition, and a single form in the export, where a style can override it with CSS variables
+  (`--exe-activity-*`) or its own rules.
+- What the catalogue does not cover is drawn by the iDevice inside `customField`, which still provides its label, help,
+  error and focus.
+- Light and clean: thin borders still at 3:1 against white (WCAG 1.4.11), no character glyphs (arrows, `+`, `✓`,
+  `✕`), no close buttons that are not needed. References: [Components for Learning](https://componentsforlearning.org/),
+  and H5P and Google Forms in case of doubt.
+- Icons are the Feather icons of the workarea (`public/style/workarea/images/icons/`), drawn inline in
+  `editor/icons.ts` so that they take the colour of the text: Move up/down, duplicate and delete match the block and
+  iDevice actions.
+- Learner results are Bootstrap alerts too (`alert alert-success|danger|warning exe-activity-alert`); Bootstrap ships
+  with every export. The text says what happened, so no icon is needed.
+- The learner view is neutral, to suit any style: lines and tints are made of the text colour (`color-mix` with
+  `currentColor`), and the only colours of its own are the buttons and the result messages. A style customizes it
+  with variables common to every iDevice, set on `.exe-activity`: `--exe-activity-button`, `-button-hover`,
+  `-button-text`, `--exe-activity-radius` (0 allowed), `--exe-activity-line`, `-line-strong`, `-hover`, `-focus`.
+- Buttons are `exe-activity-button` with a role class, `is-primary` (the main action, e.g. Check) or `is-secondary`
+  (outlined, e.g. Try again). The primary one is Bootstrap's secondary grey (`#6c757d`) by default, not a dark or
+  brand colour. They are not Bootstrap `.btn`: the workarea restyles `.btn` (colour, padding) and styles colour
+  `.btn-primary` directly, and either would win over the variables. Checked by rendering the view with base, cedec,
+  kids, universal, zen and nova, with the variables changed, and in the workarea.
+- In edition, the workarea forces size, margin, display and `nowrap` with `!important` on every label of an iDevice;
+  the kit undoes it for its own labels only.
+- Texts of the author (instructions, hint, feedback) share `exe-activity-text`, which sets the space between their
+  paragraphs whatever Bootstrap or the workarea do to `p`. The hint has no box, so a style can give it one; its text
+  is aligned with the word Hint. Question statements are bold at the size of the text, 1em above their options with
+  or without a hint. Results are as compact as the `exe-block-*` boxes (0.75em by 1em).
+- Options keep a light border (18% of the text colour) because the whole row answers; hover is a tint, not a shadow,
+  which is harder for a style to change.
+- Edition: labels in the soft colour and what the author writes in the dark one; Add buttons like the Save button of
+  the iDevice (tinted, small icon, text). An icon alone, like New page, was discarded: in a form the action needs its
+  name to be found. "Add new option" sits under the text of the options. Fields are 18px apart, the optional
+  fields included, and the body of an item has the same space on both sides, though the drag handle only needs it on
+  the left.
+- No style is changed by this work: everything stays in the iDevices.
+
+### D13. Lists are vertical and fold
+
+- Every item stays in one vertical list, as in Google Forms. Each folds into one line (start of the statement in bold,
+  error mark); its number ("Question 1") is only read by screen readers, and is seen only while there is no
+  statement) and any number of them can be open at once; "Expand all / Collapse all" above the list.
+- A single item opens unfolded; several start folded. A new or duplicated item opens unfolded, and saving with errors
+  unfolds the item it takes the author to.
+- Items move with the Move up/down buttons (keyboard, WCAG 2.5.7) and by dragging them by their handle. Dragging
+  uses pointer events, not the native drag and drop: it works with mouse, touch and pen, drops anywhere along the
+  list, scrolls the list near its edges and is cancelled with Escape.
+- One item at a time with arrows (as in crossword) was discarded: it hides the context and makes reordering harder.
+
+### D14. Focused edition mode clips instead of hiding
+
+- The containers of the focused edition mode use `overflow: clip`. With `hidden`, moving the focus (Tab, or
+  `scrollIntoView`) scrolled them and left the iDevice toolbar, with Save, out of reach. It affected every iDevice.
+
+### D12. First version: what is left out
+
+- Not yet: Grading and SCORM, rich text, and the feedback per option of D2. Instructions are plain text.
+
 ## From the issue (accepted scope)
 
 - Typed interfaces for the edition (`mount`, `getData`, `validate`, `destroy`) and for the export runtime.

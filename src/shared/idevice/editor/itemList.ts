@@ -1,0 +1,242 @@
+import { button, h, hiddenText } from './dom';
+import { fieldError } from './fields';
+import { type EditionForm, REVEAL_EVENT } from './form';
+import { type IconName, icon } from './icons';
+
+export interface ItemListOptions<T, I extends { id: string }> {
+    items: I[];
+    /** Path of the list. The path of each item is `path.id`. */
+    path: string;
+    /** What an item is called, e.g. "Question". */
+    noun: string;
+    addLabel: string;
+    create(): I;
+    duplicate(item: I): I;
+    /** One line that tells the item apart when it is folded, e.g. the start of the statement. */
+    summary(item: I): string;
+    renderItem(item: I, path: string): Node[];
+    /** Path of the field that gets the focus when an item is added or visited. */
+    firstField(path: string): string;
+}
+
+/** Items unfolded in each list. Kept apart from the data, and alive while the list is, across renders. */
+const unfolded = new WeakMap<object, Set<string>>();
+
+/**
+ * A list filled in item by item, one under the other. Each item folds into one line, and any number of them can be
+ * open at once. Items move with their buttons or by dragging them by the handle.
+ */
+export function itemList<T, I extends { id: string }>(form: EditionForm<T>, options: ItemListOptions<T, I>): Node[] {
+    const { items } = options;
+    const pathOf = (item: I) => `${options.path}.${item.id}`;
+    const nameOf = (position: number) => `${options.noun} ${position + 1}`;
+    const visit = (item: I) => form.focus(options.firstField(pathOf(item)));
+
+    // A single item is there to be filled in; several are first seen as a list.
+    const open = unfolded.get(items) ?? new Set(items.length === 1 ? [items[0].id] : []);
+    unfolded.set(items, open);
+    const isOpen = (item: I) => open.has(item.id);
+
+    const insert = (position: number, item: I) => {
+        items.splice(position, 0, item);
+        open.add(item.id);
+        form.render();
+        visit(item);
+    };
+    const move = (from: number, to: number) => {
+        if (to === from || to < 0 || to >= items.length) return;
+        const [item] = items.splice(from, 1);
+        items.splice(to, 0, item);
+        form.render();
+        document.getElementById(`${form.fieldId(pathOf(item))}-title`)?.scrollIntoView({ block: 'nearest' });
+        form.announce(`${nameOf(to)} / ${items.length}`);
+    };
+    const remove = (position: number) => {
+        const [item] = items.splice(position, 1);
+        form.render();
+        const neighbour = items[Math.min(position, items.length - 1)];
+        if (neighbour) document.getElementById(`${form.fieldId(pathOf(neighbour))}-title`)?.focus();
+        else form.focus(options.path);
+        form.notify(`${_('Deleted')}: ${nameOf(position)}`, () => items.splice(position, 0, item));
+    };
+
+    const foldAll = button({
+        id: `${form.fieldId(options.path)}-fold`,
+        label: '',
+        kind: 'quiet',
+        onClick: () => {
+            const unfold = !items.every(isOpen);
+            for (const item of items) {
+                if (unfold) open.add(item.id);
+                else open.delete(item.id);
+            }
+            form.render();
+        },
+    });
+    const updateFoldAll = () => {
+        foldAll.textContent = items.every(isOpen) ? _('Collapse all') : _('Expand all');
+    };
+
+    // Dragging by the handle, with pointer events: mouse, touch and pen alike, a drop anywhere along the list, and the
+    // list scrolls when the pointer nears its edge. The keyboard has the Move up and Move down buttons.
+    const sections: HTMLElement[] = [];
+    const clearDrop = () => {
+        for (const section of sections) section.classList.remove('is-drop-before', 'is-drop-after');
+    };
+    /** Where the dragged item would go, counted in the list without it. */
+    const dropIndex = (from: number, y: number) =>
+        sections.filter((section, index) => {
+            if (index === from) return false;
+            const box = section.getBoundingClientRect();
+            return y > box.top + box.height / 2;
+        }).length;
+    const showDrop = (from: number, to: number) => {
+        clearDrop();
+        const others = sections.filter((_section, index) => index !== from);
+        if (to < others.length) others[to].classList.add('is-drop-before');
+        else others.at(-1)?.classList.add('is-drop-after');
+    };
+    const scrollerOf = (element: HTMLElement): HTMLElement | null => {
+        for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+            if (/(auto|scroll)/.test(window.getComputedStyle(parent).overflowY)) return parent;
+        }
+        return null;
+    };
+    const EDGE = 48;
+    const followPointer = (scroller: HTMLElement | null, y: number) => {
+        if (!scroller) return;
+        const box = scroller.getBoundingClientRect();
+        if (y < box.top + EDGE) scroller.scrollTop -= 12;
+        else if (y > box.bottom - EDGE) scroller.scrollTop += 12;
+    };
+    const startDrag = (handle: HTMLElement, from: number, event: PointerEvent) => {
+        if (event.button !== 0 || items.length < 2) return;
+        event.preventDefault();
+        const section = sections[from];
+        const scroller = scrollerOf(section);
+        // Keeps the moves coming to the handle wherever the pointer goes. It throws for a pointer already released.
+        try {
+            handle.setPointerCapture(event.pointerId);
+        } catch {}
+        section.classList.add('is-dragged');
+        let to = from;
+        const events = new AbortController();
+        const finish = (drop: boolean) => {
+            events.abort();
+            section.classList.remove('is-dragged');
+            clearDrop();
+            if (drop) move(from, to);
+        };
+        handle.addEventListener(
+            'pointermove',
+            moving => {
+                to = dropIndex(from, moving.clientY);
+                showDrop(from, to);
+                followPointer(scroller, moving.clientY);
+            },
+            { signal: events.signal },
+        );
+        handle.addEventListener('pointerup', () => finish(true), { signal: events.signal });
+        handle.addEventListener('pointercancel', () => finish(false), { signal: events.signal });
+        document.addEventListener(
+            'keydown',
+            key => {
+                if (key.key === 'Escape') finish(false);
+            },
+            { signal: events.signal },
+        );
+    };
+
+    const renderItem = (item: I, position: number) => {
+        const id = form.fieldId(pathOf(item));
+        const unfoldedNow = isOpen(item);
+        const action = (suffix: string, label: string, name: IconName, onClick: () => void, unavailable = false) =>
+            button({
+                id: `${id}-${suffix}`,
+                label: `${label}: ${nameOf(position)}`,
+                icon: name,
+                kind: 'icon',
+                danger: suffix === 'delete',
+                unavailable,
+                onClick,
+            });
+
+        const summary = h('span', { class: 'exe-kit-item-summary' }, options.summary(item).trim());
+        const toggle = h(
+            'button',
+            {
+                type: 'button',
+                id: `${id}-title`,
+                class: 'exe-kit-item-toggle',
+                'aria-expanded': String(unfoldedNow),
+                'aria-controls': `${id}-body`,
+                'data-kit-item': pathOf(item),
+            },
+            icon('chevron'),
+            h('span', { class: 'exe-kit-item-name' }, nameOf(position)),
+            hiddenText(': '),
+            summary,
+        );
+        const body = h(
+            'div',
+            { class: 'exe-kit-item-body', id: `${id}-body`, 'data-kit-reveal': true, hidden: !unfoldedNow },
+            ...options.renderItem(item, pathOf(item)),
+        );
+        const handle = h('span', { class: 'exe-kit-drag' }, icon('drag'));
+        const section = h(
+            'section',
+            { class: `exe-kit-item${unfoldedNow ? ' is-open' : ''}`, 'aria-labelledby': `${id}-title` },
+            h(
+                'div',
+                { class: 'exe-kit-item-head' },
+                handle,
+                h('h3', {}, toggle),
+                action('up', _('Move up'), 'arrowUp', () => move(position, position - 1), position === 0),
+                action(
+                    'down',
+                    _('Move down'),
+                    'arrowDown',
+                    () => move(position, position + 1),
+                    position === items.length - 1,
+                ),
+                action('copy', _('Duplicate'), 'duplicate', () => insert(position + 1, options.duplicate(item))),
+                action('delete', _('Delete'), 'delete', () => remove(position)),
+            ),
+            body,
+        );
+
+        const setOpen = (value: boolean) => {
+            if (value) open.add(item.id);
+            else open.delete(item.id);
+            body.hidden = !value;
+            toggle.setAttribute('aria-expanded', String(value));
+            section.classList.toggle('is-open', value);
+            updateFoldAll();
+        };
+        toggle.addEventListener('click', () => setOpen(!isOpen(item)));
+        body.addEventListener(REVEAL_EVENT, () => setOpen(true));
+        body.addEventListener('input', () => {
+            summary.textContent = options.summary(item).trim();
+        });
+
+        handle.addEventListener('pointerdown', event => startDrag(handle, position, event));
+        sections[position] = section;
+        return section;
+    };
+
+    const add = button({
+        id: form.fieldId(options.path),
+        label: options.addLabel,
+        icon: 'add',
+        kind: 'add',
+        onClick: () => insert(items.length, options.create()),
+    });
+    add.dataset.kitPath = options.path;
+    updateFoldAll();
+
+    return [
+        ...(items.length > 1 ? [h('div', { class: 'exe-kit-list-tools' }, foldAll)] : []),
+        ...items.map(renderItem),
+        h('div', { class: 'exe-kit-add' }, add, fieldError(form, options.path, true)),
+    ];
+}

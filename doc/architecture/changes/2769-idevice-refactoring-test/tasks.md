@@ -16,23 +16,17 @@ findings in [research.md](research.md). Update this file as work lands.
 
 ## Next steps
 
-1. Choose a starting approach for how the export registers the score: wrap the existing shared SCORM code with types, or rewrite it in
-   the kit's `runtime` part. Review that code first.
-2. Confirm the rendering approach (R3): export components emit escaped HTML strings for `renderView`;
-   editor components build DOM.
-3. Define the `form-builder` data model v1 in detail (see open questions).
-4. Write the contract types and the bridge to `IdeviceNode`.
+1. Review the adjusted version (D9–D11, D13, D14) in the application.
+2. Grading: wrap the existing shared SCORM code with types.
+3. Rich text for instructions; feedback per option (D2).
+4. Verify HTML5, SCORM, ePub and static exports.
 
 ## Open questions
 
-- **Score registration** in the export: reuse or rewrite (next step 1).
-- **Data model details**: how the correct option is represented (flag per option or id of the correct option),
-  ids of questions and options, where question-level feedback and hint live, default values.
-- **Section data**: shape of Grading and Custom texts; how custom texts get their `c_()` defaults.
-- **Registration lists (R4)**: add `form-builder` to the hard-coded lists, or derive them from `config.xml`.
-- **Generic build script**: name, inputs and outputs; replaces per-iDevice scripts such as Slide's.
-- **Instance isolation**: ids and state for several instances on one page.
+- **Section data**: shape of Grading.
+- **Registration lists (R4)**: `form-builder` is in the hard-coded list of the exporter; derive it from `config.xml`?
 - **Style guide page**: location and format (components phase).
+- **`customField`**: the way out for what the catalogue does not cover needs explaining before it is used.
 
 ## Plan
 
@@ -45,40 +39,42 @@ findings in [research.md](research.md). Update this file as work lands.
 
 ### Phase 1 — Contract
 
-- [ ] Edition and runtime interfaces (`mount`, `getData`, `validate`, `destroy`; runtime render, behaviour,
-      init).
-- [ ] Versioned data envelope and upgrade mechanism.
-- [ ] Section contract (typed data, editor, runtime behaviour) and default layout.
-- [ ] Bridge to the classic `IdeviceNode` lifecycle and `this.$lifecycle`.
-- [ ] Unit tests for the contract and the bridge.
+- [x] Edition and runtime interfaces (runtime render, mount).
+- [x] Versioned data envelope and upgrade mechanism.
+- [x] Section contract (typed data, editor, validation) and default layout (tabs).
+- [x] Bridge to the classic `IdeviceNode` lifecycle and `this.$lifecycle`.
+- [x] Unit tests for the contract and the bridge.
 
 ### Phase 2 — Shared sections
 
-- [ ] Instructions.
+- [ ] Instructions (plain text done, rich text pending; still inside the iDevice).
 - [ ] Grading (including score registration in the export).
-- [ ] Custom texts.
+- [ ] Custom texts (done, still inside the iDevice).
 - [ ] Tests: data round-trip, validation, defaults.
 
 ### Phase 3 — Shared components
 
-- [ ] Editor part: tabs, buttons, labelled fields, feedback messages, list editor (add, delete, reorder).
-- [ ] Runtime part: buttons, feedback messages, question rendering.
-- [ ] Check that the export bundle imports nothing outside `runtime`.
+- [x] Editor part: tabs, buttons, labelled fields, feedback messages, list editor (add, delete, reorder).
+- [x] Runtime part: buttons, feedback messages, question rendering.
+- [x] Build fails if the export bundle imports editor code.
 - [ ] Accessibility and localization.
 
 ### Phase 4 — `form-builder` iDevice
 
-- [ ] Data model v1 and single-choice question type.
-- [ ] Edition (Questions and Behaviour options sections plus the shared ones).
-- [ ] Export: render, behaviour, feedback, score.
-- [ ] Generic build script; bundles in `public/files/perm/idevices/base/form-builder/`.
-- [ ] Registration (`config.xml`, exporter lists or their replacement).
-- [ ] E2E: create → edit → save → reload → preview → export; static build.
+- [x] Data model v1 and single-choice question type.
+- [x] Edition (Questions and Behaviour options sections, instructions and custom texts).
+- [ ] Export: render, behaviour, feedback and score on screen done; registering the score pending.
+- [x] Generic build script (`scripts/build-idevices.ts`); bundles in `public/files/perm/idevices/base/form-builder/`.
+- [x] Registration (`config.xml`, exporter list).
+- [ ] E2E: create → edit → save → reload → preview done; exports and static build pending.
 
 ### Phase 5 — Visual design and style guide
 
 - [ ] Apply the component designs (provided separately by the user, used only from this phase).
 - [ ] Style guide page with live examples.
+- [ ] At the end: development and customization guide, possibly as a section of the styles documentation
+  (`doc/development/styles.md`): the `--exe-activity-*` variables, the common classes and examples
+  (blue buttons, `--exe-activity-radius: 0`). Styles are not changed in this work: everything stays in the iDevices.
 
 ### Phase 6 — Evaluation
 
@@ -91,6 +87,9 @@ findings in [research.md](research.md). Update this file as work lands.
 ## Progress
 
 - 2026-11-17: issue #2769 opened, branch created, starting choices D1–D8 recorded.
+- 2026-12-21: first version of the kit and of `form-builder` working in the application (D9–D12).
+- 2026-12-22: first design review applied: errors without moving fields, Bootstrap alerts, Feather icons, folding
+  list with drag and drop, centred width, `overflow: clip` in focused edition (D13, D14).
 
 ## References
 

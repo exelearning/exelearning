@@ -1,0 +1,107 @@
+import { ChoiceQuestion, renderChoice } from '../../shared/idevice/questions/single-choice/runtime';
+import { type ClassicRuntime, createRuntime } from '../../shared/idevice/runtime/bridge';
+import { escapeHtml, paragraphs } from '../../shared/idevice/runtime/html';
+import { type FormBuilderData, formBuilderData, textFor } from './data';
+
+const CHECK = 'exe-activity-check';
+const RETRY = 'exe-activity-retry';
+
+const choiceTexts = (data: FormBuilderData) => ({
+    right: textFor(data, 'right'),
+    wrong: textFor(data, 'wrong'),
+    hint: textFor(data, 'hint'),
+    choose: textFor(data, 'choose'),
+});
+
+function render(data: FormBuilderData): string {
+    // The buttons only work with JavaScript, so they stay hidden until the activity starts. Checking is the main action.
+    const button = (className: string, key: 'check' | 'retry') =>
+        `<button type="button" class="exe-activity-button ${key === 'check' ? 'is-primary' : 'is-secondary'} ${className}" hidden>${escapeHtml(textFor(data, key))}</button>`;
+    const each = data.behaviour.feedback === 'each';
+    const actions = `${each ? button(CHECK, 'check') : ''}${data.behaviour.retry ? button(RETRY, 'retry') : ''}`;
+    const instructions = paragraphs(data.instructions);
+    return `${instructions ? `<div class="exe-activity-text exe-activity-instructions">${instructions}</div>` : ''}
+<div class="exe-activity-questions">
+${data.questions.map(question => renderChoice(question, choiceTexts(data), actions)).join('\n')}
+</div>
+${each ? '' : button(CHECK, 'check')}
+<p class="exe-activity-score" role="status"></p>`;
+}
+
+export function shuffled<T>(items: T[], random: () => number = Math.random): T[] {
+    const result = [...items];
+    for (let last = result.length - 1; last > 0; last--) {
+        const other = Math.floor(random() * (last + 1));
+        [result[last], result[other]] = [result[other], result[last]];
+    }
+    return result;
+}
+
+function mount(root: HTMLElement, data: FormBuilderData, instanceId: string): void {
+    const list = root.querySelector('.exe-activity-questions')!;
+    const score = root.querySelector('.exe-activity-score')!;
+    const results = new Map<ChoiceQuestion, 'right' | 'wrong'>();
+
+    const find = (id: string) =>
+        [...list.querySelectorAll<HTMLElement>('[data-question]')].find(element => element.dataset.question === id);
+    const questions = data.questions.flatMap(question => {
+        const element = find(question.id);
+        return element ? [new ChoiceQuestion(element, question, choiceTexts(data), instanceId)] : [];
+    });
+
+    const showScore = () => {
+        const right = [...results.values()].filter(result => result === 'right').length;
+        score.textContent =
+            results.size === questions.length ? `${textFor(data, 'score')}: ${right} / ${questions.length}` : '';
+    };
+    const checkAll = root.querySelector<HTMLButtonElement>(`:scope > .${CHECK}`);
+
+    const check = (question: ChoiceQuestion) => {
+        const result = question.check();
+        if (result === 'unanswered') return false;
+        results.set(question, result);
+        const checkOne = question.element.querySelector<HTMLButtonElement>(`.${CHECK}`);
+        const retry = question.element.querySelector<HTMLButtonElement>(`.${RETRY}`);
+        if (checkOne) checkOne.hidden = true;
+        if (retry) retry.hidden = result === 'right';
+        return true;
+    };
+
+    for (const question of questions) {
+        if (data.behaviour.shuffleOptions) question.shuffleOptions(shuffled);
+        const checkOne = question.element.querySelector<HTMLButtonElement>(`.${CHECK}`);
+        const retry = question.element.querySelector<HTMLButtonElement>(`.${RETRY}`);
+        if (checkOne) {
+            checkOne.hidden = false;
+            checkOne.addEventListener('click', () => {
+                if (!check(question)) return question.inputs[0].focus();
+                showScore();
+                // The button just pressed is gone; without this the focus would go back to the top of the page.
+                if (retry && !retry.hidden) retry.focus();
+            });
+        }
+        retry?.addEventListener('click', () => {
+            question.reset();
+            results.delete(question);
+            retry.hidden = true;
+            if (checkOne) checkOne.hidden = false;
+            if (checkAll) checkAll.hidden = false;
+            showScore();
+            question.element.querySelector('input')?.focus();
+        });
+    }
+    if (checkAll) {
+        checkAll.hidden = false;
+        checkAll.addEventListener('click', () => {
+            const pending = questions.filter(question => !results.has(question)).filter(question => !check(question));
+            const [first] = pending;
+            if (first) return first.inputs[0].focus();
+            checkAll.hidden = true;
+            showScore();
+        });
+    }
+    if (data.behaviour.shuffleQuestions) list.append(...shuffled(questions).map(question => question.element));
+}
+
+export const formBuilderRuntime = (): ClassicRuntime =>
+    createRuntime({ className: 'exe-form-builder', data: formBuilderData, render, mount });

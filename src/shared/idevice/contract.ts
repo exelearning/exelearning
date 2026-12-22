@@ -1,0 +1,37 @@
+/**
+ * iDevice contract: the types every iDevice built on the kit shares between its edition and its export.
+ *
+ * This file and `data.ts` are the only kit modules both sides may import. Everything under `editor/` belongs to the
+ * workarea; everything under `runtime/` is safe inside exported content.
+ */
+
+/** Something the author has to fix before the iDevice can be saved. */
+export interface Issue {
+    /** Path of the field it belongs to, e.g. `questions.q1.text`. */
+    path: string;
+    message: string;
+    /** Where the field is, for the summary, e.g. "Question 2". */
+    where?: string;
+}
+
+export interface VersionedData {
+    version: number;
+}
+
+/** How an iDevice stores its data. */
+export interface DataContract<T extends VersionedData> {
+    /** Version written by the current code. */
+    version: T['version'];
+    /** Data of a newly added iDevice. */
+    create(): T;
+    /** Turn stored data, whatever its origin, into valid current data. */
+    parse(raw: Record<string, unknown>): T;
+    /** Upgrades by origin version: `upgrades[1]` turns version 1 data into version 2. */
+    upgrades?: Record<number, (raw: Record<string, unknown>) => Record<string, unknown>>;
+}
+
+/** Keys of `T` whose value is a string: what a text field can be bound to. */
+export type StringKey<T> = { [K in keyof T]-?: T[K] extends string ? K : never }[keyof T];
+
+/** Keys of `T` whose value is a boolean: what a checkbox can be bound to. */
+export type BooleanKey<T> = { [K in keyof T]-?: T[K] extends boolean ? K : never }[keyof T];

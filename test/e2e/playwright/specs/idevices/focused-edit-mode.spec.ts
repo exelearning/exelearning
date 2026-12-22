@@ -297,12 +297,15 @@ test.describe('Focused iDevice edit mode (experiment)', () => {
         await ensureEditing(page, ideviceId);
         await waitForFocusActive(page);
 
-        // The scroll container is locked while editing; only the editor body scrolls.
-        const overflowY = await page.evaluate(() => {
+        // The scroll container is locked while editing; only the editor body scrolls. With `clip`, unlike `hidden`,
+        // not even focus or a script can scroll it and leave the iDevice toolbar out of reach.
+        const locked = await page.evaluate(() => {
             const el = document.getElementById('node-content-container');
-            return el ? getComputedStyle(el).overflowY : '';
+            if (!el) return { overflowY: '', scrollTop: -1 };
+            el.scrollTop = 200;
+            return { overflowY: getComputedStyle(el).overflowY, scrollTop: el.scrollTop };
         });
-        expect(overflowY).toBe('hidden');
+        expect(locked).toEqual({ overflowY: 'clip', scrollTop: 0 });
     });
 
     test('hides non-edited sibling iDevices in the same block while focused', async ({
