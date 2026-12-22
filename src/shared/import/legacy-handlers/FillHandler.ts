@@ -12,8 +12,11 @@
  *
  * Extracts:
  * - clozeText with gaps marked as {{answer}}
- * - autoCapitalize, strictMarking settings
- * - instantMarking setting
+ * - the checkCaps and strictMarking options of the ClozeField
+ * - the feedback, shown once the learner checks the answers
+ *
+ * The form iDevice has nothing like the instant marking and the score
+ * toggle of the legacy cloze, so those two options are not kept.
  */
 
 import { BaseLegacyHandler } from './BaseLegacyHandler';
@@ -26,6 +29,10 @@ interface FillQuestion {
     activityType: 'fill';
     baseText: string;
     answers: string[];
+    capitalization?: boolean;
+    strict?: boolean;
+    feedbackRight?: string;
+    feedbackWrong?: string;
 }
 
 /**
@@ -75,7 +82,7 @@ export class FillHandler extends BaseLegacyHandler {
 
     /**
      * Extract feedback content from legacy format
-     * Maps to eXeIdeviceTextAfter in modern form iDevice
+     * Maps to the question feedback in modern form iDevice
      */
     extractFeedback(dict: Element, _context?: IdeviceHandlerContext): FeedbackResult {
         if (!dict) return { content: '', buttonCaption: '' };
@@ -100,16 +107,31 @@ export class FillHandler extends BaseLegacyHandler {
     extractProperties(dict: Element, _ideviceId?: string): Record<string, unknown> {
         const questionsData = this.extractClozeQuestions(dict);
         const instructions = this.extractHtmlView(dict);
-
-        // Extract settings
-        const autoCapitalize = !this.findDictBoolValue(dict, 'autoCapitalize');
-        const strictMarking = this.findDictBoolValue(dict, 'strictMarking');
-        const instantMarking = this.findDictBoolValue(dict, 'instantMarking');
+        const feedback = this.extractFeedback(dict).content;
 
         const props: Record<string, unknown> = {};
 
         if (questionsData.length > 0) {
+            // eXe 2.x keeps the marking options in the ClozeField, and the form
+            // iDevice reads them per question.
+            const clozeDict = this.findClozeFieldDict(dict);
+            const capitalization = clozeDict ? this.findDictBoolValue(clozeDict, 'checkCaps') : false;
+            const strict = clozeDict ? this.findDictBoolValue(clozeDict, 'strictMarking') : false;
+            for (const question of questionsData) {
+                question.capitalization = capitalization;
+                question.strict = strict;
+                // eXe 2.x showed the feedback only after the learner submitted
+                // the answers, and it often lists them: the question feedback
+                // keeps it hidden until "Check".
+                if (feedback?.trim()) {
+                    question.feedbackRight = feedback;
+                    question.feedbackWrong = feedback;
+                }
+            }
             props.questionsData = questionsData;
+        } else if (feedback?.trim()) {
+            // Without a question there is nowhere to attach it: keep it visible
+            props.eXeIdeviceTextAfter = feedback;
         }
 
         // Add instructions if present
@@ -117,24 +139,23 @@ export class FillHandler extends BaseLegacyHandler {
             props.eXeFormInstructions = instructions;
         }
 
-        // Add settings if present
-        if (autoCapitalize !== undefined) {
-            props.ignoreCaps = autoCapitalize;
-        }
-        if (strictMarking !== undefined) {
-            props.strictMarking = strictMarking;
-        }
-        if (instantMarking !== undefined) {
-            props.instantMarking = instantMarking;
-        }
-
-        // Extract feedback -> eXeIdeviceTextAfter
-        const feedback = this.extractFeedback(dict);
-        if (feedback.content) {
-            props.eXeIdeviceTextAfter = feedback.content;
-        }
-
         return props;
+    }
+
+    /**
+     * Find the dictionary of the ClozeField, wherever the iDevice keeps it
+     *
+     * @param dict - Dictionary element of the ClozeIdevice
+     * @returns The ClozeField dictionary, or null if there is none
+     */
+    private findClozeFieldDict(dict: Element): Element | null {
+        const clozeField =
+            this.findDictInstance(dict, '_content') ||
+            this.findDictInstance(dict, '_cloze') ||
+            this.getDirectChildrenByTagName(dict, 'instance').find(inst =>
+                (inst.getAttribute('class') || '').includes('ClozeField'),
+            );
+        return clozeField ? this.getDirectChildByTagName(clozeField, 'dictionary') : null;
     }
 
     /**

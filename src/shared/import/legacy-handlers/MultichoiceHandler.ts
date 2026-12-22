@@ -18,9 +18,9 @@ import { BaseLegacyHandler } from './BaseLegacyHandler';
 import type { IdeviceHandlerContext, FeedbackResult } from './IdeviceHandler';
 
 /**
- * Question answer format: [isCorrect, text, feedback?]
+ * Question answer format: [isCorrect, text]
  */
-type QuestionAnswer = [boolean, string] | [boolean, string, string];
+type QuestionAnswer = [boolean, string];
 
 /**
  * Question data structure for form iDevice
@@ -30,7 +30,17 @@ interface QuestionData {
     selectionType: string;
     baseText: string;
     answers: QuestionAnswer[];
-    hint?: string;
+    suggestion?: string;
+    feedbackRight?: string;
+    feedbackWrong?: string;
+}
+
+/**
+ * Feedback the author wrote for one option
+ */
+interface OptionFeedback {
+    optionText: string;
+    feedback: string;
 }
 
 export class MultichoiceHandler extends BaseLegacyHandler {
@@ -135,13 +145,18 @@ export class MultichoiceHandler extends BaseLegacyHandler {
      * Extract questions from legacy MultichoiceIdevice format
      *
      * Structure:
-     * - questions -> list of QuizQuestionField
-     * - QuizQuestionField.questionTextArea -> question text
+     * - questions -> list of QuizQuestionField (single choice) or SelectQuestionField (multiple choice)
+     * - questionTextArea -> question text
      * - QuizQuestionField.hintTextArea -> hint for the question
-     * - QuizQuestionField.options -> list of QuizOptionField
-     * - QuizOptionField.answerTextArea -> option text
-     * - QuizOptionField.isCorrect -> boolean
+     * - SelectQuestionField.feedbackTextArea -> feedback for the whole question
+     * - options -> list of QuizOptionField / SelectOptionField
+     * - answerTextArea -> option text
+     * - isCorrect -> boolean
      * - QuizOptionField.feedbackTextArea -> feedback for this option
+     *
+     * The form iDevice reads the hint from `suggestion` and only has one
+     * feedback for a right answer and one for a wrong answer per question, so
+     * the per-option feedback is grouped there (see buildFeedback).
      *
      * @param dict - Dictionary element of the MultichoiceIdevice
      * @returns Array of question objects in form iDevice format
@@ -167,9 +182,15 @@ export class MultichoiceHandler extends BaseLegacyHandler {
             const hintTextArea = this.findDictInstance(qDict, 'hintTextArea');
             const hint = hintTextArea ? this.extractTextAreaFieldContent(hintTextArea) : '';
 
+            // Feedback for the whole question (multiple choice)
+            const questionFeedbackArea = this.findDictInstance(qDict, 'feedbackTextArea');
+            const questionFeedback = questionFeedbackArea ? this.extractTextAreaFieldContent(questionFeedbackArea) : '';
+
             // Extract options from options list
             const optionsList = this.findDictList(qDict, 'options');
             const answers: QuestionAnswer[] = [];
+            const rightOptionFeedback: OptionFeedback[] = [];
+            const wrongOptionFeedback: OptionFeedback[] = [];
 
             if (optionsList) {
                 const optionFields = this.getDirectChildrenByTagName(optionsList, 'instance');
@@ -194,11 +215,12 @@ export class MultichoiceHandler extends BaseLegacyHandler {
                     const feedbackTextArea = this.findDictInstance(optDict, 'feedbackTextArea');
                     const optionFeedback = feedbackTextArea ? this.extractTextAreaFieldContent(feedbackTextArea) : '';
 
-                    // Include feedback if present (as third element)
+                    answers.push([isCorrect, optionText]);
                     if (optionFeedback?.trim()) {
-                        answers.push([isCorrect, optionText, optionFeedback]);
-                    } else {
-                        answers.push([isCorrect, optionText]);
+                        (isCorrect ? rightOptionFeedback : wrongOptionFeedback).push({
+                            optionText,
+                            feedback: optionFeedback,
+                        });
                     }
                 }
             }
@@ -217,7 +239,23 @@ export class MultichoiceHandler extends BaseLegacyHandler {
 
                 // Add hint if present
                 if (hint?.trim()) {
-                    questionData.hint = hint;
+                    questionData.suggestion = hint;
+                }
+
+                // A single right option needs no label: it is the one the
+                // learner picked. Wrong ones are labelled so the learner can
+                // tell which text belongs to the option they chose.
+                const feedbackRight = this.buildFeedback(
+                    questionFeedback,
+                    rightOptionFeedback,
+                    rightOptionFeedback.length > 1,
+                );
+                const feedbackWrong = this.buildFeedback(questionFeedback, wrongOptionFeedback, true);
+                if (feedbackRight) {
+                    questionData.feedbackRight = feedbackRight;
+                }
+                if (feedbackWrong) {
+                    questionData.feedbackWrong = feedbackWrong;
                 }
 
                 questionsData.push(questionData);
@@ -225,5 +263,27 @@ export class MultichoiceHandler extends BaseLegacyHandler {
         }
 
         return questionsData;
+    }
+
+    /**
+     * Join the question feedback and the feedback of some options into one
+     * form feedback, optionally heading each option's feedback with its text.
+     *
+     * @param questionFeedback - Feedback for the whole question ('' if none)
+     * @param optionFeedback - Feedback of the options to include
+     * @param labelOptions - Whether to head each option's feedback with its text
+     * @returns The feedback HTML, or '' when there is none
+     */
+    private buildFeedback(questionFeedback: string, optionFeedback: OptionFeedback[], labelOptions: boolean): string {
+        const parts: string[] = [];
+        if (questionFeedback.trim()) {
+            parts.push(questionFeedback);
+        }
+        for (const { optionText, feedback } of optionFeedback) {
+            const label =
+                labelOptions && optionText.trim() ? `<p><strong>${this.escapeHtml(optionText)}</strong></p>` : '';
+            parts.push(label + feedback);
+        }
+        return parts.join('');
     }
 }

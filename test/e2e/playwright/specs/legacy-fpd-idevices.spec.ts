@@ -6,8 +6,8 @@ import { gotoWorkarea, navigateToPageByTitle, openElpFile, waitForAppReady } fro
 /**
  * Issue #2930: an eXe 2.9 package with FPD iDevices lost the questions of its
  * assessment activities on import, and its blocks showed English or type-name
- * titles instead of the ones eXe 2.9 showed. The fixture is the example
- * attached to the issue.
+ * titles instead of the ones eXe 2.9 showed. Their feedback was not shown
+ * either. The fixture is the example attached to the issue.
  */
 const FPD_ELP_FIXTURE = path.resolve(__dirname, '../../../fixtures/old_elp_fpd_idevices.elp');
 
@@ -129,5 +129,38 @@ test.describe('Legacy ELP Import - eXe 2.9 FPD iDevices (issue #2930)', () => {
                 'Recomendación',
                 'Reflexiona',
             ]);
+    });
+
+    test('shows the feedback of the multiple and single choice activities once checked', async ({
+        authenticatedPage,
+        createProject,
+    }) => {
+        const page = authenticatedPage;
+
+        const projectUuid = await createProject(page, 'Legacy FPD feedback test');
+        await gotoWorkarea(page, projectUuid);
+        await waitForAppReady(page);
+
+        await openElpFile(page, FPD_ELP_FIXTURE, 2);
+        await openPage(page, 'Otros ejemplos');
+
+        // Single choice: eXe 2.9 kept the feedback in the right option.
+        const singleChoice = blockTitled(page, 'Autoevaluación Elección múltiple');
+        await expect(singleChoice.locator('.form-feedback-message')).toHaveCount(0);
+        await singleChoice.locator('input[type="radio"]').first().check();
+        await singleChoice.locator('[id^="form-button-check-"]').click();
+        await expect(singleChoice.locator('.form-feedback-message.form-feedback-correct')).toContainText(
+            'Ut enim ad minim veniam',
+        );
+
+        // Multiple choice: eXe 2.9 kept one feedback for the whole question.
+        const multipleChoice = blockTitled(page, 'Autoevaluación Selección Múltiple');
+        await expect(multipleChoice.locator('.form-feedback-message')).toHaveCount(0);
+        await multipleChoice.locator('input[type="checkbox"]').nth(1).check();
+        await multipleChoice.locator('input[type="checkbox"]').nth(3).check();
+        await multipleChoice.locator('[id^="form-button-check-"]').click();
+        await expect(multipleChoice.locator('.form-feedback-message.form-feedback-correct')).toContainText(
+            'dolor sit amet',
+        );
     });
 });
