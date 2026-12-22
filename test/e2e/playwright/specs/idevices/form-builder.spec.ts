@@ -119,4 +119,53 @@ test.describe('form-builder iDevice', () => {
         const view = page.locator(NODE).first();
         await expect(view.locator('.exe-pass-score-notice')).toContainText('7');
     });
+
+    test('lets the author change the texts of learners in the Texts tab, laid out in columns', async ({
+        authenticatedPage: page,
+        createProject,
+    }) => {
+        const projectUuid = await createProject(page, 'Form builder texts');
+        await openWorkarea(page, projectUuid);
+        await addIdevice(page, 'form-builder');
+
+        const node = page.locator(NODE).first();
+        const form = node.locator('.exe-kit');
+        const id = (await node.getAttribute('id')) as string;
+        await form.locator('textarea').first().fill('Capital of Italy?');
+        const options = form.locator('.exe-kit-option .exe-kit-input');
+        await options.nth(0).fill('Rome');
+        await options.nth(1).fill('Venice');
+        await form.locator('input[type="radio"]').first().check();
+
+        // Seldom used: the last tab, at the end of the row.
+        const tabs = form.getByRole('tab');
+        await expect(tabs.last()).toHaveText('Texts');
+        const [grading, texts] = await Promise.all([
+            form.getByRole('tab', { name: 'Grading' }).boundingBox(),
+            tabs.last().boundingBox(),
+        ]);
+        expect((texts?.x ?? 0) - ((grading?.x ?? 0) + (grading?.width ?? 0))).toBeGreaterThan(40);
+        await tabs.last().click();
+
+        // Several columns, and the fields of a row level even when a label takes two lines.
+        const fields = form.locator('.exe-kit-text-grid .exe-kit-field');
+        const boxes = await fields.evaluateAll(items =>
+            items.map(item => ({
+                row: Math.round(item.getBoundingClientRect().top),
+                input: (item.querySelector('.exe-kit-input') as HTMLElement).getBoundingClientRect().top,
+            })),
+        );
+        const rows = new Map<number, number[]>();
+        for (const box of boxes) rows.set(box.row, [...(rows.get(box.row) ?? []), box.input]);
+        expect(Math.max(...[...rows.values()].map(tops => tops.length))).toBeGreaterThan(1);
+        for (const tops of rows.values()) expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(1);
+        // Grading texts, seldom changed, folded.
+        const gradingTexts = form.locator('[data-kit-group="texts-grading"] .exe-kit-group-toggle');
+        await expect(gradingTexts).toHaveText('Grading');
+        await expect(gradingTexts).toHaveAttribute('aria-expanded', 'false');
+
+        await form.getByLabel('Button to check the answer').fill('Verify');
+        await saveIdevice(page, id);
+        await expect(page.locator(NODE).first().locator('.exe-activity-check').first()).toHaveText('Verify');
+    });
 });

@@ -56,6 +56,10 @@ make fix                                 # Lint; use verify-change for affected 
 
 - **NEVER touch any file under `translations/`.** This is a hard rule. Do not run `make translations`, do not add or remove `<trans-unit>` elements, do not write or edit `<target>` values. Code-localization PRs must not modify catalogs; explicitly requested translation work uses `xlf-translate` separately. Translation key extraction is handled by a separate automated process outside of code PRs.
 - **Never hardcode English strings** in UI code — even "OK" or "Cancel" must use `_()`.
+- **Never join strings into a sentence.** Word order and punctuation change between languages: translate the whole
+  sentence with placeholders (`_('Question %s')`, `c_('Score: %1 / %2')`) and fill them in (`format()` in the
+  iDevice kit), not `_('Question') + ' ' + n` or `` `${c_('Score')}: ${n}` ``. Pass one literal string, never a
+  variable or a template literal with `${}`, or extraction will miss it.
 - **`_()` vs `c_()` confusion** — using the wrong function means the string is translated in the wrong context. GUI strings → `_()`, content strings → `c_()`.
 - **Forgetting `| trans` in Nunjucks** — raw English strings will appear in the UI for non-English users.
 - **Static build config drift** — if translated strings appear in config parameters, ensure both server and static builder use the same shared function. Duplicated config leads to untranslated strings in one of the two builds. _Example: PR #1564._

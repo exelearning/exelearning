@@ -81,8 +81,9 @@ In this order (see D15):
 | --- | --- | --- |
 | Questions | own | Question list: add, delete, reorder; each question typed (single choice only) |
 | Instructions | shared | Rich text read by the learner before starting |
-| Settings | shared tab | Groups: Order (shuffle questions and options), Answers (when they are corrected, retry), Custom texts (folded) |
+| Settings | shared tab | Groups: Order (shuffle questions and options), Answers (when they are corrected, retry) |
 | Grading | shared | SCORM score, progress report and minimum score to pass (see D16) |
+| Texts | shared, secondary | Every text the learner reads, in columns; grading texts folded (see D17) |
 
 Out of this test: access codes, score-percentage messages, and importing, exporting or generating questions
 with AI. The section model must admit them later without changing the contract.
@@ -200,7 +201,7 @@ The three shared sections cover distinct cases: one with a rich-text editor, one
 - The containers of the focused edition mode use `overflow: clip`. With `hidden`, moving the focus (Tab, or
   `scrollIntoView`) scrolled them and left the iDevice toolbar, with Save, out of reach. It affected every iDevice.
 
-### D15. Tabs: content first, then instructions, settings and grading
+### D15. Tabs: content first, then instructions, settings, grading and texts
 
 Usability study from the layout proposed in #2700 (review of 10 November 2026).
 
@@ -208,9 +209,13 @@ Usability study from the layout proposed in #2700 (review of 10 November 2026).
   configurable default tab is needed. Opening on the third tab, as #2700 proposed, breaks left-to-right reading and
   skips the first two every time; Google Forms and H5P open on the content too. The order may change later.
 - "Options" becomes "Settings": in this iDevice "Options" is also the label of the answers of a question. New string.
-- What is seldom used (passwords, custom texts) goes in folded groups at the end of Settings, not behind a `⋯`
-  button: one way of hiding things instead of two, found by scrolling, unfolded by the form when there is an error
-  inside, and always four tabs in the same places. H5P does the same with "Text overrides".
+- What is seldom used and short (passwords) goes in a folded group at the end of Settings, not behind a `⋯` button:
+  found by scrolling, unfolded by the form when there is an error inside.
+- Texts has its own tab, short name, the last one, at the end of the row and quieter (`secondary` section). A folded
+  group in Settings did not scale: 21 texts in form-builder, 36 to 69 in the classic games. It is seldom used, but it
+  must be found without searching, for instance when eXe has no translation into the language of the content. `⋯`
+  was discarded while it would hide one thing only: two clicks, and a menu inside a tab list is not a standard
+  accessible pattern. A button in Settings that opens the texts is the alternative, to be mentioned.
 - Settings and Grading use the same groups (`editor/group.ts`): a fieldset whose legend is a button with
   `aria-expanded`, separated by thin lines, without boxes; the last one keeps its line, which closes the space. Common groups come first,
   in the same order in every iDevice, then those of the iDevice. Groups of common use start open; only seldom used
@@ -243,14 +248,25 @@ Usability study from the layout proposed in #2700 (review of 10 November 2026).
 - The interface goes in the language of the application (`_()`) and what the learner reads in that of the content
   (`c_()`); they may differ. Each learner text is a `TextDefinition` (`editor/texts.ts`): key, label with `_()`,
   default with `c_()`, both literal so that `make translations` finds them, and an optional help for placeholders.
-- Custom texts is built from that list, with a folded subgroup for the grading texts, so no text can be left out; a
-  spec compares the fields with the keys. This covers what eXe has not translated into the language of the content.
+- The Texts tab (`textsSection`) is built from that list, with the grading texts in a folded group (open when any of
+  them was changed), so no text can be left out; a spec compares the fields with the keys. This covers what eXe has not translated into the
+  language of the content.
+- Fields go in a grid with as many columns as fit the form (`auto-fill`, 18rem minimum). A long label takes two lines
+  instead of being cut; `subgrid` keeps the fields of a row level, with the help under the field.
 - The defaults are stored when saving (`defaultTexts`), because the export cannot translate. The texts of the shared
   grading code are part of the same list, including the three it reads in SCORM (`msgYouLastScore`, `msgSaveAuto`,
   `msgPlaySeveralTimes`), which were missing and would have shown "undefined".
-- Sentences with values use placeholders and `format()`: `%s` in turn, or `%1`, `%2` when a language may change the
-  order (`Score: %1 / %2`, `Question %s`, `Deleted: %s`). Never join translated pieces. A saved result text without
-  placeholders is followed by the numbers, as before.
+- Never join strings into a sentence: the order of the words and the punctuation are not the same in every
+  language. Sentences with values are translated whole, with placeholders, and filled in with `format()`: `%s` in
+  turn, or `%1`, `%2` when a language may change the order (`Score: %1 / %2`, `Question %s`, `Deleted: %s`). A saved
+  result text without placeholders is followed by the numbers, as before.
+- `_()` and `c_()` are written inline, where the string is used: it is the gettext model of the project, the XLF
+  catalogues are the external file, and a hand-written file of keys would duplicate them. Learner texts are the
+  exception, declared as data (`TextDefinition`) because they are stored, customised and listed. The lists are
+  functions, not constants, so that the strings are translated when the form is drawn, not when the module loads.
+- Checked automatically: `translations.spec.ts` fails if a call to `_()` or `c_()` in the kit or an iDevice does not
+  take one literal string or is joined to other strings, and the build stops if an export bundle calls them, since
+  exported pages have neither: their texts come in the data.
 
 ### D12. First version: what is left out
 

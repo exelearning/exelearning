@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { buttonNamed, installDom, query, type } from '../testing/dom';
+import { installDom, query, type } from '../testing/dom';
 import { EditionForm } from './form';
-import { customTextsGroup, defaultTexts, type TextDefinition } from './texts';
+import { defaultTexts, type TextDefinition, textsSection } from './texts';
 
 type Key = 'check' | 'score' | 'msgYouScore';
 const activity: TextDefinition<Key>[] = [
@@ -13,21 +13,16 @@ const grading = {
     title: 'Grading',
     definitions: [{ key: 'msgYouScore', label: 'Your score', default: 'Your score' }] as TextDefinition<Key>[],
 };
+type Data = { texts: Record<Key, string>; defaultTexts: Record<Key, string> };
 
-describe('custom texts', () => {
+describe('texts tab', () => {
     let restore: () => void;
-    let form: EditionForm<{ texts: Record<Key, string> }>;
+    let form: EditionForm<Data>;
+    const host = () => document.body.appendChild(document.createElement('div'));
+    const empty = () => ({ check: '', score: '', msgYouScore: '' });
 
     beforeEach(() => {
         restore = installDom();
-        const data = { texts: { check: '', score: '', msgYouScore: '' } };
-        form = new EditionForm(document.body.appendChild(document.createElement('div')), data, [
-            {
-                id: 'settings',
-                title: 'Settings',
-                render: current => [customTextsGroup(current, data.texts, activity, grading)],
-            },
-        ]);
     });
     afterEach(() => {
         form.destroy();
@@ -35,6 +30,7 @@ describe('custom texts', () => {
     });
 
     it('stores the default texts of every definition', () => {
+        form = new EditionForm<Data>(host(), { texts: empty(), defaultTexts: empty() }, [textsSection(() => activity)]);
         expect(defaultTexts([...activity, ...grading.definitions])).toEqual({
             check: 'Check',
             score: 'Score: %1 / %2',
@@ -42,19 +38,42 @@ describe('custom texts', () => {
         });
     });
 
-    it('shows one field for each text, the default in grey, folded, with the grading ones apart', () => {
-        const toggles = [...document.querySelectorAll('.exe-kit-group-toggle')];
-        expect(toggles.map(toggle => [toggle.textContent, toggle.getAttribute('aria-expanded')])).toEqual([
-            ['Custom texts', 'false'],
-            ['Grading', 'false'],
+    it('shows a grid with one field for each text, the default in grey, and the grading ones folded', () => {
+        const data = { texts: empty(), defaultTexts: empty() };
+        form = new EditionForm<Data>(host(), data, [
+            textsSection(
+                () => activity,
+                () => [grading],
+            ),
         ]);
-        buttonNamed('Custom texts').click();
-        buttonNamed('Grading').click();
+        const grids = document.querySelectorAll('.exe-kit-text-grid');
+        expect(grids).toHaveLength(2);
+        expect(grids[0].querySelectorAll('input')).toHaveLength(2);
+        const toggle = query('[data-kit-group="texts-grading"] .exe-kit-group-toggle');
+        expect([toggle.textContent, toggle.getAttribute('aria-expanded')]).toEqual(['Grading', 'false']);
+        expect(query<HTMLInputElement>('input', grids[1] as HTMLElement).placeholder).toBe('Your score');
+        expect(query('#exe-kit-texts-score-help').textContent).toBe('%1 is replaced by the right answers.');
         const check = query<HTMLInputElement>('#exe-kit-texts-check');
         expect(check.placeholder).toBe('Check');
-        expect(query('#exe-kit-texts-score-help').textContent).toBe('%1 is replaced by the right answers.');
-        expect(query<HTMLInputElement>('[data-kit-group="texts-grading"] input').placeholder).toBe('Your score');
         type(check, 'Go');
-        expect(form.data.texts.check).toBe('Go');
+        expect(data.texts.check).toBe('Go');
+    });
+
+    it('opens the folded texts that the author has changed', () => {
+        const texts = { ...empty(), msgYouScore: 'Mark' };
+        form = new EditionForm<Data>(host(), { texts, defaultTexts: empty() }, [
+            textsSection(
+                () => activity,
+                () => [grading],
+            ),
+        ]);
+        expect(query('[data-kit-group="texts-grading"] .exe-kit-group-toggle').getAttribute('aria-expanded')).toBe(
+            'true',
+        );
+    });
+
+    it('is a secondary section with a short title', () => {
+        const section = textsSection<Data, Key>(() => activity);
+        expect(section).toMatchObject({ id: 'texts', title: 'Texts', secondary: true });
     });
 });

@@ -283,7 +283,7 @@
         this.panel.setAttribute("aria-labelledby", this.tabId(section.id));
       this.panel.replaceChildren(...section.render(this));
       if (this.panel.querySelector('[aria-required="true"]')) {
-        this.panel.prepend(h("p", { class: "exe-kit-legend" }, requiredMark(), ` ${_("Required field")}`));
+        this.panel.prepend(h("p", { class: "exe-kit-legend" }, requiredMark(), " ", _("Required field")));
       }
       this.notice.hidden = true;
       this.refresh();
@@ -412,7 +412,7 @@
         link.addEventListener("click", () => this.goTo(issue));
         return h("li", {}, link);
       });
-      this.summary.replaceChildren(h("strong", {}, _("The iDevice has not been saved.")), ` ${_("What you have written is still here. Fix these fields:")}`, h("ul", {}, ...links));
+      this.summary.replaceChildren(h("strong", {}, _("The iDevice has not been saved.")), " ", _("What you have written is still here. Fix these fields:"), h("ul", {}, ...links));
     }
     tabId(section) {
       return `exe-kit-tab-${section}`;
@@ -423,6 +423,7 @@
           type: "button",
           role: "tab",
           id: this.tabId(section.id),
+          class: section.secondary ? "is-secondary" : undefined,
           "data-kit-tab": section.id,
           "aria-controls": this.panel.id
         }, section.title);
@@ -912,16 +913,31 @@
 
   // src/shared/idevice/editor/texts.ts
   var defaultTexts = (definitions) => Object.fromEntries(definitions.map((definition) => [definition.key, definition.default]));
-  function customTextsGroup(form, target, definitions, ...more) {
-    const fields = (items) => items.map((item) => textField(form, {
+  function textGrid(form, target, definitions) {
+    return h("div", { class: "exe-kit-text-grid" }, ...definitions.map((item) => textField(form, {
       target,
       key: item.key,
       path: `texts.${item.key}`,
       label: item.label,
       help: item.help,
       placeholder: item.default
-    }));
-    return group(form, { id: "texts", title: _("Custom texts"), open: false }, sectionIntro(_("Type your own texts or use the default ones:")), ...fields(definitions), ...more.map((item) => group(form, { id: `texts-${item.id}`, title: item.title, open: false }, ...fields(item.definitions))));
+    })));
+  }
+  function textsSection(definitions, groups = () => []) {
+    return {
+      id: "texts",
+      title: _("Texts"),
+      secondary: true,
+      render: (form) => [
+        sectionIntro(_("Type your own texts or use the default ones:")),
+        textGrid(form, form.data.texts, definitions()),
+        ...groups().map((item) => group(form, {
+          id: `texts-${item.id}`,
+          title: item.title,
+          open: item.definitions.some((definition) => form.data.texts[definition.key]?.trim())
+        }, textGrid(form, form.data.texts, item.definitions)))
+      ]
+    };
   }
 
   // src/shared/idevice/questions/single-choice/data.ts
@@ -1108,14 +1124,12 @@
     }
   ];
   var activityName = () => c_("Form builder");
-  var textGroups = () => ({
-    activity: activityTexts(),
-    grading: { id: "grading", title: _("Grading"), definitions: gradingTextDefinitions(activityName()) }
+  var gradingTexts = () => ({
+    id: "grading",
+    title: _("Grading"),
+    definitions: gradingTextDefinitions(activityName())
   });
-  var allTexts = () => {
-    const { activity, grading } = textGroups();
-    return [...activity, ...grading.definitions];
-  };
+  var allTexts = () => [...activityTexts(), ...gradingTexts().definitions];
   var instructions = () => ({
     id: "instructions",
     title: _("Instructions"),
@@ -1185,14 +1199,19 @@
           key: "retry",
           path: "behaviour.retry",
           label: _("Let learners try again after a wrong answer")
-        })),
-        customTextsGroup(form, form.data.texts, textGroups().activity, textGroups().grading)
+        }))
       ];
     }
   });
   var formBuilderEdition = () => createEdition({
     data: formBuilderData,
-    sections: () => [questions(), instructions(), settings(), gradingSection()],
+    sections: () => [
+      questions(),
+      instructions(),
+      settings(),
+      gradingSection(),
+      textsSection(activityTexts, () => [gradingTexts()])
+    ],
     beforeSave: (data) => ({
       ...completeGrading(data),
       defaultTexts: defaultTexts(allTexts())

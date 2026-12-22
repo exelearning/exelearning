@@ -1,5 +1,7 @@
-import type { TextValues } from '../texts';
+import type { TextData, TextValues } from '../texts';
+import { h } from './dom';
 import { type FieldForm, sectionIntro, textField } from './fields';
+import type { Section } from './form';
 import { group } from './group';
 
 /**
@@ -14,7 +16,10 @@ export interface TextDefinition<K extends string> {
     help?: string;
 }
 
-/** Texts shown together under a title of their own inside Custom texts, folded. */
+/**
+ * Texts that only matter when a feature is used, such as grading: after the others, folded under a title of their
+ * own, and open when the author has changed any of them.
+ */
 export interface TextGroup<K extends string> {
     id: string;
     title: string;
@@ -25,18 +30,12 @@ export interface TextGroup<K extends string> {
 export const defaultTexts = <K extends string>(definitions: TextDefinition<K>[]): TextValues<K> =>
     Object.fromEntries(definitions.map(definition => [definition.key, definition.default])) as TextValues<K>;
 
-/**
- * Custom texts: every text the learner reads, so that the author can change any of them, also those that eXe has not
- * translated into the language of the content. Folded, at the end of Settings.
- */
-export function customTextsGroup<K extends string>(
-    form: FieldForm,
-    target: TextValues<K>,
-    definitions: TextDefinition<K>[],
-    ...more: TextGroup<K>[]
-): HTMLElement {
-    const fields = (items: TextDefinition<K>[]) =>
-        items.map(item =>
+/** Fields side by side, as many columns as fit: there may be dozens of texts. */
+function textGrid<K extends string>(form: FieldForm, target: TextValues<K>, definitions: TextDefinition<K>[]) {
+    return h(
+        'div',
+        { class: 'exe-kit-text-grid' },
+        ...definitions.map(item =>
             textField(form, {
                 target,
                 key: item.key,
@@ -45,14 +44,36 @@ export function customTextsGroup<K extends string>(
                 help: item.help,
                 placeholder: item.default,
             }),
-        );
-    return group(
-        form,
-        { id: 'texts', title: _('Custom texts'), open: false },
-        sectionIntro(_('Type your own texts or use the default ones:')),
-        ...fields(definitions),
-        ...more.map(item =>
-            group(form, { id: `texts-${item.id}`, title: item.title, open: false }, ...fields(item.definitions)),
         ),
     );
+}
+
+/**
+ * The Texts tab: every text the learner reads, so that the author can change any of them, also those that eXe has not
+ * translated into the language of the content. Seldom used, so it is a secondary section: put it last.
+ */
+export function textsSection<T extends TextData<K>, K extends string>(
+    definitions: () => TextDefinition<K>[],
+    groups: () => TextGroup<K>[] = () => [],
+): Section<T> {
+    return {
+        id: 'texts',
+        title: _('Texts'),
+        secondary: true,
+        render: form => [
+            sectionIntro(_('Type your own texts or use the default ones:')),
+            textGrid(form, form.data.texts, definitions()),
+            ...groups().map(item =>
+                group(
+                    form,
+                    {
+                        id: `texts-${item.id}`,
+                        title: item.title,
+                        open: item.definitions.some(definition => form.data.texts[definition.key]?.trim()),
+                    },
+                    textGrid(form, form.data.texts, item.definitions),
+                ),
+            ),
+        ],
+    };
 }

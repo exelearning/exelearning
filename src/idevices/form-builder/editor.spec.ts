@@ -238,44 +238,41 @@ describe('form-builder edition', () => {
         });
     });
 
-    it('opens on the questions, followed by instructions, settings and grading', () => {
+    it('opens on the questions, followed by instructions, settings, grading and texts', () => {
         edition.init(host, stored());
         const tabs = [...document.querySelectorAll('[role="tab"]')];
-        expect(tabs.map(tab => tab.textContent)).toEqual(['Questions', 'Instructions', 'Settings', 'Grading']);
+        expect(tabs.map(tab => tab.textContent)).toEqual(['Questions', 'Instructions', 'Settings', 'Grading', 'Texts']);
         expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+        // Seldom used: quieter, at the end of the row.
+        expect(tabs.map(tab => tab.classList.contains('is-secondary'))).toEqual([false, false, false, false, true]);
         buttonNamed('Instructions').click();
         type(query<HTMLTextAreaElement>('textarea'), 'New');
         expect(save()).toMatchObject({ instructions: 'New' });
     });
 
-    it('groups the settings, with the custom texts folded', () => {
+    it('groups the settings, all open', () => {
         edition.init(host, stored());
         buttonNamed('Settings').click();
         const toggles = [...document.querySelectorAll('.exe-kit-group-toggle')];
         expect(toggles.map(toggle => [toggle.textContent, toggle.getAttribute('aria-expanded')])).toEqual([
             ['Order', 'true'],
             ['Answers', 'true'],
-            ['Custom texts', 'false'],
-            ['Grading', 'false'],
         ]);
         expect(document.querySelectorAll('.exe-kit-group-body:not([hidden]) input[type="checkbox"]')).toHaveLength(3);
-
-        buttonNamed('Custom texts').click();
-        const [check] = document.querySelectorAll<HTMLInputElement>('[data-kit-group="texts"] input');
-        expect(check.placeholder).toBe('Check');
-        type(check, 'Go');
-        expect(save()).toMatchObject({ texts: { check: 'Go' } });
     });
 
-    it('lets the author change every text the learner reads', () => {
+    it('lets the author change every text the learner reads, in the Texts tab', () => {
         edition.init(host, stored());
-        buttonNamed('Settings').click();
-        buttonNamed('Custom texts').click();
-        buttonNamed('Grading', document.querySelector<HTMLElement>('[data-kit-group="texts"]') ?? document).click();
-        const paths = [...document.querySelectorAll('[data-kit-group="texts"] [data-kit-path]')].map(field =>
+        buttonNamed('Texts').click();
+        const paths = [...document.querySelectorAll('.exe-kit-text-grid [data-kit-path]')].map(field =>
             field.getAttribute('data-kit-path'),
         );
         expect(paths).toEqual(TEXT_KEYS.map(key => `texts.${key}`));
+        expect(query('[data-kit-group="texts-grading"] .exe-kit-group-toggle').textContent).toBe('Grading');
+        const check = query<HTMLInputElement>('#exe-kit-texts-check');
+        expect(check.placeholder).toBe('Check');
+        type(check, 'Go');
+        expect(save()).toMatchObject({ texts: { check: 'Go' } });
         const saved = save();
         expect(Object.keys(saved.defaultTexts)).toEqual([...TEXT_KEYS]);
         expect(saved.defaultTexts).toMatchObject({ score: 'Score: %1 / %2', msgTypeGame: 'Form builder' });
@@ -286,9 +283,9 @@ describe('form-builder edition', () => {
         globals._ = text => `[ui] ${text}`;
         globals.c_ = text => `[content] ${text}`;
         edition.init(host, stored());
-        buttonNamed('[ui] Settings').click();
-        const texts = query('[data-kit-group="texts"]');
-        expect(texts.querySelector('.exe-kit-group-toggle')?.textContent).toBe('[ui] Custom texts');
+        buttonNamed('[ui] Texts').click();
+        expect(query('.exe-kit-intro').textContent).toBe('[ui] Type your own texts or use the default ones:');
+        expect(query('label[for="exe-kit-texts-check"]').textContent).toBe('[ui] Button to check the answer');
         expect(query<HTMLInputElement>('#exe-kit-texts-check').placeholder).toBe('[content] Check');
         buttonNamed('[ui] Grading').click();
         const scorm = query<HTMLInputElement>('#exe-kit-isScorm-2');

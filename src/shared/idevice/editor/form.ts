@@ -15,6 +15,8 @@ export interface Section<T> {
     id: string;
     title: string;
     render(form: EditionForm<T>): Node[];
+    /** Seldom used, such as Texts: its tab goes last, at the end of the row, and looks quieter. */
+    secondary?: boolean;
     /** Only what stops the activity from working. An empty optional field is not an issue. */
     validate?(data: T): Issue[];
 }
@@ -84,7 +86,7 @@ export class EditionForm<T> {
         if (this.panel.hasAttribute('role')) this.panel.setAttribute('aria-labelledby', this.tabId(section.id));
         this.panel.replaceChildren(...section.render(this));
         if (this.panel.querySelector('[aria-required="true"]')) {
-            this.panel.prepend(h('p', { class: 'exe-kit-legend' }, requiredMark(), ` ${_('Required field')}`));
+            this.panel.prepend(h('p', { class: 'exe-kit-legend' }, requiredMark(), ' ', _('Required field')));
         }
         // A notice is about the last change; the next one leaves it behind.
         this.notice.hidden = true;
@@ -247,7 +249,8 @@ export class EditionForm<T> {
         });
         this.summary.replaceChildren(
             h('strong', {}, _('The iDevice has not been saved.')),
-            ` ${_('What you have written is still here. Fix these fields:')}`,
+            ' ',
+            _('What you have written is still here. Fix these fields:'),
             h('ul', {}, ...links),
         );
     }
@@ -264,6 +267,7 @@ export class EditionForm<T> {
                     type: 'button',
                     role: 'tab',
                     id: this.tabId(section.id),
+                    class: section.secondary ? 'is-secondary' : undefined,
                     'data-kit-tab': section.id,
                     'aria-controls': this.panel.id,
                 },

@@ -4,7 +4,7 @@ import type { Section } from '../../shared/idevice/editor/form';
 import { completeGrading, gradingSection, gradingTextDefinitions } from '../../shared/idevice/editor/grading';
 import { group } from '../../shared/idevice/editor/group';
 import { itemList } from '../../shared/idevice/editor/itemList';
-import { customTextsGroup, defaultTexts, type TextDefinition } from '../../shared/idevice/editor/texts';
+import { defaultTexts, type TextDefinition, textsSection } from '../../shared/idevice/editor/texts';
 import { newId } from '../../shared/idevice/data';
 import { format } from '../../shared/idevice/format';
 import { createSingleChoice, type SingleChoiceQuestion } from '../../shared/idevice/questions/single-choice/data';
@@ -13,7 +13,7 @@ import { type FormBuilderData, formBuilderData, type TextKey } from './data';
 
 type FormBuilderSection = Section<FormBuilderData>;
 
-/** Texts of the activity the learner reads. Each one can be changed in Custom texts. */
+/** Texts of the activity the learner reads. Each one can be changed in the Texts tab. */
 const activityTexts = (): TextDefinition<TextKey>[] => [
     { key: 'check', label: _('Button to check the answer'), default: c_('Check') },
     { key: 'right', label: _('Correct answer'), default: c_('Correct') },
@@ -32,15 +32,13 @@ const activityTexts = (): TextDefinition<TextKey>[] => [
 /** The type of activity in the progress report. */
 const activityName = (): string => c_('Form builder');
 
-const textGroups = () => ({
-    activity: activityTexts(),
-    grading: { id: 'grading', title: _('Grading'), definitions: gradingTextDefinitions(activityName()) },
+const gradingTexts = () => ({
+    id: 'grading',
+    title: _('Grading'),
+    definitions: gradingTextDefinitions(activityName()),
 });
 
-const allTexts = (): TextDefinition<TextKey>[] => {
-    const { activity, grading } = textGroups();
-    return [...activity, ...grading.definitions];
-};
+const allTexts = (): TextDefinition<TextKey>[] => [...activityTexts(), ...gradingTexts().definitions];
 
 const instructions = (): FormBuilderSection => ({
     id: 'instructions',
@@ -92,7 +90,7 @@ const questions = (): FormBuilderSection => ({
 
 /**
  * Settings: the common groups first, in the same order in every iDevice, then those of the iDevice, then what is
- * seldom used (passwords, custom texts), folded.
+ * seldom used (passwords), folded.
  */
 const settings = (): FormBuilderSection => ({
     id: 'settings',
@@ -136,7 +134,6 @@ const settings = (): FormBuilderSection => ({
                     label: _('Let learners try again after a wrong answer'),
                 }),
             ),
-            customTextsGroup(form, form.data.texts, textGroups().activity, textGroups().grading),
         ];
     },
 });
@@ -145,7 +142,13 @@ export const formBuilderEdition = (): ClassicEdition =>
     createEdition({
         data: formBuilderData,
         // The content first, and in view when the editor opens.
-        sections: () => [questions(), instructions(), settings(), gradingSection()],
+        sections: () => [
+            questions(),
+            instructions(),
+            settings(),
+            gradingSection(),
+            textsSection(activityTexts, () => [gradingTexts()]),
+        ],
         beforeSave: data => ({
             ...completeGrading(data),
             defaultTexts: defaultTexts(allTexts()),

@@ -95,6 +95,11 @@
 #node-content-container .exe-kit-tabs button:focus-visible {
     outline-offset: -2px;
 }
+/* Seldom used (Texts): at the end of the row, quieter. */
+#node-content-container .exe-kit-tabs button.is-secondary {
+    margin-inline-start: auto;
+    font-weight: 400;
+}
 #node-content-container .exe-kit-count {
     min-width: 20px;
     padding: 0 6px;
@@ -547,6 +552,39 @@
 #node-content-container .exe-kit-option-mark .exe-kit-icon {
     width: 18px;
     height: 18px;
+}
+/* Texts: as many columns as fit; the fields of a row stay level when a label takes two lines */
+#node-content-container .exe-kit-text-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(18rem, 100%), 1fr));
+    column-gap: 24px;
+}
+@supports (grid-template-rows: subgrid) {
+    #node-content-container .exe-kit-text-grid > .exe-kit-field {
+        display: grid;
+        grid-row: span 4;
+        grid-template-rows: subgrid;
+        row-gap: 0;
+    }
+    #node-content-container .exe-kit-text-grid > .exe-kit-field > label {
+        grid-row: 1;
+        align-self: end;
+    }
+    /* Help under the field: a help in one field must not part the label from the field in the others. */
+    #node-content-container .exe-kit-text-grid > .exe-kit-field > .exe-kit-input {
+        grid-row: 2;
+    }
+    #node-content-container .exe-kit-text-grid > .exe-kit-field > .exe-kit-help {
+        grid-row: 3;
+        margin: 4px 0 0;
+    }
+}
+/* A folded group after the grid: one line above it, none below. */
+#node-content-container .exe-kit-text-grid + .exe-kit-group {
+    margin-top: 0;
+    padding-top: 8px;
+    border-top: 1px solid var(--kit-line);
+    border-bottom: 0;
 }
 /* Groups: a title that folds them, separated by thin lines, without boxes */
 #node-content-container .exe-kit-group {

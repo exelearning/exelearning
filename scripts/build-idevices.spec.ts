@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
-import { buildIdevice, isEditorModule } from './build-idevices';
+import { buildIdevice, callsTranslation, isEditorModule } from './build-idevices';
 
 const root = resolve(import.meta.dir, '..');
 
@@ -29,6 +29,18 @@ describe('build-idevices', () => {
         const [, , script] = written;
         expect(readFileSync(script, 'utf8')).toContain('$formbuilder');
         expect(readFileSync(script, 'utf8')).not.toContain('exe-kit');
+    });
+
+    it('finds calls to the translation functions', () => {
+        expect(callsTranslation("x = _('Play');")).toBe(true);
+        expect(callsTranslation('x = c_( "Play");')).toBe(true);
+        expect(callsTranslation('x = do_("a"); y = a._("b"); // _() and c_()')).toBe(false);
+    });
+
+    it('stops when the export translates, because exported pages cannot', async () => {
+        writeFileSync(join(folder, 'edition.entry.ts'), "console.log(_('Play'));");
+        writeFileSync(join(folder, 'export.entry.ts'), "console.log(c_('Play'));");
+        await expect(buildIdevice('sample', folder, join(folder, 'out'))).rejects.toThrow('calls _() or c_()');
     });
 
     it('stops when the export imports editor code', async () => {

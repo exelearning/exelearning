@@ -420,6 +420,14 @@ setLocale(locale);
 - Run `make translations-sort` to keep all XLF files consistently ordered (makes diffs easier to review).
 - Run `make translations-format` to wrap any `<target>` values that require CDATA and normalise indentation.
 - Never hardcode UI strings — always wrap them in `_()`, `c_()`, or `trans()`.
+- Never build a sentence by joining strings. Translate the whole sentence with placeholders for the values, because
+  the order of words and the punctuation are not the same in every language (French writes `Score :`, other
+  languages put the number first). Write `_('Question %s')`, not `_('Question') + ' ' + n`, and
+  `c_('Score: %1 / %2')`, not `` `${c_('Score')}: ${right} / ${total}` ``. Use `%s` for one value and `%1`, `%2`…
+  when there are several, so that a translation can change their order. In iDevices written on the shared kit,
+  `format()` (`src/shared/idevice/format.ts`) fills them in.
+- Pass one literal string to `_()` and `c_()`, never a variable or a template literal with `${}`: extraction only
+  finds literal strings.
 
 ---
 
