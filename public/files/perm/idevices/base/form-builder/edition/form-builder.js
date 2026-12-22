@@ -7,6 +7,11 @@
   var asArray = (value) => Array.isArray(value) ? value : [];
   var asOneOf = (value, allowed) => allowed.find((item) => item === value) ?? allowed[0];
   var newId = () => Math.random().toString(36).slice(2, 10).padEnd(8, "0");
+  var ID = /^[A-Za-z0-9_-]{1,64}$/;
+  function asId(value) {
+    const id = typeof value === "number" && Number.isFinite(value) ? String(value) : value;
+    return typeof id === "string" && ID.test(id) ? id : "";
+  }
   function withUniqueIds(items, prefix) {
     const taken = new Set(items.map((item) => item.id).filter(Boolean));
     const used = new Set;
@@ -21,6 +26,12 @@
       used.add(id);
       return id === item.id ? item : { ...item, id };
     });
+  }
+  function parseList(raw, parseItem, prefix, minimum = 0) {
+    const items = asArray(raw).filter(isRecord).map(parseItem);
+    while (items.length < minimum)
+      items.push(parseItem({}));
+    return withUniqueIds(items, prefix);
   }
   function loadData(contract, stored) {
     if (!isRecord(stored) || Object.keys(stored).length === 0)
@@ -152,7 +163,7 @@
     "aria-required": required ? "true" : undefined
   });
   var helpText = (form, { path, help }) => help && h("p", { class: "exe-kit-help", id: `${form.fieldId(path)}-help` }, help);
-  var field = (form, options, control) => h("div", { class: "exe-kit-field" }, h("label", { for: control.id }, options.label, options.required && requiredMark()), helpText(form, options), control, fieldError(form, options.path));
+  var field = (form, options, control) => h("div", { class: "exe-kit-field" }, h("label", { for: control.id }, options.label, options.required && requiredMark()), !options.helpBelow && helpText(form, options), control, options.helpBelow && helpText(form, options), fieldError(form, options.path));
   function bindText(form, path, control, target, key) {
     control.value = String(target[key]);
     control.addEventListener("input", () => {
@@ -254,7 +265,6 @@
 
   class EditionForm {
     data;
-    sections;
     touched = new Set;
     events = new AbortController;
     root = h("div", { class: "exe-kit" });
@@ -263,14 +273,18 @@
     tabs = h("div", { class: "exe-kit-tabs", role: "tablist" });
     panel = h("div", { class: "exe-kit-panel", id: "exe-kit-panel", tabindex: "-1" });
     live = h("div", { class: "exe-kit-sr", role: "status" });
+    sections;
     active;
     summaryShown = false;
     pointerDown = false;
     refreshPending = false;
-    constructor(host, data, sections, initialSection = sections[0].id) {
+    constructor(host, data, sections, initialSection) {
       this.data = data;
-      this.sections = sections;
-      this.active = initialSection;
+      this.sections = [
+        ...sections.filter((section) => !section.secondary),
+        ...sections.filter((section) => section.secondary)
+      ];
+      this.active = initialSection ?? this.sections[0].id;
       const tabbed = sections.length > 1;
       if (tabbed) {
         this.buildTabs();
@@ -422,7 +436,7 @@
       if (!this.summaryShown)
         return;
       const links = issues.map((issue) => {
-        const label = issue.where ? `${issue.where}: ${issue.message}` : issue.message;
+        const label = issue.where ? format(_("%1: %2"), issue.where, issue.message) : issue.message;
         const link = h("button", { type: "button", class: "exe-kit-link" }, label);
         link.addEventListener("click", () => this.goTo(issue));
         return h("li", {}, link);
@@ -879,7 +893,7 @@
         unavailable,
         onClick
       });
-      const summary = h("span", { class: "exe-kit-item-summary" }, options.summary(item).trim());
+      const summary = h("span", { class: "exe-kit-item-summary" });
       const toggle = h("button", {
         type: "button",
         id: `${id}-title`,
@@ -887,7 +901,13 @@
         "aria-expanded": String(unfoldedNow),
         "aria-controls": `${id}-body`,
         "data-kit-item": pathOf(item)
-      }, icon("chevron"), h("span", { class: "exe-kit-item-name" }, nameOf(position)), hiddenText(": "), summary);
+      }, icon("chevron"), h("span", { class: "exe-kit-item-name" }, nameOf(position)), summary);
+      const showSummary = () => {
+        const text = options.summary(item).trim();
+        summary.textContent = text;
+        toggle.setAttribute("aria-label", text ? format(_("%1: %2"), nameOf(position), text) : nameOf(position));
+      };
+      showSummary();
       const body = h("div", { class: "exe-kit-item-body", id: `${id}-body`, "data-kit-reveal": true, hidden: !unfoldedNow }, ...options.renderItem(item, pathOf(item)));
       const handle = h("span", { class: "exe-kit-drag" }, icon("drag"));
       const section = h("section", { class: `exe-kit-item${unfoldedNow ? " is-open" : ""}`, "aria-labelledby": `${id}-title` }, h("div", { class: "exe-kit-item-head" }, handle, h("h3", {}, toggle), action("up", _("Move up: %s"), "arrowUp", () => move(position, position - 1), position === 0), action("down", _("Move down: %s"), "arrowDown", () => move(position, position + 1), position === items.length - 1), action("copy", _("Duplicate: %s"), "duplicate", () => insert(position + 1, options.duplicate(item))), action("delete", _("Delete: %s"), "delete", () => remove(position))), body);
@@ -903,9 +923,7 @@
       };
       toggle.addEventListener("click", () => setOpen(!isOpen(item)));
       body.addEventListener(REVEAL_EVENT, () => setOpen(true));
-      body.addEventListener("input", () => {
-        summary.textContent = options.summary(item).trim();
-      });
+      body.addEventListener("input", showSummary);
       handle.addEventListener("pointerdown", (event) => startDrag(handle, position, event));
       sections[position] = section;
       return section;
@@ -935,6 +953,7 @@
       path: `texts.${item.key}`,
       label: item.label,
       help: item.help,
+      helpBelow: true,
       placeholder: item.default
     })));
   }
@@ -970,17 +989,18 @@
   });
   function parseSingleChoice(raw) {
     const source = isRecord(raw) ? raw : {};
-    const stored = asArray(source.options).filter(isRecord).map((option) => ({ id: asString(option.id), text: asString(option.text) }));
+    const stored = asArray(source.options).filter(isRecord).map((option) => ({ id: asId(option.id), text: asString(option.text) }));
     while (stored.length < MIN_OPTIONS)
       stored.push({ id: "", text: "" });
     const options = withUniqueIds(stored, "o");
-    const correct = asString(source.correctOptionId);
+    const correct = asId(source.correctOptionId);
+    const answer = options.find((option, position) => option.id === correct && stored[position].id === correct);
     return {
-      id: asString(source.id),
+      id: asId(source.id),
       type: "single-choice",
       text: asString(source.text),
       options,
-      correctOptionId: options.some((option) => option.id === correct) ? correct : "",
+      correctOptionId: answer ? correct : "",
       feedbackRight: asString(source.feedbackRight),
       feedbackWrong: asString(source.feedbackWrong),
       hint: asString(source.hint)
@@ -1110,7 +1130,7 @@
       return {
         version: 1,
         instructions: asString(raw.instructions),
-        questions: withUniqueIds(asArray(raw.questions).map(parseSingleChoice), "q"),
+        questions: parseList(raw.questions, parseSingleChoice, "q"),
         behaviour: {
           feedback: asOneOf(behaviour.feedback, ["each", "end"]),
           retry: asBoolean(behaviour.retry, true),
@@ -1219,6 +1239,10 @@
       ];
     }
   });
+  var completeFormBuilder = (data) => ({
+    ...completeGrading(data),
+    defaultTexts: defaultTexts(allTexts())
+  });
   var formBuilderEdition = () => createEdition({
     data: formBuilderData,
     sections: () => [
@@ -1228,10 +1252,7 @@
       gradingSection(),
       textsSection(activityTexts, () => [gradingTexts()])
     ],
-    beforeSave: (data) => ({
-      ...completeGrading(data),
-      defaultTexts: defaultTexts(allTexts())
-    })
+    beforeSave: completeFormBuilder
   });
 
   // src/idevices/form-builder/edition.entry.ts

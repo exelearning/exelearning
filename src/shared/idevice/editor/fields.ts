@@ -15,6 +15,8 @@ interface FieldOptions {
     required?: boolean;
     /** Only read by assistive technology, when the title of the group already says it. */
     labelHidden?: boolean;
+    /** Help under the field instead of over it, as in the grid of texts, where fields of a row must stay level. */
+    helpBelow?: boolean;
 }
 
 /**
@@ -53,8 +55,9 @@ const field = (form: FieldForm, options: FieldOptions, control: HTMLElement): HT
         'div',
         { class: 'exe-kit-field' },
         h('label', { for: control.id }, options.label, options.required && requiredMark()),
-        helpText(form, options),
+        !options.helpBelow && helpText(form, options),
         control,
+        options.helpBelow && helpText(form, options),
         fieldError(form, options.path),
     );
 

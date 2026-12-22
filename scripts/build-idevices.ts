@@ -33,8 +33,8 @@ const noEditorCode: import('bun').BunPlugin = {
 };
 
 /**
- * Whether a script calls `_()` or `c_()`. Exported pages have neither: the texts of the learner reach the export in
- * the data, already in the language of the content.
+ * Whether a script calls `_()` or `c_()` with a literal. Exported pages have neither: the texts of the learner reach
+ * the export in the data, already in the language of the content. A safety net: a call with a variable is not seen.
  */
 export const callsTranslation = (script: string): boolean => /(^|[^\w$.])c?_\(\s*['"`]/.test(script);
 

@@ -72,6 +72,19 @@ describe('texts tab', () => {
         );
     });
 
+    it('puts its tab last, whatever the order of the sections', () => {
+        const other = { id: 'questions', title: 'Questions', render: () => [] };
+        form = new EditionForm<Data>(host(), { texts: empty(), defaultTexts: empty() }, [
+            textsSection(() => activity),
+            other,
+        ]);
+        expect([...document.querySelectorAll('[role="tab"]')].map(tab => tab.textContent)).toEqual([
+            'Questions',
+            'Texts',
+        ]);
+        expect(query('[role="tab"][aria-selected="true"]').textContent).toBe('Questions');
+    });
+
     it('is a secondary section with a short title', () => {
         const section = textsSection<Data, Key>(() => activity);
         expect(section).toMatchObject({ id: 'texts', title: 'Texts', secondary: true });

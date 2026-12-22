@@ -19,6 +19,18 @@ export const asOneOf = <T extends string>(value: unknown, allowed: readonly [T, 
  */
 export const newId = (): string => Math.random().toString(36).slice(2, 10).padEnd(8, '0');
 
+/** Letters, digits, `_` and `-`: what goes safely into paths (`questions.q1.text`), HTML ids and radio names. */
+const ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * A stored id, or empty when there is none usable. Numbers become text, as converters and hand-written data often use
+ * them; anything else that is not letters, digits, `_` or `-` counts as missing.
+ */
+export function asId(value: unknown): string {
+    const id = typeof value === 'number' && Number.isFinite(value) ? String(value) : value;
+    return typeof id === 'string' && ID.test(id) ? id : '';
+}
+
 /**
  * Give every item of a list an id of its own, the same every time the same data is read. An item keeps its id unless
  * it has none or repeats one already used; then it gets one from its position (`q1`, `q2`…), never one that another
@@ -39,6 +51,32 @@ export function withUniqueIds<T extends { id: string }>(items: T[], prefix: stri
         return id === item.id ? item : { ...item, id };
     });
 }
+
+/**
+ * Read a stored list: only objects count, each read by `parseItem`, and each with an id of its own (`withUniqueIds`).
+ * `minimum` adds empty items read from `{}` up to that number.
+ */
+export function parseList<T extends { id: string }>(
+    raw: unknown,
+    parseItem: (raw: Record<string, unknown>) => T,
+    prefix: string,
+    minimum = 0,
+): T[] {
+    const items = asArray(raw).filter(isRecord).map(parseItem);
+    while (items.length < minimum) items.push(parseItem({}));
+    return withUniqueIds(items, prefix);
+}
+
+/**
+ * Data ready to be stored by anything other than the editor: a converter, the API, an import or generated content.
+ * It is read as the editor reads it (`loadData`) and completed as the editor completes it when saving (`complete`,
+ * the same function the edition gives `beforeSave`), so that ids are written once and default texts are there.
+ */
+export const normalizeForStorage = <T extends VersionedData>(
+    contract: DataContract<T>,
+    raw: unknown,
+    complete: (data: T) => T,
+): T => complete(loadData(contract, raw));
 
 /**
  * Read stored data: upgrade it step by step to the current version and normalize it.

@@ -1,4 +1,4 @@
-import { asArray, asString, isRecord, newId, withUniqueIds } from '../../data';
+import { asArray, asId, asString, isRecord, newId, withUniqueIds } from '../../data';
 
 export interface ChoiceOption {
     id: string;
@@ -35,23 +35,25 @@ export const createSingleChoice = (): SingleChoiceQuestion => ({
 
 /**
  * Read one question. Its options get ids of their own (`o1`, `o2`…) when they lack them. The id of the question is
- * the stored one, or empty: the list it belongs to completes it with `withUniqueIds`.
+ * the stored one, or empty: read questions as a list, with `parseList`, which completes it.
  */
 export function parseSingleChoice(raw: unknown): SingleChoiceQuestion {
     const source = isRecord(raw) ? raw : {};
     const stored = asArray(source.options)
         .filter(isRecord)
-        .map(option => ({ id: asString(option.id), text: asString(option.text) }));
+        .map(option => ({ id: asId(option.id), text: asString(option.text) }));
     while (stored.length < MIN_OPTIONS) stored.push({ id: '', text: '' });
     const options = withUniqueIds(stored, 'o');
-    // A repeated option keeps its id only the first time, which is the one the answer points to.
-    const correct = asString(source.correctOptionId);
+    // The answer can only point to an option stored with that id: an id given here depends on the position, and a
+    // repeated id belongs to its first option. Data that marks the answer must give the options their ids.
+    const correct = asId(source.correctOptionId);
+    const answer = options.find((option, position) => option.id === correct && stored[position].id === correct);
     return {
-        id: asString(source.id),
+        id: asId(source.id),
         type: 'single-choice',
         text: asString(source.text),
         options,
-        correctOptionId: options.some(option => option.id === correct) ? correct : '',
+        correctOptionId: answer ? correct : '',
         feedbackRight: asString(source.feedbackRight),
         feedbackWrong: asString(source.feedbackWrong),
         hint: asString(source.hint),

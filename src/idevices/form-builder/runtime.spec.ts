@@ -134,6 +134,14 @@ describe('form-builder runtime', () => {
         expect(host.querySelector('.exe-activity-retry')).toBeNull();
     });
 
+    it('adds the numbers to a result without placeholders, also one with a literal %', () => {
+        const host = show({ ...sample({ feedback: 'end' }), texts: { score: 'Result (100%)' } });
+        card(host, 0).answer('a');
+        card(host, 1).answer('a');
+        query<HTMLButtonElement>('.exe-activity-check', host).click();
+        expect(score(host)).toBe('Result (100%): 2 / 2');
+    });
+
     it('puts the numbers where the text of the result says, in any order', () => {
         const data = { ...sample({ feedback: 'end' }), texts: { score: '%2 questions, %1 right' } };
         const host = show(data);
@@ -169,18 +177,15 @@ describe('form-builder runtime', () => {
         const data = sample();
         const host = show({
             ...data,
-            questions: data.questions.map(({ id: _id, options, ...question }) => ({
-                ...question,
-                options: options.map(({ text }) => ({ text })),
-                correctOptionId: 'o1',
-            })),
+            // The answer points to an option, so the options keep their ids.
+            questions: data.questions.map(({ id: _id, ...question }) => question),
         });
         const first = card(host, 0);
-        first.answer('o1');
+        first.answer('a');
         first.check().click();
         expect(first.result().className).toContain('is-right');
         const second = card(host, 1);
-        second.answer('o2');
+        second.answer('b');
         second.check().click();
         expect(score(host)).toBe('Score: 1 / 2');
     });
@@ -245,11 +250,11 @@ describe('form-builder runtime', () => {
 });
 
 describe('form-builder data', () => {
-    it('repairs incomplete data', () => {
+    it('repairs incomplete data, leaving out what is not a question', () => {
         const data = formBuilderData.parse({
-            questions: [null, { options: [{ text: 'Only' }], correctOptionId: 'x' }],
+            questions: [null, 'text', { options: [{ text: 'Only' }], correctOptionId: 'x' }],
         });
-        expect(data.questions).toHaveLength(2);
+        expect(data.questions).toHaveLength(1);
         expect(data.questions.every(item => item.options.length === 2 && item.correctOptionId === '')).toBe(true);
         expect(data.behaviour).toEqual({
             feedback: 'each',

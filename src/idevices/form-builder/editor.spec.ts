@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { buttonNamed, installDom, query, type } from '../../shared/idevice/testing/dom';
 import { type FormBuilderData, TEXT_KEYS } from './data';
-import { formBuilderEdition } from './editor';
+import { formBuilderEdition, formBuilderForStorage } from './editor';
 
 const stored = () => ({
     version: 1,
@@ -36,6 +36,16 @@ describe('form-builder edition', () => {
     afterEach(() => {
         edition.destroyEdition();
         restore();
+    });
+
+    it('prepares data written outside the editor as saving does: ids and default texts stored', () => {
+        const stored = formBuilderForStorage({
+            questions: [{ text: 'One?', options: [{ text: 'Yes' }, { text: 'No' }] }],
+        });
+        expect(stored.questions[0].id).toBe('q1');
+        expect(stored.defaultTexts).toMatchObject({ check: 'Check', msgYouScore: 'Your score' });
+        expect(stored.textButtonScorm).toBe('Save score');
+        expect(formBuilderForStorage(stored)).toEqual(stored);
     });
 
     it('does not save before it is open', () => {
@@ -140,6 +150,23 @@ describe('form-builder edition', () => {
         expect(edition.validateBeforeSave()).toBe(false);
         expect(query('[data-kit-error="questions"]').textContent).toContain('Add at least one question.');
         expect(document.activeElement).toBe(buttonNamed('Add question'));
+
+        // The last deletion can be undone: the question comes back with its id.
+        buttonNamed('Undo').click();
+        expect(items()).toHaveLength(1);
+        expect(texts()).toEqual(['One?']);
+        expect(save().questions[0].id).toBe('q1');
+    });
+
+    it('stores the ids given to questions read without them, and they travel with each question', () => {
+        const question = (text: string) => ({ ...stored().questions[0], id: undefined, text });
+        edition.init(host, { ...stored(), questions: [question('One?'), question('Two?')] });
+        buttonNamed('Move up: Question 2').click();
+        const saved = save().questions;
+        expect(saved.map(item => [item.id, item.text])).toEqual([
+            ['q2', 'Two?'],
+            ['q1', 'One?'],
+        ]);
     });
 
     it('asks for the right option when the author leaves the options without marking it', () => {
@@ -180,7 +207,7 @@ describe('form-builder edition', () => {
         it('folds each question into one line, and unfolds any number of them', () => {
             edition.init(host, two());
             expect(bodies().map(body => body.hidden)).toEqual([true, true]);
-            expect(toggles()[1].textContent).toBe('Question 2: Two?');
+            expect(toggles()[1].getAttribute('aria-label')).toBe('Question 2: Two?');
             toggles()[0].click();
             toggles()[1].click();
             expect(bodies().map(body => body.hidden)).toEqual([false, false]);
@@ -188,7 +215,7 @@ describe('form-builder edition', () => {
             expect(buttonNamed('Collapse all')).toBeDefined();
 
             type(document.querySelectorAll<HTMLTextAreaElement>('textarea')[1], 'Second?');
-            expect(toggles()[1].textContent).toBe('Question 2: Second?');
+            expect(toggles()[1].getAttribute('aria-label')).toBe('Question 2: Second?');
             toggles()[0].click();
             buttonNamed('Expand all').click();
             expect(bodies().every(body => !body.hidden)).toBe(true);

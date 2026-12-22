@@ -162,7 +162,7 @@ export function itemList<T, I extends { id: string }>(form: EditionForm<T>, opti
                 onClick,
             });
 
-        const summary = h('span', { class: 'exe-kit-item-summary' }, options.summary(item).trim());
+        const summary = h('span', { class: 'exe-kit-item-summary' });
         const toggle = h(
             'button',
             {
@@ -175,9 +175,15 @@ export function itemList<T, I extends { id: string }>(form: EditionForm<T>, opti
             },
             icon('chevron'),
             h('span', { class: 'exe-kit-item-name' }, nameOf(position)),
-            hiddenText(': '),
             summary,
         );
+        // Heard as one sentence, "Question 1: statement", in the order and punctuation of each language.
+        const showSummary = () => {
+            const text = options.summary(item).trim();
+            summary.textContent = text;
+            toggle.setAttribute('aria-label', text ? format(_('%1: %2'), nameOf(position), text) : nameOf(position));
+        };
+        showSummary();
         const body = h(
             'div',
             { class: 'exe-kit-item-body', id: `${id}-body`, 'data-kit-reveal': true, hidden: !unfoldedNow },
@@ -216,9 +222,7 @@ export function itemList<T, I extends { id: string }>(form: EditionForm<T>, opti
         };
         toggle.addEventListener('click', () => setOpen(!isOpen(item)));
         body.addEventListener(REVEAL_EVENT, () => setOpen(true));
-        body.addEventListener('input', () => {
-            summary.textContent = options.summary(item).trim();
-        });
+        body.addEventListener('input', showSummary);
 
         handle.addEventListener('pointerdown', event => startDrag(handle, position, event));
         sections[position] = section;

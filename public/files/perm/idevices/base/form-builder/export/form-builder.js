@@ -84,6 +84,11 @@ ${actions}
   var asArray = (value) => Array.isArray(value) ? value : [];
   var asOneOf = (value, allowed) => allowed.find((item) => item === value) ?? allowed[0];
   var newId = () => Math.random().toString(36).slice(2, 10).padEnd(8, "0");
+  var ID = /^[A-Za-z0-9_-]{1,64}$/;
+  function asId(value) {
+    const id = typeof value === "number" && Number.isFinite(value) ? String(value) : value;
+    return typeof id === "string" && ID.test(id) ? id : "";
+  }
   function withUniqueIds(items, prefix) {
     const taken = new Set(items.map((item) => item.id).filter(Boolean));
     const used = new Set;
@@ -98,6 +103,12 @@ ${actions}
       used.add(id);
       return id === item.id ? item : { ...item, id };
     });
+  }
+  function parseList(raw, parseItem, prefix, minimum = 0) {
+    const items = asArray(raw).filter(isRecord).map(parseItem);
+    while (items.length < minimum)
+      items.push(parseItem({}));
+    return withUniqueIds(items, prefix);
   }
   function loadData(contract, stored) {
     if (!isRecord(stored) || Object.keys(stored).length === 0)
@@ -319,17 +330,18 @@ ${actions}
   });
   function parseSingleChoice(raw) {
     const source = isRecord(raw) ? raw : {};
-    const stored = asArray(source.options).filter(isRecord).map((option) => ({ id: asString(option.id), text: asString(option.text) }));
+    const stored = asArray(source.options).filter(isRecord).map((option) => ({ id: asId(option.id), text: asString(option.text) }));
     while (stored.length < MIN_OPTIONS)
       stored.push({ id: "", text: "" });
     const options = withUniqueIds(stored, "o");
-    const correct = asString(source.correctOptionId);
+    const correct = asId(source.correctOptionId);
+    const answer = options.find((option, position) => option.id === correct && stored[position].id === correct);
     return {
-      id: asString(source.id),
+      id: asId(source.id),
       type: "single-choice",
       text: asString(source.text),
       options,
-      correctOptionId: options.some((option) => option.id === correct) ? correct : "",
+      correctOptionId: answer ? correct : "",
       feedbackRight: asString(source.feedbackRight),
       feedbackWrong: asString(source.feedbackWrong),
       hint: asString(source.hint)
@@ -356,7 +368,7 @@ ${actions}
       return {
         version: 1,
         instructions: asString(raw.instructions),
-        questions: withUniqueIds(asArray(raw.questions).map(parseSingleChoice), "q"),
+        questions: parseList(raw.questions, parseSingleChoice, "q"),
         behaviour: {
           feedback: asOneOf(behaviour.feedback, ["each", "end"]),
           retry: asBoolean(behaviour.retry, true),
@@ -379,7 +391,7 @@ ${actions}
     hint: textOf(data, "hint"),
     choose: textOf(data, "choose")
   });
-  var scoreText = (template, right, total) => template.includes("%") ? format(template, right, total) : `${template}: ${right} / ${total}`;
+  var scoreText = (template, right, total) => /%(\d|s)/.test(template) ? format(template, right, total) : format(`${template}: %1 / %2`, right, total);
   function render(data) {
     const button = (className, key) => `<button type="button" class="exe-activity-button ${key === "check" ? "is-primary" : "is-secondary"} ${className}" hidden>${escapeHtml(textOf(data, key))}</button>`;
     const each = data.behaviour.feedback === "each";

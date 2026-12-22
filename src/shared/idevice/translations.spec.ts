@@ -1,5 +1,6 @@
 /**
- * Rules for the strings of iDevices, checked on every source of the kit and of the iDevices:
+ * Rules for the strings of iDevices, checked on every source of the kit and of the iDevices. A safety net, not a
+ * proof: joining two variables that hold translations is not detected.
  * - `_()` and `c_()` take one literal string, so that `make translations` finds it.
  * - A translated string is never joined to others: write the whole sentence with placeholders and use `format()`,
  *   because each language puts the words in its own order.

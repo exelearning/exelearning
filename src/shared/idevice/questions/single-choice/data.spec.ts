@@ -42,6 +42,26 @@ describe('single-choice data', () => {
         expect(parseSingleChoice(null)).toEqual(parseSingleChoice(null));
     });
 
+    it('reads numeric ids, as converters often write them', () => {
+        const read = parseSingleChoice({
+            id: 3,
+            options: [
+                { id: 1, text: 'Yes' },
+                { id: 2, text: 'No' },
+            ],
+            correctOptionId: 2,
+        });
+        expect([read.id, read.options.map(option => option.id), read.correctOptionId]).toEqual(['3', ['1', '2'], '2']);
+    });
+
+    it('never points the answer to an option whose id was given while reading', () => {
+        // The answer of the stored data meant something else: the ids given here depend on the position.
+        expect(parseSingleChoice({ options: [{ text: 'A' }], correctOptionId: 'o2' }).correctOptionId).toBe('');
+        const read = parseSingleChoice({ options: [{ text: 'A' }, { id: 'o1', text: 'B' }], correctOptionId: 'o1' });
+        expect(read.correctOptionId).toBe('o1');
+        expect(read.options.find(option => option.id === 'o1')?.text).toBe('B');
+    });
+
     it('keeps the answer on the first of two options with the same id', () => {
         const read = parseSingleChoice({
             options: [

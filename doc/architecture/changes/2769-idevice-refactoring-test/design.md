@@ -64,10 +64,30 @@ branch are what will confirm, adjust or discard them. Findings that support them
 - **Why:** the model must be able to grow (for example plain text → HTML options, which is lossless) without
   breaking saved projects. Going from rich to plain text would be lossy, so growth goes from simple to rich.
 - Reading is deterministic: the same stored data always gives the same result, because the export reads it twice
-  (to draw the HTML and to start the activity) and the editor may read it again. Items without an id, or repeating
-  one, get one from their position (`q1`, `o2`…) through `withUniqueIds`, never one already taken; random ids
-  (`newId`) are only for items the author creates, which are stored at once. Converters, the API and generated
-  content may then send items without ids.
+  (to draw the HTML and to start the activity) and the editor may read it again.
+- Ids. An item keeps one id for its whole life, whatever its position:
+  - It is given once, when the item is created (`newId` in the editor) or first written (an import, a converter,
+    the API, generated content), and stored then. It is never made up while drawing.
+  - Stored ids are read with `asId`: letters, digits, `_` and `-`, up to 64; numbers become text; anything else
+    counts as missing, so that paths (`questions.q1.text`), HTML ids and radio names stay unambiguous.
+  - Lists are read with `parseList`: only objects, and an item without an id or repeating one gets one from its
+    position (`q1`, `o2`, `q1-2`…) through `withUniqueIds`, never one already taken. That id is a safety net for
+    old or external data and depends on the position until the data is stored: moving or inserting items in that
+    data before storing it would move the ids to other items. Within the editor it is safe: the ids are given
+    when it opens, travel with each item when it moves, and are stored with the first save.
+  - Anything that writes data outside the editor stores it through `normalizeForStorage`, with the completion
+    the editor uses when saving (`completeFormBuilder`), so ids and default texts are stored at once.
+  - Data that points to an item (the right answer) must give that item its id: an answer never points to an id
+    given while reading.
+- Later, for several people editing one iDevice at once through Yjs (not needed while an iDevice is locked and
+  stored whole):
+  - Ids are mandatory before data enters the shared document: a one-time migration of old data, by one writer.
+    Two clients reading the same stored data give the same ids, so an accidental double migration agrees.
+  - Items are kept by id in the shared state (one map per item), and state of the interface (folded items) by id.
+  - Ids unique across the whole project once items can be copied between iDevices: `newId` changes to
+    `crypto.getRandomValues` (not `crypto.randomUUID`, which needs a secure context); old ids stay valid. Today
+    8 random characters are enough: about 2·10⁻⁹ chance of a clash with 100 items.
+  - Undo through `Y.UndoManager`, not by putting a removed object back at its old index.
 
 ### D4. Sections are the shared unit; tabs are a default layout
 
@@ -274,9 +294,10 @@ Usability study from the layout proposed in #2700 (review of 10 November 2026).
   catalogues are the external file, and a hand-written file of keys would duplicate them. Learner texts are the
   exception, declared as data (`TextDefinition`) because they are stored, customised and listed. The lists are
   functions, not constants, so that the strings are translated when the form is drawn, not when the module loads.
-- Checked automatically: `translations.spec.ts` fails if a call to `_()` or `c_()` in the kit or an iDevice does not
-  take one literal string or is joined to other strings, and the build stops if an export bundle calls them, since
-  exported pages have neither: their texts come in the data.
+- Checked automatically, as a safety net that does not replace review: `translations.spec.ts` fails if a call to
+  `_()` or `c_()` in the kit or an iDevice does not take one literal string, or sits right next to `+` or inside
+  `${}`; and the build stops if an export bundle calls them with a literal, since exported pages have neither:
+  their texts come in the data. Joining two variables that hold translations is not detected.
 
 ### D12. First version: what is left out
 

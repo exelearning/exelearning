@@ -5,7 +5,7 @@ import { completeGrading, gradingSection, gradingTextDefinitions } from '../../s
 import { group } from '../../shared/idevice/editor/group';
 import { itemList } from '../../shared/idevice/editor/itemList';
 import { defaultTexts, type TextDefinition, textsSection } from '../../shared/idevice/editor/texts';
-import { newId } from '../../shared/idevice/data';
+import { newId, normalizeForStorage } from '../../shared/idevice/data';
 import { format } from '../../shared/idevice/format';
 import { createSingleChoice, type SingleChoiceQuestion } from '../../shared/idevice/questions/single-choice/data';
 import { renderSingleChoice, validateSingleChoice } from '../../shared/idevice/questions/single-choice/editor';
@@ -138,6 +138,19 @@ const settings = (): FormBuilderSection => ({
     },
 });
 
+/**
+ * What saving adds to the data: the default texts in the language of the content and what the shared grading code
+ * needs. Converters, the API and imports store their data through it too (`normalizeForStorage`).
+ */
+export const completeFormBuilder = (data: FormBuilderData): FormBuilderData => ({
+    ...completeGrading(data),
+    defaultTexts: defaultTexts(allTexts()),
+});
+
+/** Data written outside the editor, ready to store. */
+export const formBuilderForStorage = (raw: unknown): FormBuilderData =>
+    normalizeForStorage(formBuilderData, raw, completeFormBuilder);
+
 export const formBuilderEdition = (): ClassicEdition =>
     createEdition({
         data: formBuilderData,
@@ -149,8 +162,5 @@ export const formBuilderEdition = (): ClassicEdition =>
             gradingSection(),
             textsSection(activityTexts, () => [gradingTexts()]),
         ],
-        beforeSave: data => ({
-            ...completeGrading(data),
-            defaultTexts: defaultTexts(allTexts()),
-        }),
+        beforeSave: completeFormBuilder,
     });

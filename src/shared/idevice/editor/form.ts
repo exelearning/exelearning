@@ -15,7 +15,7 @@ export interface Section<T> {
     id: string;
     title: string;
     render(form: EditionForm<T>): Node[];
-    /** Seldom used, such as Texts: its tab goes last, at the end of the row, and looks quieter. */
+    /** Seldom used, such as Texts: its tab is put last, at the end of the row, and looks quieter. */
     secondary?: boolean;
     /** Only what stops the activity from working. An empty optional field is not an issue. */
     validate?(data: T): Issue[];
@@ -41,6 +41,7 @@ export class EditionForm<T> {
     private readonly tabs = h('div', { class: 'exe-kit-tabs', role: 'tablist' });
     private readonly panel = h('div', { class: 'exe-kit-panel', id: 'exe-kit-panel', tabindex: '-1' });
     private readonly live = h('div', { class: 'exe-kit-sr', role: 'status' });
+    private readonly sections: Section<T>[];
     private active: string;
     private summaryShown = false;
     private pointerDown = false;
@@ -49,10 +50,15 @@ export class EditionForm<T> {
     constructor(
         host: HTMLElement,
         readonly data: T,
-        private readonly sections: Section<T>[],
-        initialSection = sections[0].id,
+        sections: Section<T>[],
+        initialSection?: string,
     ) {
-        this.active = initialSection;
+        // Secondary sections go last, whatever the order they are given in: their tab sits at the end of the row.
+        this.sections = [
+            ...sections.filter(section => !section.secondary),
+            ...sections.filter(section => section.secondary),
+        ];
+        this.active = initialSection ?? this.sections[0].id;
         // A form with a single section has nothing to choose between.
         const tabbed = sections.length > 1;
         if (tabbed) {
@@ -242,7 +248,7 @@ export class EditionForm<T> {
         this.summary.hidden = !this.summaryShown;
         if (!this.summaryShown) return;
         const links = issues.map(issue => {
-            const label = issue.where ? `${issue.where}: ${issue.message}` : issue.message;
+            const label = issue.where ? format(_('%1: %2'), issue.where, issue.message) : issue.message;
             const link = h('button', { type: 'button', class: 'exe-kit-link' }, label);
             link.addEventListener('click', () => this.goTo(issue));
             return h('li', {}, link);

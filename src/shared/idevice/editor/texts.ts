@@ -42,6 +42,7 @@ function textGrid<K extends string>(form: FieldForm, target: TextValues<K>, defi
                 path: `texts.${item.key}`,
                 label: item.label,
                 help: item.help,
+                helpBelow: true,
                 placeholder: item.default,
             }),
         ),

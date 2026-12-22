@@ -26,7 +26,9 @@ export interface DataContract<T extends VersionedData> {
     create(): T;
     /**
      * Turn stored data, whatever its origin, into valid current data. The same data must always give the same result:
-     * the export reads it twice. Missing or repeated ids come from `withUniqueIds`, never from `newId`.
+     * the export reads it twice. Ids are read with `asId` and lists with `parseList`; missing or repeated ids come from
+     * `withUniqueIds`, never from `newId`. Those ids depend on the position until the data is stored: writers other
+     * than the editor store it through `normalizeForStorage`.
      */
     parse(raw: Record<string, unknown>): T;
     /** Upgrades by origin version: `upgrades[1]` turns version 1 data into version 2. */

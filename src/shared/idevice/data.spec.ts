@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'bun:test';
 import type { DataContract } from './contract';
-import { asArray, asBoolean, asOneOf, asString, isRecord, loadData, newId, withUniqueIds } from './data';
+import {
+    asArray,
+    asBoolean,
+    asId,
+    asOneOf,
+    asString,
+    isRecord,
+    loadData,
+    newId,
+    normalizeForStorage,
+    parseList,
+    withUniqueIds,
+} from './data';
 
 interface Sample {
     version: 3;
@@ -50,6 +62,48 @@ describe('normalizers', () => {
         const ids = new Set(Array.from({ length: 500 }, newId));
         expect(ids.size).toBe(500);
         expect([...ids].every(id => /^[a-z0-9]{8}$/.test(id))).toBe(true);
+    });
+});
+
+describe('asId', () => {
+    it('keeps ids that fit in paths, HTML ids and radio names', () => {
+        expect(asId('q-1_A')).toBe('q-1_A');
+        expect(asId(7)).toBe('7');
+    });
+
+    it('takes anything else as missing', () => {
+        for (const value of ['', ' ', 'a.b', 'a b', 'x'.repeat(65), Number.NaN, 1.5, null, {}, true]) {
+            expect(asId(value)).toBe('');
+        }
+    });
+});
+
+describe('parseList', () => {
+    const parseItem = (raw: Record<string, unknown>) => ({ id: asId(raw.id), text: asString(raw.text) });
+
+    it('reads only objects, each with an id of its own', () => {
+        expect(parseList([{ id: 'a', text: 'A' }, null, 'x', 5, { text: 'B' }], parseItem, 'i')).toEqual([
+            { id: 'a', text: 'A' },
+            { id: 'i2', text: 'B' },
+        ]);
+        expect(parseList('not a list', parseItem, 'i')).toEqual([]);
+    });
+
+    it('adds empty items up to the minimum', () => {
+        expect(parseList([], parseItem, 'i', 2)).toEqual([
+            { id: 'i1', text: '' },
+            { id: 'i2', text: '' },
+        ]);
+    });
+});
+
+describe('normalizeForStorage', () => {
+    it('reads data as the editor does and completes it as saving does', () => {
+        const stored = normalizeForStorage(contract, { version: 1, name: 'Old' }, data => ({
+            ...data,
+            title: data.title.toUpperCase(),
+        }));
+        expect(stored).toEqual({ version: 3, title: 'OLD' });
     });
 });
 

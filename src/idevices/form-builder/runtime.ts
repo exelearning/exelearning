@@ -16,9 +16,12 @@ const choiceTexts = (data: FormBuilderData) => ({
     choose: textFor(data, 'choose'),
 });
 
-/** The result at the end. A text without `%1`, as saved before it had one, is followed by the numbers. */
+/**
+ * The result at the end. A text without placeholders, as saved before it had them, is followed by the numbers; a
+ * literal `%`, as in "100%", is not a placeholder.
+ */
 const scoreText = (template: string, right: number, total: number): string =>
-    template.includes('%') ? format(template, right, total) : `${template}: ${right} / ${total}`;
+    /%(\d|s)/.test(template) ? format(template, right, total) : format(`${template}: %1 / %2`, right, total);
 
 function render(data: FormBuilderData): string {
     // The buttons only work with JavaScript, so they stay hidden until the activity starts. Checking is the main action.

@@ -1,5 +1,5 @@
 import type { DataContract } from '../../shared/idevice/contract';
-import { asArray, asBoolean, asOneOf, asString, isRecord, withUniqueIds } from '../../shared/idevice/data';
+import { asBoolean, asOneOf, asString, isRecord, parseList } from '../../shared/idevice/data';
 import { createGrading, GRADING_TEXT_KEYS, type GradingData, parseGrading } from '../../shared/idevice/grading';
 import {
     createSingleChoice,
@@ -50,7 +50,7 @@ export const formBuilderData: DataContract<FormBuilderData> = {
         return {
             version: 1,
             instructions: asString(raw.instructions),
-            questions: withUniqueIds(asArray(raw.questions).map(parseSingleChoice), 'q'),
+            questions: parseList(raw.questions, parseSingleChoice, 'q'),
             behaviour: {
                 feedback: asOneOf(behaviour.feedback, ['each', 'end']),
                 retry: asBoolean(behaviour.retry, true),
