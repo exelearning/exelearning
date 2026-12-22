@@ -1,12 +1,15 @@
 /**
  * MultichoiceHandler
  *
- * Handles legacy MultichoiceIdevice and MultiSelectIdevice.
+ * Handles legacy MultichoiceIdevice and MultiSelectIdevice, and their FPD
+ * variants, which store the same question fields (issue #2930).
  * Converts to modern 'form' iDevice with questionsData.
  *
  * Legacy XML structure:
  * - exe.engine.multichoiceidevice.MultichoiceIdevice (single choice)
+ * - exe.engine.eleccionmultiplefpdidevice.EleccionmultiplefpdIdevice (single choice)
  * - exe.engine.multiselectidevice.MultiSelectIdevice (multiple choice)
+ * - exe.engine.seleccionmultiplefpdidevice.SeleccionmultiplefpdIdevice (multiple choice)
  *
  * Uses QuizQuestionField with QuizOptionField for options.
  */
@@ -39,12 +42,17 @@ export class MultichoiceHandler extends BaseLegacyHandler {
      * Also stores whether this is a MultiSelect iDevice for later use
      */
     canHandle(className: string, _ideviceType?: string): boolean {
-        const canHandleThis = className.includes('MultichoiceIdevice') || className.includes('MultiSelectIdevice');
+        const isMultiSelect =
+            className.includes('MultiSelectIdevice') || className.includes('SeleccionmultiplefpdIdevice');
+        const canHandleThis =
+            isMultiSelect ||
+            className.includes('MultichoiceIdevice') ||
+            className.includes('EleccionmultiplefpdIdevice');
         if (canHandleThis) {
             // Store whether this is a multi-select iDevice
             // MultiSelectIdevice allows multiple answers (checkboxes)
             // MultichoiceIdevice allows only one answer (radio buttons)
-            this._isMultiSelect = className.includes('MultiSelectIdevice');
+            this._isMultiSelect = isMultiSelect;
         }
         return canHandleThis;
     }

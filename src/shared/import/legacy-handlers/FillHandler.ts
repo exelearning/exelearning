@@ -8,6 +8,7 @@
  * - exe.engine.clozeidevice.ClozeIdevice
  * - exe.engine.clozeactivityidevice.ClozeActivityIdevice
  * - exe.engine.clozelang.ClozeLanguageIdevice (FPD variant)
+ * - exe.engine.clozefpdidevice.ClozefpdIdevice (FPD variant, issue #2930)
  *
  * Extracts:
  * - clozeText with gaps marked as {{answer}}
@@ -45,6 +46,7 @@ export class FillHandler extends BaseLegacyHandler {
             className.includes('ClozeActivityIdevice') ||
             className.includes('ClozeLanguageIdevice') ||
             className.includes('ClozeLangIdevice') ||
+            className.includes('ClozefpdIdevice') ||
             className.includes('ClozelangfpdIdevice')
         );
     }

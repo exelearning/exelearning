@@ -108,7 +108,7 @@ describe('LegacyXmlParser', () => {
     describe('getLocalizedCaseStudyTitle', () => {
         it('should return Spanish title for es language', () => {
             const result = parser.getLocalizedCaseStudyTitle('es');
-            expect(result).toBe('Caso practico');
+            expect(result).toBe('Caso práctico');
         });
 
         it('should return English title for en language', () => {
@@ -2439,6 +2439,91 @@ ${textArea('41', pblHtml)}
         });
     });
 
+    describe('iDevice titles as eXe 2.9 showed them (issue #2930)', () => {
+        const spanish = '<string role="key" value="_lang"/>\n<unicode value="es"/>';
+
+        /** A text FPD iDevice; `emphasis` is the stored value element. */
+        const fpdIdevice = (className: string, title: string, emphasis: string): string =>
+            `<instance class="exe.engine.${className.toLowerCase()}.${className}" reference="30">
+<dictionary>
+<string role="key" value="_title"/>
+<unicode value="${title}"/>
+<string role="key" value="emphasis"/>
+${emphasis}
+<string role="key" value="activityTextArea"/>
+${textArea('300', '<p>body</p>')}
+</dictionary>
+</instance>`;
+
+        const fpdStyle = '<unicode value="_casopracticofpd"/>';
+
+        const firstBlock = (xml: string) => parser.parse(xml).pages[0].blocks[0];
+
+        it.each([
+            ['CasopracticofpdIdevice', 'Situation', 'Caso práctico'],
+            ['ParasabermasfpdIdevice', 'A Step Ahead', 'Para saber más'],
+            ['DebesconocerfpdIdevice', 'You Should Know', 'Debes conocer'],
+            ['RecomendacionfpdIdevice', 'A Piece of Advice', 'Recomendación'],
+            ['CitasparapensarfpdIdevice', 'Quotation', 'Citas Para Pensar'],
+            ['ReflectionfpdIdevice', 'Think About It', 'Reflexiona'],
+            ['EleccionmultiplefpdIdevice', "Now it's your turn", 'Autoevaluación'],
+            ['ClozelangfpdIdevice', "Now It's Your Turn", 'Autoevaluación'],
+            ['OrientacionesalumnadofpdIdevice', 'Guidelines for Students', 'Orientaciones para el alumnado'],
+            ['OrientacionestutoriafpdIdevice', 'Guidelines for the Teacher', 'Orientaciones para la tutoría'],
+        ])('shows the default title of %s in the package language', (className, stored, shown) => {
+            const block = firstBlock(singlePage(fpdIdevice(className, stored, fpdStyle), spanish));
+
+            expect(block.idevices[0].title).toBe(shown);
+            expect(block.name).toBe(shown);
+        });
+
+        it('uses the catalogue of the package language, not always the Spanish one', () => {
+            const valencian = '<string role="key" value="_lang"/>\n<unicode value="va"/>';
+            const block = firstBlock(
+                singlePage(fpdIdevice('ParasabermasfpdIdevice', 'A Step Ahead', fpdStyle), valencian),
+            );
+
+            expect(block.name).toBe('Per a saber-ne més');
+        });
+
+        it('keeps a title the author wrote', () => {
+            const block = firstBlock(singlePage(fpdIdevice('CasopracticofpdIdevice', 'Mi caso', fpdStyle), spanish));
+
+            expect(block.name).toBe('Mi caso');
+        });
+
+        it.each([
+            ['FreeTextfpdIdevice', 'FPD - Free Text'],
+            ['DestacadofpdIdevice', 'FPD - Highlighted'],
+        ])('drops the title of %s, stored without emphasis and never shown by eXe 2.9', (className, stored) => {
+            const block = firstBlock(singlePage(fpdIdevice(className, stored, '<int value="0"/>'), spanish));
+
+            expect(block.idevices[0].title).toBe('');
+            expect(block.name).toBe('');
+            expect(block.idevices[0].htmlView).toContain('body');
+        });
+
+        it('keeps the title of an iDevice stored with numeric emphasis', () => {
+            const block = firstBlock(
+                singlePage(fpdIdevice('DestacadofpdIdevice', 'Atención', '<int value="1"/>'), spanish),
+            );
+
+            expect(block.name).toBe('Atención');
+        });
+
+        it('gives every default title a value in each language it covers', () => {
+            const languages = ['ca', 'de', 'en', 'es', 'eu', 'fr', 'gl', 'it', 'pt', 'va'];
+            for (const [id, translations] of Object.entries(LegacyXmlParser.IDEVICE_TITLE_TRANSLATIONS)) {
+                expect(Object.keys(translations).sort()).toEqual(languages);
+                expect(translations.en).toBe(id);
+                for (const value of Object.values(translations)) {
+                    expect(value).not.toBe('');
+                    expect(value.trim()).toBe(value);
+                }
+            }
+        });
+    });
+
     describe('iDevice detection', () => {
         it('skips list instances whose class is not an iDevice', () => {
             const xml = singlePage(
@@ -2501,7 +2586,7 @@ ${textArea(`${ref}0`, `<p>generic ${ref}</p>`)}
             expect(logs.some(l => l.includes("Generic Idevice without __name__, defaulting to 'text'"))).toBe(true);
         });
 
-        it('replaces the "Translation" title of a solved exercise with the localized case-study title', () => {
+        it('shows the "Translation" title of a solved exercise as eXe 2.9 did in a Spanish package', () => {
             const dev = firstIdevice(
                 singlePage(
                     `<instance class="exe.engine.ejercicioresueltofpdidevice.EjercicioresueltofpdIdevice" reference="30">
@@ -2510,11 +2595,11 @@ ${textArea(`${ref}0`, `<p>generic ${ref}</p>`)}
 <unicode value="Translation"/>
 </dictionary>
 </instance>`,
-                    '<string role="key" value="_lang"/>\n<unicode value="en"/>',
+                    '<string role="key" value="_lang"/>\n<unicode value="es"/>',
                 ),
             );
 
-            expect(dev.title).toBe('Case Study');
+            expect(dev.title).toBe('Ejercicio Resuelto');
         });
 
         it('stores handler block properties on the block (collapsed Nota iDevice)', () => {

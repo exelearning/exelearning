@@ -159,19 +159,29 @@ export class LegacyXmlParser {
 
     /**
      * IDEVICE TITLE TRANSLATIONS
+     *
+     * eXe 2.9 stores the default title of an iDevice as an English message id
+     * and shows it translated into the package language (`Idevice.get_title`
+     * returns `c_(self._title)`), so an untouched "Situation" read as
+     * "Caso práctico" in a Spanish package (issue #2930).
+     *
+     * The values are those of the eXe 2.9 catalogues, exe/locale/<lang>/LC_MESSAGES/exe.po
+     * in exelearning/iteexe at 3e53fd30aeb6c3515ba9b3eab1e208a8997c89bd (`va` is
+     * ca_ES@valencia). Where a catalogue has no translation, the English id is kept,
+     * as eXe 2.9 did. Keep these keys identical to the stored ids, including case.
      */
     static IDEVICE_TITLE_TRANSLATIONS: Record<string, Record<string, string>> = {
         'Case Study': {
-            es: 'Caso practico',
+            es: 'Caso práctico',
             en: 'Case Study',
-            ca: 'Cas practic',
-            va: 'Cas practic',
-            eu: 'Kasu praktikoa',
-            gl: 'Caso practico',
-            pt: 'Caso pratico',
-            fr: 'Etude de cas',
+            ca: "Cas d'estudi",
+            va: "Cas d'estudi",
+            eu: 'Kasu-azterketa',
+            gl: 'Estudo de caso',
+            pt: 'Estudo de caso',
+            fr: 'Étude de cas',
             de: 'Fallstudie',
-            it: 'Caso di studio',
+            it: 'Studio di un caso',
         },
         Activity: {
             es: 'Actividad',
@@ -181,33 +191,33 @@ export class LegacyXmlParser {
             eu: 'Jarduera',
             gl: 'Actividade',
             pt: 'Atividade',
-            fr: 'Activite',
-            de: 'Aktivitat',
-            it: 'Attivita',
+            fr: 'Activité',
+            de: 'Textseite',
+            it: 'Attività',
         },
         'Reading Activity': {
             es: 'Actividad de lectura',
             en: 'Reading Activity',
-            ca: 'Activitat de lectura',
+            ca: 'Activitat de llegir',
             va: 'Activitat de lectura',
-            eu: 'Irakurketa jarduera',
+            eu: 'Irakurtzeko jarduera',
             gl: 'Actividade de lectura',
             pt: 'Atividade de leitura',
-            fr: 'Activite de lecture',
-            de: 'Leseaktivitat',
-            it: 'Attivita di lettura',
+            fr: 'Activité "Lecture"',
+            de: 'Lesetext',
+            it: 'Attività di lettura',
         },
         Preknowledge: {
             es: 'Conocimiento previo',
             en: 'Preknowledge',
-            ca: 'Coneixement previ',
-            va: 'Coneixement previ',
-            eu: 'Aurretiko ezagutza',
-            gl: 'Conecemento previo',
-            pt: 'Conhecimento previo',
-            fr: 'Prerequis',
-            de: 'Vorwissen',
-            it: 'Conoscenze pregresse',
+            ca: 'Coneixements previs',
+            va: 'Coneixements previs',
+            eu: 'Aurreko ezagutzak',
+            gl: 'Coñecemento previo',
+            pt: 'Pré-requisitos',
+            fr: 'Pré-requis',
+            de: 'Benötigtes Vorwissen',
+            it: 'Prerequisiti',
         },
         Objectives: {
             es: 'Objetivos',
@@ -218,7 +228,7 @@ export class LegacyXmlParser {
             gl: 'Obxectivos',
             pt: 'Objetivos',
             fr: 'Objectifs',
-            de: 'Ziele',
+            de: 'Lernziele',
             it: 'Obiettivi',
         },
         Task: {
@@ -226,42 +236,42 @@ export class LegacyXmlParser {
             en: 'Task',
             ca: 'Tasca',
             va: 'Tasca',
-            eu: 'Zeregina',
+            eu: 'Ataza',
             gl: 'Tarefa',
             pt: 'Tarefa',
-            fr: 'Tache',
-            de: 'Aufgabe',
+            fr: 'Tâche',
+            de: 'Task',
             it: 'Compito',
         },
         Quotation: {
-            es: 'Cita',
+            es: 'Citas Para Pensar',
             en: 'Quotation',
-            ca: 'Citacio',
-            va: 'Citacio',
-            eu: 'Aipua',
-            gl: 'Cita',
-            pt: 'Citacao',
-            fr: 'Citation',
-            de: 'Zitat',
+            ca: 'Cita',
+            va: 'Citacions per a pensar',
+            eu: 'Hausnarketarako aipua',
+            gl: 'Citas para pensar',
+            pt: 'Citações para refletir',
+            fr: 'Citation pour réfléchir',
+            de: 'Belegstelle',
             it: 'Citazione',
         },
         Reflection: {
-            es: 'Reflexion',
+            es: 'Reflexión',
             en: 'Reflection',
-            ca: 'Reflexio',
-            va: 'Reflexio',
+            ca: 'Reflexió',
+            va: 'Reflexió',
             eu: 'Hausnarketa',
-            gl: 'Reflexion',
-            pt: 'Reflexao',
-            fr: 'Reflexion',
+            gl: 'Reflexión',
+            pt: 'Reflexão',
+            fr: 'Réflexivité',
             de: 'Reflexion',
             it: 'Riflessione',
         },
         'Free Text': {
             es: 'Texto libre',
             en: 'Free Text',
-            ca: 'Text lliure',
-            va: 'Text lliure',
+            ca: 'Text Lliure',
+            va: 'Text Lliure',
             eu: 'Testu librea',
             gl: 'Texto libre',
             pt: 'Texto livre',
@@ -270,52 +280,173 @@ export class LegacyXmlParser {
             it: 'Testo libero',
         },
         'True-False Question': {
-            es: 'Pregunta verdadero-falso',
+            es: 'Pregunta Verdadero-Falso',
             en: 'True-False Question',
-            ca: 'Pregunta vertader-fals',
-            va: 'Pregunta vertader-fals',
-            eu: 'Egia-gezurra galdera',
-            gl: 'Pregunta verdadeiro-falso',
-            pt: 'Pergunta verdadeiro-falso',
-            fr: 'Question vrai-faux',
-            de: 'Wahr-Falsch-Frage',
+            ca: 'Qüestió Veritat/Mentida',
+            va: 'Qüestió de verdader/fals',
+            eu: 'Egia/gezurra galderak',
+            gl: 'Pregunta Verdadeiro-Falso',
+            pt: 'Perguntas de verdadeiro ou falso',
+            fr: 'Exercice "VRAI ou FAUX"',
+            de: 'Richtig/Falsch Fragen',
             it: 'Domanda vero-falso',
         },
         'Multi-select': {
-            es: 'Seleccion multiple',
+            es: 'Pregunta de Selección Múltiple',
             en: 'Multi-select',
-            ca: 'Seleccio multiple',
-            va: 'Seleccio multiple',
-            eu: 'Hautapen anitza',
-            gl: 'Seleccion multiple',
-            pt: 'Selecao multipla',
-            fr: 'Selection multiple',
+            ca: 'Selecció múltiple',
+            va: 'Selecció múltiple',
+            eu: 'Hautaketa askotakoa',
+            gl: 'Pregunta de selección múltiple',
+            pt: 'Escolha múltipla',
+            fr: 'Sélection multiple',
             de: 'Mehrfachauswahl',
-            it: 'Selezione multipla',
+            it: 'Multi-selezione',
         },
         'Multi-choice': {
-            es: 'Eleccion multiple',
+            es: 'Pregunta de Elección Múltiple',
             en: 'Multi-choice',
-            ca: 'Eleccio multiple',
-            va: 'Eleccio multiple',
-            eu: 'Aukera anitza',
-            gl: 'Eleccion multiple',
-            pt: 'Escolha multipla',
-            fr: 'Choix multiple',
-            de: 'Multiple Choice',
-            it: 'Scelta multipla',
+            ca: 'Elecció múltiple',
+            va: 'Elecció múltiple',
+            eu: 'Aukera anitzak',
+            gl: 'Pregunta de escolla única',
+            pt: 'Perguntas de escolha múltipla',
+            fr: 'Choix Multiple',
+            de: 'Einfachauswahl',
+            it: 'Domanda a scelta multipla',
         },
         'Download source file': {
-            es: 'Descargar archivo fuente',
+            es: 'Descargar el fichero fuente',
             en: 'Download source file',
-            ca: 'Descarregar fitxer font',
-            va: 'Descarregar fitxer font',
-            eu: 'Deskargatu iturburu fitxategia',
-            gl: 'Descargar ficheiro fonte',
-            pt: 'Baixar arquivo fonte',
-            fr: 'Telecharger le fichier source',
-            de: 'Quelldatei herunterladen',
-            it: 'Scarica file sorgente',
+            ca: 'Baixa el fitxer origen',
+            va: 'Baixa el fitxer font',
+            eu: 'Jaitsi iturri-fitxategia',
+            gl: 'Descargar o ficheiro fonte',
+            pt: 'Descarregar o ficheiro fonte',
+            fr: "Télécharger le fichier d'origine",
+            de: 'Download source file',
+            it: 'Scaricare file sorgente',
+        },
+        // FPD iDevices: the titles their blocks set (exe/webui/*fpdblock.py)
+        Situation: {
+            es: 'Caso práctico',
+            en: 'Situation',
+            ca: 'Situació',
+            va: 'Cas pràctic',
+            eu: 'Kasu praktikoa',
+            gl: 'Caso práctico',
+            pt: 'Caso prático',
+            fr: "Cas d'étude",
+            de: 'Situation',
+            it: 'Situazione',
+        },
+        "Now it's your turn": {
+            es: 'Autoevaluación',
+            en: "Now it's your turn",
+            ca: 'Autoavaluació',
+            va: 'Autoavaluació',
+            eu: 'Autoebaluazioa',
+            gl: 'Autoavaliación',
+            pt: 'Agora é a sua vez',
+            fr: 'À vous!',
+            de: 'Sie sind am Zug.',
+            it: 'Ora tocca a te',
+        },
+        "Now It's Your Turn": {
+            es: 'Autoevaluación',
+            en: "Now It's Your Turn",
+            ca: 'Autoavaluació',
+            va: 'Autoavaluació',
+            eu: 'Autoebaluazioa',
+            gl: 'Autoavaliación',
+            pt: 'Agora é a sua vez',
+            fr: 'À vous!',
+            de: 'Nun sind Sie dran',
+            it: 'Ora tocca a te',
+        },
+        'A Step Ahead': {
+            es: 'Para saber más',
+            en: 'A Step Ahead',
+            ca: 'Per saber més',
+            va: 'Per a saber-ne més',
+            eu: 'Gehiago jakiteko',
+            gl: 'Para saber máis',
+            pt: 'Para saber mais',
+            fr: 'Pour en savoir plus',
+            de: 'Einen Schritt voran',
+            it: 'Un passo avanti',
+        },
+        Translation: {
+            es: 'Ejercicio Resuelto',
+            en: 'Translation',
+            ca: 'Traducció',
+            va: 'Traducció',
+            eu: 'Ebatzitako ariketa',
+            gl: 'Tradución',
+            pt: 'Exercício resolvido',
+            fr: 'Traduction',
+            de: 'Übersetzung',
+            it: 'Traduzione',
+        },
+        'Think About It': {
+            es: 'Reflexiona',
+            en: 'Think About It',
+            ca: 'Reflexiona',
+            va: 'Reflexiona',
+            eu: 'Hausnartu',
+            gl: 'Reflexiona',
+            pt: 'Reflita',
+            fr: 'Réfléchissez-y',
+            de: 'Denken Sie darüber nach.',
+            it: 'Pensaci',
+        },
+        'You Should Know': {
+            es: 'Debes conocer',
+            en: 'You Should Know',
+            ca: 'Cal que coneguis',
+            va: 'Cal que conegues',
+            eu: 'Jakin behar duzu',
+            gl: 'Debes saber',
+            pt: 'Deves saber',
+            fr: 'À savoir',
+            de: 'Sie sollten wissen',
+            it: 'Dovresti sapere',
+        },
+        'A Piece of Advice': {
+            es: 'Recomendación',
+            en: 'A Piece of Advice',
+            ca: 'Recomanació',
+            va: 'Recomanacions',
+            eu: 'Gomendioa',
+            gl: 'Un consello',
+            pt: 'Recomendação',
+            fr: 'Conseil',
+            de: 'Ein Ratschlag',
+            it: 'Un consiglio',
+        },
+        'Guidelines for Students': {
+            es: 'Orientaciones para el alumnado',
+            en: 'Guidelines for Students',
+            ca: 'Directrius per als alumnes',
+            va: "Orientacions per a l'alumnat",
+            eu: 'Ikasle-orientabideak',
+            gl: 'Orientacións para o alumnado',
+            pt: 'Orientações para os estudantes',
+            fr: 'Conseils pour les élèves',
+            de: 'Leitfaden für Studenten',
+            it: 'Linee guida per gli alunni',
+        },
+        'Guidelines for the Teacher': {
+            es: 'Orientaciones para la tutoría',
+            en: 'Guidelines for the Teacher',
+            ca: 'Directrius per al professorat',
+            va: 'Orientacions per a la tutoria',
+            eu: 'Tutoretza-orientabideak',
+            gl: 'Orientacións para o docente',
+            pt: 'Orientações para tutoria',
+            fr: 'Conseils pour les professeurs',
+            de: 'Leitfaden für Lehrende',
+            it: 'Linee guida per il docente',
         },
     };
 
@@ -335,7 +466,7 @@ export class LegacyXmlParser {
      * Get localized "Case Study" title based on language code
      */
     getLocalizedCaseStudyTitle(langCode: string): string {
-        return this.getLocalizedIdeviceTitle('Case Study', langCode) || 'Caso practico';
+        return this.getLocalizedIdeviceTitle('Case Study', langCode) || 'Caso práctico';
     }
 
     /**
@@ -1143,6 +1274,30 @@ export class LegacyXmlParser {
     }
 
     /**
+     * Whether an iDevice is stored without emphasis.
+     *
+     * eXe 2.9 only draws the iDevice header, title included, when
+     * `emphasis > 0` (`ideviceHeader` in exe/webui/common.py). FPD iDevices
+     * store a style name such as "_casopracticofpd" instead of a number;
+     * Python 2 ranks any string above 0, so those keep their header.
+     */
+    private hasNoEmphasis(dict: Element): boolean {
+        const children = Array.from(dict.childNodes).filter(n => n.nodeType === 1) as Element[];
+        for (let i = 0; i < children.length - 1; i++) {
+            const child = children[i];
+            if (
+                child.tagName === 'string' &&
+                child.getAttribute('role') === 'key' &&
+                child.getAttribute('value') === 'emphasis'
+            ) {
+                const valueEl = children[i + 1];
+                return valueEl.tagName === 'int' && Number(valueEl.getAttribute('value')) <= 0;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Extract blocks and iDevices from a Node
      */
     private extractNodeBlocks(nodeEl: Element): LegacyBlock[] {
@@ -1394,18 +1549,15 @@ export class LegacyXmlParser {
 
             let title = this.extractIdeviceTitle(inst);
 
-            if (className.toLowerCase().includes('ejercicioresueltofpdidevice') && title === 'Translation') {
-                title = this.getLocalizedCaseStudyTitle(this.projectLanguage);
-                this.logger.log(
-                    `[LegacyXmlParser] Fixed EjercicioresueltofpdIdevice title: "Translation" -> "${title}"`,
-                );
+            // eXe 2.9 draws no header for an iDevice without emphasis, so its
+            // title was never shown: FPD Free Text keeps "FPD - Free Text" there,
+            // for instance (issue #2930).
+            if (dict && this.hasNoEmphasis(dict)) {
+                title = '';
             }
 
-            if (className.toLowerCase().includes('casestudyidevice') && title === 'Case Study') {
-                title = this.getLocalizedCaseStudyTitle(this.projectLanguage);
-                this.logger.log(`[LegacyXmlParser] Fixed CasestudyIdevice title: "Case Study" -> "${title}"`);
-            }
-
+            // Default titles are stored as English message ids, which eXe 2.9
+            // showed translated into the package language (issue #2930).
             const localizedTitle = this.getLocalizedIdeviceTitle(title, this.projectLanguage);
             if (localizedTitle && localizedTitle !== title) {
                 this.logger.log(`[LegacyXmlParser] Translated iDevice title: "${title}" -> "${localizedTitle}"`);

@@ -793,6 +793,11 @@ describe('MultichoiceHandler', () => {
             expect(handler.canHandle('MultiSelectIdevice')).toBe(true);
         });
 
+        it('should handle the FPD multi-choice and multi-select activities (issue #2930)', () => {
+            expect(handler.canHandle('exe.engine.eleccionmultiplefpdidevice.EleccionmultiplefpdIdevice')).toBe(true);
+            expect(handler.canHandle('exe.engine.seleccionmultiplefpdidevice.SeleccionmultiplefpdIdevice')).toBe(true);
+        });
+
         it('should not handle TrueFalseIdevice', () => {
             expect(handler.canHandle('TrueFalseIdevice')).toBe(false);
         });
@@ -922,6 +927,58 @@ describe('MultichoiceHandler', () => {
             expect(questions[0].baseText).toBe('What is 2+2?');
             expect(questions[0].answers.length).toBe(2);
             expect(questions[0].selectionType).toBe('single');
+        });
+
+        it.each([
+            ['exe.engine.eleccionmultiplefpdidevice.EleccionmultiplefpdIdevice', 'single'],
+            ['exe.engine.seleccionmultiplefpdidevice.SeleccionmultiplefpdIdevice', 'multiple'],
+        ])('should extract the questions of %s as %s selection (issue #2930)', (className, selectionType) => {
+            handler.canHandle(className);
+            const dict = createDomElement(`
+                <dictionary>
+                    <string role="key" value="questions"/>
+                    <list>
+                        <instance class="exe.engine.field.QuizQuestionField">
+                            <dictionary>
+                                <string role="key" value="questionTextArea"/>
+                                <instance class="exe.engine.field.TextAreaField">
+                                    <dictionary>
+                                        <string role="key" value="content_w_resourcePaths"/>
+                                        <unicode value="Pick the renewable source"/>
+                                    </dictionary>
+                                </instance>
+                                <string role="key" value="options"/>
+                                <list>
+                                    <instance class="exe.engine.field.QuizOptionField">
+                                        <dictionary>
+                                            <string role="key" value="answerTextArea"/>
+                                            <instance class="exe.engine.field.TextAreaField">
+                                                <dictionary>
+                                                    <string role="key" value="content_w_resourcePaths"/>
+                                                    <unicode value="Wind"/>
+                                                </dictionary>
+                                            </instance>
+                                            <string role="key" value="isCorrect"/>
+                                            <bool value="1"/>
+                                        </dictionary>
+                                    </instance>
+                                </list>
+                            </dictionary>
+                        </instance>
+                    </list>
+                </dictionary>
+            `);
+
+            const questions = handler.extractProperties(dict).questionsData as {
+                baseText: string;
+                answers: unknown[];
+                selectionType: string;
+            }[];
+
+            expect(questions).toHaveLength(1);
+            expect(questions[0].baseText).toBe('Pick the renewable source');
+            expect(questions[0].answers).toEqual([[true, 'Wind']]);
+            expect(questions[0].selectionType).toBe(selectionType);
         });
 
         it('should preserve literal comparison and ampersand characters in options', () => {
@@ -1143,6 +1200,10 @@ describe('TrueFalseHandler', () => {
             expect(handler.canHandle('VerdaderoFalsoFPDIdevice')).toBe(true);
         });
 
+        it('should handle the FPD class as eXe 2.9 stores it (issue #2930)', () => {
+            expect(handler.canHandle('exe.engine.verdaderofalsofpdidevice.VerdaderofalsofpdIdevice')).toBe(true);
+        });
+
         it('should not handle MultichoiceIdevice', () => {
             expect(handler.canHandle('MultichoiceIdevice')).toBe(false);
         });
@@ -1263,6 +1324,53 @@ describe('TrueFalseHandler', () => {
             const questions = props.questionsGame as { question: string; solution: number }[];
             expect(questions[0].question).toBe('Water boils at 100C');
             expect(questions[0].solution).toBe(1); // true = 1
+        });
+
+        describe('questions with an empty statement (issue #2930)', () => {
+            /** One FPD question whose statement is empty; `fields` adds its other text areas. */
+            const emptyStatement = (fields: string) =>
+                createDomElement(`
+                <dictionary>
+                    <string role="key" value="questions"/>
+                    <list>
+                        <instance class="exe.engine.verdaderofalsofpdidevice.TrueFalseQuestion">
+                            <dictionary>
+                                <string role="key" value="questionTextArea"/>
+                                <instance class="exe.engine.field.TextAreaField">
+                                    <dictionary>
+                                        <string role="key" value="content_w_resourcePaths"/>
+                                        <unicode value=""/>
+                                    </dictionary>
+                                </instance>
+                                ${fields}
+                                <string role="key" value="isCorrect"/>
+                                <bool value="0"/>
+                            </dictionary>
+                        </instance>
+                    </list>
+                </dictionary>
+            `);
+            const textArea = (key: string, content: string) => `
+                <string role="key" value="${key}"/>
+                <instance class="exe.engine.field.TextAreaField">
+                    <dictionary>
+                        <string role="key" value="content_w_resourcePaths"/>
+                        <unicode value="${content}"/>
+                    </dictionary>
+                </instance>`;
+
+            it.each([
+                ['feedback', textArea('feedbackTextArea', 'It melts at 0C'), 'It melts at 0C', ''],
+                ['hint', textArea('hintTextArea', 'Think of ice'), '', 'Think of ice'],
+            ])('should keep it when the author wrote its %s', (_field, fields, feedback, suggestion) => {
+                const questions = handler.extractProperties(emptyStatement(fields)).questionsGame;
+
+                expect(questions).toEqual([{ question: '', feedback, suggestion, solution: 0 }]);
+            });
+
+            it('should drop it when every field is empty', () => {
+                expect(handler.extractProperties(emptyStatement(textArea('feedbackTextArea', '')))).toEqual({});
+            });
         });
 
         it('should extract hint as suggestion', () => {
@@ -1448,6 +1556,10 @@ describe('FillHandler', () => {
 
         it('should handle ClozelangfpdIdevice', () => {
             expect(handler.canHandle('ClozelangfpdIdevice')).toBe(true);
+        });
+
+        it('should handle ClozefpdIdevice (issue #2930)', () => {
+            expect(handler.canHandle('exe.engine.clozefpdidevice.ClozefpdIdevice')).toBe(true);
         });
 
         it('should not handle TrueFalseIdevice', () => {
