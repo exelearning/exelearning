@@ -63,6 +63,11 @@ branch are what will confirm, adjust or discard them. Findings that support them
   project is opened.
 - **Why:** the model must be able to grow (for example plain text → HTML options, which is lossless) without
   breaking saved projects. Going from rich to plain text would be lossy, so growth goes from simple to rich.
+- Reading is deterministic: the same stored data always gives the same result, because the export reads it twice
+  (to draw the HTML and to start the activity) and the editor may read it again. Items without an id, or repeating
+  one, get one from their position (`q1`, `o2`…) through `withUniqueIds`, never one already taken; random ids
+  (`newId`) are only for items the author creates, which are stored at once. Converters, the API and generated
+  content may then send items without ids.
 
 ### D4. Sections are the shared unit; tabs are a default layout
 

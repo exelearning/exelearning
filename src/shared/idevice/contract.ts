@@ -24,7 +24,10 @@ export interface DataContract<T extends VersionedData> {
     version: T['version'];
     /** Data of a newly added iDevice. */
     create(): T;
-    /** Turn stored data, whatever its origin, into valid current data. */
+    /**
+     * Turn stored data, whatever its origin, into valid current data. The same data must always give the same result:
+     * the export reads it twice. Missing or repeated ids come from `withUniqueIds`, never from `newId`.
+     */
     parse(raw: Record<string, unknown>): T;
     /** Upgrades by origin version: `upgrades[1]` turns version 1 data into version 2. */
     upgrades?: Record<number, (raw: Record<string, unknown>) => Record<string, unknown>>;

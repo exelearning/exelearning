@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { DataContract } from './contract';
-import { asArray, asBoolean, asOneOf, asString, isRecord, loadData, newId } from './data';
+import { asArray, asBoolean, asOneOf, asString, isRecord, loadData, newId, withUniqueIds } from './data';
 
 interface Sample {
     version: 3;
@@ -50,5 +50,33 @@ describe('normalizers', () => {
         const ids = new Set(Array.from({ length: 500 }, newId));
         expect(ids.size).toBe(500);
         expect([...ids].every(id => /^[a-z0-9]{8}$/.test(id))).toBe(true);
+    });
+});
+
+describe('withUniqueIds', () => {
+    const ids = (values: string[]) =>
+        withUniqueIds(
+            values.map(id => ({ id })),
+            'q',
+        ).map(item => item.id);
+
+    it('keeps the ids it has', () => {
+        const items = [{ id: 'a' }, { id: 'b' }];
+        expect(withUniqueIds(items, 'q')).toEqual(items);
+        expect(withUniqueIds(items, 'q')[0]).toBe(items[0]);
+    });
+
+    it('gives the missing ones from their position, the same every time', () => {
+        expect(ids(['', 'b', ''])).toEqual(['q1', 'b', 'q3']);
+        expect(ids(['', 'b', ''])).toEqual(ids(['', 'b', '']));
+    });
+
+    it('keeps a repeated id only the first time', () => {
+        expect(ids(['a', 'a', 'b'])).toEqual(['a', 'q2', 'b']);
+    });
+
+    it('never gives an id that another item has', () => {
+        expect(ids(['', 'q1', 'q1-2'])).toEqual(['q1-3', 'q1', 'q1-2']);
+        expect(ids(['q2', 'q2'])).toEqual(['q2', 'q2-2']);
     });
 });

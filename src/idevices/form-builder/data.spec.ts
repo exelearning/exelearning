@@ -1,0 +1,29 @@
+import { describe, expect, it } from 'bun:test';
+import { loadData } from '../../shared/idevice/data';
+import { formBuilderData } from './data';
+
+describe('form-builder data', () => {
+    it('creates one empty question', () => {
+        const data = formBuilderData.create();
+        expect(data.questions).toHaveLength(1);
+        expect(data.behaviour).toEqual({
+            feedback: 'each',
+            retry: true,
+            shuffleQuestions: false,
+            shuffleOptions: false,
+        });
+    });
+
+    it('reads data without ids, as converters or the API may send it, the same every time', () => {
+        const raw = {
+            questions: [
+                { text: 'One?', options: [{ text: 'Yes' }, { text: 'No' }] },
+                { id: 'q1', text: 'Two?', options: [{ text: 'Yes' }, { text: 'No' }] },
+                { id: 'q1', text: 'Three?', options: [{ text: 'Yes' }, { text: 'No' }] },
+            ],
+        };
+        const read = loadData(formBuilderData, raw);
+        expect(read.questions.map(question => question.id)).toEqual(['q1-2', 'q1', 'q3']);
+        expect(loadData(formBuilderData, raw)).toEqual(read);
+    });
+});

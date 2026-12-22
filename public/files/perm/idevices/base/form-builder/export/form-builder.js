@@ -84,6 +84,21 @@ ${actions}
   var asArray = (value) => Array.isArray(value) ? value : [];
   var asOneOf = (value, allowed) => allowed.find((item) => item === value) ?? allowed[0];
   var newId = () => Math.random().toString(36).slice(2, 10).padEnd(8, "0");
+  function withUniqueIds(items, prefix) {
+    const taken = new Set(items.map((item) => item.id).filter(Boolean));
+    const used = new Set;
+    return items.map((item, position) => {
+      let id = item.id;
+      if (!id || used.has(id)) {
+        const base = `${prefix}${position + 1}`;
+        id = base;
+        for (let copy = 2;taken.has(id) || used.has(id); copy++)
+          id = `${base}-${copy}`;
+      }
+      used.add(id);
+      return id === item.id ? item : { ...item, id };
+    });
+  }
   function loadData(contract, stored) {
     if (!isRecord(stored) || Object.keys(stored).length === 0)
       return contract.create();
@@ -304,12 +319,13 @@ ${actions}
   });
   function parseSingleChoice(raw) {
     const source = isRecord(raw) ? raw : {};
-    const options = asArray(source.options).filter(isRecord).map((option) => ({ id: asString(option.id) || newId(), text: asString(option.text) }));
-    while (options.length < MIN_OPTIONS)
-      options.push(createOption());
+    const stored = asArray(source.options).filter(isRecord).map((option) => ({ id: asString(option.id), text: asString(option.text) }));
+    while (stored.length < MIN_OPTIONS)
+      stored.push({ id: "", text: "" });
+    const options = withUniqueIds(stored, "o");
     const correct = asString(source.correctOptionId);
     return {
-      id: asString(source.id) || newId(),
+      id: asString(source.id),
       type: "single-choice",
       text: asString(source.text),
       options,
@@ -340,7 +356,7 @@ ${actions}
       return {
         version: 1,
         instructions: asString(raw.instructions),
-        questions: asArray(raw.questions).map(parseSingleChoice),
+        questions: withUniqueIds(asArray(raw.questions).map(parseSingleChoice), "q"),
         behaviour: {
           feedback: asOneOf(behaviour.feedback, ["each", "end"]),
           retry: asBoolean(behaviour.retry, true),

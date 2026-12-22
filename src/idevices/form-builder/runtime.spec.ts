@@ -165,6 +165,26 @@ describe('form-builder runtime', () => {
         expect(card(two, 0).result().textContent).toBe('');
     });
 
+    it('works with questions stored without ids, as converters or the API may send them', () => {
+        const data = sample();
+        const host = show({
+            ...data,
+            questions: data.questions.map(({ id: _id, options, ...question }) => ({
+                ...question,
+                options: options.map(({ text }) => ({ text })),
+                correctOptionId: 'o1',
+            })),
+        });
+        const first = card(host, 0);
+        first.answer('o1');
+        first.check().click();
+        expect(first.result().className).toContain('is-right');
+        const second = card(host, 1);
+        second.answer('o2');
+        second.check().click();
+        expect(score(host)).toBe('Score: 1 / 2');
+    });
+
     it('shuffles without losing anything', () => {
         const host = show(sample({ shuffleQuestions: true, shuffleOptions: true }));
         const ids = [...host.querySelectorAll<HTMLElement>('[data-question]')].map(item => item.dataset.question);

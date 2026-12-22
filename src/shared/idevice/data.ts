@@ -13,8 +13,32 @@ export const asArray = (value: unknown): unknown[] => (Array.isArray(value) ? va
 export const asOneOf = <T extends string>(value: unknown, allowed: readonly [T, ...T[]]): T =>
     allowed.find(item => item === value) ?? allowed[0];
 
-/** Id for an item inside the stored data. Unique within one iDevice, which is all it needs to be. */
+/**
+ * Id for an item the author creates in the editor, stored at once. Unique within one iDevice, which is all it needs
+ * to be. Never use it while reading data: see `withUniqueIds`.
+ */
 export const newId = (): string => Math.random().toString(36).slice(2, 10).padEnd(8, '0');
+
+/**
+ * Give every item of a list an id of its own, the same every time the same data is read. An item keeps its id unless
+ * it has none or repeats one already used; then it gets one from its position (`q1`, `q2`…), never one that another
+ * item already has. Data from converters, the API or written by hand may lack ids; reading it twice, as the export
+ * does to draw and then to start the activity, must give the same ids, or the two would not find each other.
+ */
+export function withUniqueIds<T extends { id: string }>(items: T[], prefix: string): T[] {
+    const taken = new Set(items.map(item => item.id).filter(Boolean));
+    const used = new Set<string>();
+    return items.map((item, position) => {
+        let id = item.id;
+        if (!id || used.has(id)) {
+            const base = `${prefix}${position + 1}`;
+            id = base;
+            for (let copy = 2; taken.has(id) || used.has(id); copy++) id = `${base}-${copy}`;
+        }
+        used.add(id);
+        return id === item.id ? item : { ...item, id };
+    });
+}
 
 /**
  * Read stored data: upgrade it step by step to the current version and normalize it.

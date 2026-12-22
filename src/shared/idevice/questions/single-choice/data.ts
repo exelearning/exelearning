@@ -1,4 +1,4 @@
-import { asArray, asString, isRecord, newId } from '../../data';
+import { asArray, asString, isRecord, newId, withUniqueIds } from '../../data';
 
 export interface ChoiceOption {
     id: string;
@@ -33,15 +33,21 @@ export const createSingleChoice = (): SingleChoiceQuestion => ({
     hint: '',
 });
 
+/**
+ * Read one question. Its options get ids of their own (`o1`, `o2`…) when they lack them. The id of the question is
+ * the stored one, or empty: the list it belongs to completes it with `withUniqueIds`.
+ */
 export function parseSingleChoice(raw: unknown): SingleChoiceQuestion {
     const source = isRecord(raw) ? raw : {};
-    const options = asArray(source.options)
+    const stored = asArray(source.options)
         .filter(isRecord)
-        .map(option => ({ id: asString(option.id) || newId(), text: asString(option.text) }));
-    while (options.length < MIN_OPTIONS) options.push(createOption());
+        .map(option => ({ id: asString(option.id), text: asString(option.text) }));
+    while (stored.length < MIN_OPTIONS) stored.push({ id: '', text: '' });
+    const options = withUniqueIds(stored, 'o');
+    // A repeated option keeps its id only the first time, which is the one the answer points to.
     const correct = asString(source.correctOptionId);
     return {
-        id: asString(source.id) || newId(),
+        id: asString(source.id),
         type: 'single-choice',
         text: asString(source.text),
         options,

@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'bun:test';
+import { createSingleChoice, MIN_OPTIONS, parseSingleChoice } from './data';
+
+describe('single-choice data', () => {
+    it('creates an empty question with the minimum of options', () => {
+        const question = createSingleChoice();
+        expect(question.options).toHaveLength(MIN_OPTIONS);
+        expect(question.id).not.toBe('');
+        expect(question.correctOptionId).toBe('');
+    });
+
+    it('reads a stored question as it is', () => {
+        const stored = {
+            id: 'q7',
+            type: 'single-choice',
+            text: 'One?',
+            options: [
+                { id: 'x', text: 'Yes' },
+                { id: 'y', text: 'No' },
+            ],
+            correctOptionId: 'y',
+            feedbackRight: 'Good',
+            feedbackWrong: 'Bad',
+            hint: 'Think',
+        };
+        expect(parseSingleChoice(stored)).toEqual(stored);
+    });
+
+    it('gives the same ids to options without them every time it reads them', () => {
+        const raw = { text: 'One?', options: [{ text: 'Yes' }, { text: 'No' }, { id: 'o1', text: 'Maybe' }] };
+        const read = parseSingleChoice(raw);
+        expect(read.options.map(option => option.id)).toEqual(['o1-2', 'o2', 'o1']);
+        expect(parseSingleChoice(raw)).toEqual(read);
+        // The id of the question is completed by its list.
+        expect(read.id).toBe('');
+    });
+
+    it('fills in the missing options and forgets an answer that points nowhere', () => {
+        const read = parseSingleChoice({ options: [{ id: 'a', text: 'Only' }], correctOptionId: 'z' });
+        expect(read.options.map(option => option.id)).toEqual(['a', 'o2']);
+        expect(read.correctOptionId).toBe('');
+        expect(parseSingleChoice(null)).toEqual(parseSingleChoice(null));
+    });
+
+    it('keeps the answer on the first of two options with the same id', () => {
+        const read = parseSingleChoice({
+            options: [
+                { id: 'a', text: 'First' },
+                { id: 'a', text: 'Copy' },
+            ],
+            correctOptionId: 'a',
+        });
+        expect(read.options.map(option => option.id)).toEqual(['a', 'o2']);
+        expect(read.correctOptionId).toBe('a');
+    });
+});
