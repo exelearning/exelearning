@@ -35,3 +35,6 @@ export type StringKey<T> = { [K in keyof T]-?: T[K] extends string ? K : never }
 
 /** Keys of `T` whose value is a boolean: what a checkbox can be bound to. */
 export type BooleanKey<T> = { [K in keyof T]-?: T[K] extends boolean ? K : never }[keyof T];
+
+/** Keys of `T` whose value is a number: what a number field can be bound to. */
+export type NumberKey<T> = { [K in keyof T]-?: T[K] extends number ? K : never }[keyof T];

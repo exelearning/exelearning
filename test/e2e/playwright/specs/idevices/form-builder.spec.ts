@@ -82,4 +82,41 @@ test.describe('form-builder iDevice', () => {
         await expect(preview.locator('.exe-activity-result')).toHaveClass(/is-right/);
         await expect(preview.locator('.exe-activity-score')).toContainText('1 / 1');
     });
+
+    test('grades with the shared code: progress report and minimum score', async ({
+        authenticatedPage: page,
+        createProject,
+    }) => {
+        const projectUuid = await createProject(page, 'Form builder grading');
+        await openWorkarea(page, projectUuid);
+        await addIdevice(page, 'form-builder');
+
+        const node = page.locator(NODE).first();
+        const form = node.locator('.exe-kit');
+        const id = (await node.getAttribute('id')) as string;
+        await expect(form.getByRole('tab', { name: 'Questions' })).toHaveAttribute('aria-selected', 'true');
+        await form.locator('textarea').first().fill('Capital of Italy?');
+        const options = form.locator('.exe-kit-option .exe-kit-input');
+        await options.nth(0).fill('Rome');
+        await options.nth(1).fill('Venice');
+        await form.locator('input[type="radio"]').first().check();
+
+        await form.getByRole('tab', { name: 'Grading' }).click();
+        await form.getByLabel('Progress report', { exact: true }).check();
+        const identifier = form.getByLabel('Identifier');
+        await identifier.fill('abc');
+        await node.locator('.btn-save-idevice').click();
+        await expect(identifier).toBeFocused();
+        await expect(identifier).toHaveAttribute('aria-invalid', 'true');
+        await expect(node).toHaveAttribute('mode', 'edition');
+
+        await identifier.fill('capitals-report');
+        await form.getByLabel('Customize').check();
+        await form.locator('#exe-kit-passScoreCustom').fill('7');
+        await saveIdevice(page, id);
+
+        // The shared code of the export tells the learner the mark, because it is not the usual 5.
+        const view = page.locator(NODE).first();
+        await expect(view.locator('.exe-pass-score-notice')).toContainText('7');
+    });
 });

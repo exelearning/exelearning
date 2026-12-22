@@ -225,16 +225,51 @@ describe('form-builder edition', () => {
         });
     });
 
-    it('has instructions, options and custom texts', () => {
+    it('opens on the questions, followed by instructions, settings and grading', () => {
         edition.init(host, stored());
+        const tabs = [...document.querySelectorAll('[role="tab"]')];
+        expect(tabs.map(tab => tab.textContent)).toEqual(['Questions', 'Instructions', 'Settings', 'Grading']);
+        expect(tabs[0].getAttribute('aria-selected')).toBe('true');
         buttonNamed('Instructions').click();
         type(query<HTMLTextAreaElement>('textarea'), 'New');
-        buttonNamed('Options').click();
-        expect(document.querySelectorAll('input[type="checkbox"]')).toHaveLength(3);
+        expect(save()).toMatchObject({ instructions: 'New' });
+    });
+
+    it('groups the settings, with the custom texts folded', () => {
+        edition.init(host, stored());
+        buttonNamed('Settings').click();
+        const toggles = [...document.querySelectorAll('.exe-kit-group-toggle')];
+        expect(toggles.map(toggle => [toggle.textContent, toggle.getAttribute('aria-expanded')])).toEqual([
+            ['Order', 'true'],
+            ['Answers', 'true'],
+            ['Custom texts', 'false'],
+        ]);
+        expect(document.querySelectorAll('.exe-kit-group-body:not([hidden]) input[type="checkbox"]')).toHaveLength(3);
+
         buttonNamed('Custom texts').click();
-        const [check] = document.querySelectorAll<HTMLInputElement>('.exe-kit-panel input');
+        const [check] = document.querySelectorAll<HTMLInputElement>('[data-kit-group="texts"] input');
         expect(check.placeholder).toBe('Check');
         type(check, 'Go');
-        expect(save()).toMatchObject({ instructions: 'New', texts: { check: 'Go' } });
+        expect(save()).toMatchObject({ texts: { check: 'Go' } });
+    });
+
+    it('stores the grading where the shared code of the export reads it', () => {
+        edition.init(host, stored());
+        expect(save()).toMatchObject({
+            isScorm: 0,
+            textButtonScorm: 'Save score',
+            weighted: 100,
+            repeatActivity: true,
+            evaluation: false,
+            passScoreMode: 'global',
+            gradingTexts: { msgYouScore: 'Your score', msgTypeGame: 'Form builder' },
+        });
+
+        buttonNamed('Grading').click();
+        const button = query<HTMLInputElement>('#exe-kit-isScorm-2');
+        button.checked = true;
+        button.dispatchEvent(new Event('change'));
+        type(query<HTMLInputElement>('#exe-kit-textButtonScorm'), 'Send');
+        expect(save()).toMatchObject({ isScorm: 2, textButtonScorm: 'Send' });
     });
 });

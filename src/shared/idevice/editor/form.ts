@@ -6,6 +6,9 @@ import { icon } from './icons';
 /** Event sent to a folded container so that it unfolds before the focus goes to a field inside it. */
 export const REVEAL_EVENT = 'exe-kit-reveal';
 
+/** Says that a folded item or group holds errors. */
+const errorMark = (): HTMLElement => h('span', { class: 'exe-kit-item-error' }, icon('alert'), hiddenText(_('Errors')));
+
 /** A part of the form. It does not know where it is shown: today each section is a tab. */
 export interface Section<T> {
     id: string;
@@ -126,19 +129,20 @@ export class EditionForm<T> {
      * with the next change.
      */
     notify(text: string, undo?: () => void): void {
-        this.notice.replaceChildren(
-            h('p', {}, text),
-            undo &&
-                button({
-                    label: _('Undo'),
-                    kind: 'quiet',
-                    onClick: () => {
-                        undo();
-                        this.render();
-                        this.panel.focus({ preventScroll: true });
-                    },
-                }),
-        );
+        const actions = undo
+            ? [
+                  button({
+                      label: _('Undo'),
+                      kind: 'quiet',
+                      onClick: () => {
+                          undo();
+                          this.render();
+                          this.panel.focus({ preventScroll: true });
+                      },
+                  }),
+              ]
+            : [];
+        this.notice.replaceChildren(h('p', {}, text), ...actions);
         this.notice.hidden = false;
         this.announce(text);
     }
@@ -210,7 +214,16 @@ export class EditionForm<T> {
             const wrong = issues.some(issue => issue.path.startsWith(`${head.dataset.kitItem}.`));
             head.classList.toggle('has-errors', wrong);
             head.querySelector('.exe-kit-item-error')?.remove();
-            if (wrong) head.append(h('span', { class: 'exe-kit-item-error' }, icon('alert'), hiddenText(_('Errors'))));
+            if (wrong) head.append(errorMark());
+        }
+        // Groups: after refreshFields, which marks the controls.
+        for (const element of this.panel.querySelectorAll<HTMLElement>('[data-kit-group]')) {
+            const toggle = element.querySelector<HTMLElement>('.exe-kit-group-toggle');
+            if (!toggle) continue;
+            const wrong = element.querySelector('[aria-invalid="true"]') !== null;
+            toggle.classList.toggle('has-errors', wrong);
+            toggle.querySelector('.exe-kit-item-error')?.remove();
+            if (wrong) toggle.append(errorMark());
         }
     }
 

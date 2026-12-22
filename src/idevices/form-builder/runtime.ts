@@ -1,5 +1,6 @@
 import { ChoiceQuestion, renderChoice } from '../../shared/idevice/questions/single-choice/runtime';
 import { type ClassicRuntime, createRuntime } from '../../shared/idevice/runtime/bridge';
+import { ActivityGrading, type GradingPage } from '../../shared/idevice/runtime/grading';
 import { escapeHtml, paragraphs } from '../../shared/idevice/runtime/html';
 import { type FormBuilderData, formBuilderData, textFor } from './data';
 
@@ -37,7 +38,7 @@ export function shuffled<T>(items: T[], random: () => number = Math.random): T[]
     return result;
 }
 
-function mount(root: HTMLElement, data: FormBuilderData, instanceId: string): void {
+function mount(root: HTMLElement, data: FormBuilderData, instanceId: string, page?: GradingPage): void {
     const list = root.querySelector('.exe-activity-questions')!;
     const score = root.querySelector('.exe-activity-score')!;
     const results = new Map<ChoiceQuestion, 'right' | 'wrong'>();
@@ -49,10 +50,22 @@ function mount(root: HTMLElement, data: FormBuilderData, instanceId: string): vo
         return element ? [new ChoiceQuestion(element, question, choiceTexts(data), instanceId)] : [];
     });
 
+    const grading = ActivityGrading.create({
+        root,
+        data,
+        texts: data.gradingTexts,
+        ideviceName: 'form-builder',
+        total: questions.length,
+        instanceId,
+        page,
+    });
+    grading?.start(root).catch(error => console.error(error));
+
     const showScore = () => {
         const right = [...results.values()].filter(result => result === 'right').length;
-        score.textContent =
-            results.size === questions.length ? `${textFor(data, 'score')}: ${right} / ${questions.length}` : '';
+        const finished = results.size === questions.length;
+        score.textContent = finished ? `${textFor(data, 'score')}: ${right} / ${questions.length}` : '';
+        grading?.update(right, finished);
     };
     const checkAll = root.querySelector<HTMLButtonElement>(`:scope > .${CHECK}`);
 
@@ -103,5 +116,10 @@ function mount(root: HTMLElement, data: FormBuilderData, instanceId: string): vo
     if (data.behaviour.shuffleQuestions) list.append(...shuffled(questions).map(question => question.element));
 }
 
-export const formBuilderRuntime = (): ClassicRuntime =>
-    createRuntime({ className: 'exe-form-builder', data: formBuilderData, render, mount });
+export const formBuilderRuntime = (page?: GradingPage): ClassicRuntime =>
+    createRuntime({
+        className: 'exe-form-builder',
+        data: formBuilderData,
+        render,
+        mount: (root, data, instanceId) => mount(root, data, instanceId, page),
+    });

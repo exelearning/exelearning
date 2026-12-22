@@ -111,6 +111,162 @@ ${actions}
     };
   }
 
+  // src/shared/idevice/grading.ts
+  var GRADING_TEXT_KEYS = [
+    "msgYouScore",
+    "msgScore",
+    "msgWeight",
+    "msgEndGameScore",
+    "msgOnlySaveScore",
+    "msgSeveralScore",
+    "msgScoreScorm",
+    "msgUncompletedActivity",
+    "msgSuccessfulActivity",
+    "msgUnsuccessfulActivity",
+    "msgPassScore",
+    "msgTypeGame"
+  ];
+  var DEFAULT_PASS_SCORE = 5;
+  var asNumber = (value) => typeof value === "number" ? value : Number.parseFloat(String(value));
+  function normalizePassScore(value) {
+    const parsed = asNumber(value);
+    if (!Number.isFinite(parsed))
+      return DEFAULT_PASS_SCORE;
+    return Math.round(Math.min(10, Math.max(0, parsed)) * 10) / 10;
+  }
+  function normalizeWeight(value) {
+    const parsed = asNumber(value);
+    if (!Number.isFinite(parsed))
+      return 100;
+    return Math.round(Math.min(100, Math.max(1, parsed)));
+  }
+  var createGrading = () => ({
+    isScorm: 0,
+    textButtonScorm: "",
+    weighted: 100,
+    repeatActivity: true,
+    evaluation: false,
+    evaluationID: "",
+    passScoreMode: "global",
+    passScoreCustom: DEFAULT_PASS_SCORE
+  });
+  function parseGrading(raw) {
+    const mode = asNumber(raw.isScorm);
+    return {
+      isScorm: mode === 1 || mode === 2 ? mode : 0,
+      textButtonScorm: asString(raw.textButtonScorm),
+      weighted: normalizeWeight(raw.weighted),
+      repeatActivity: true,
+      evaluation: asBoolean(raw.evaluation),
+      evaluationID: asString(raw.evaluationID),
+      passScoreMode: asOneOf(raw.passScoreMode, ["global", "custom"]),
+      passScoreCustom: normalizePassScore(raw.passScoreCustom)
+    };
+  }
+  function parseGradingTexts(raw) {
+    const source = isRecord(raw) ? raw : {};
+    return Object.fromEntries(GRADING_TEXT_KEYS.map((key) => [key, asString(source[key])]));
+  }
+  var isGraded = (data) => data.isScorm > 0 || data.evaluation;
+
+  // src/shared/idevice/runtime/grading.ts
+  var pageOf = (options) => options.page ?? window;
+  function loadScript(document2, src) {
+    return new Promise((done, fail) => {
+      const script = document2.createElement("script");
+      script.src = src;
+      script.addEventListener("load", () => done());
+      script.addEventListener("error", () => fail(new Error(`Could not load ${src}`)));
+      document2.head.append(script);
+    });
+  }
+
+  class ActivityGrading {
+    game;
+    shared;
+    page;
+    constructor(options, shared) {
+      this.shared = shared;
+      this.page = pageOf(options);
+      const { root, data, texts, ideviceName, total, instanceId } = options;
+      if (!root.id)
+        root.id = `exe-activity-${instanceId}`;
+      const isInExe = this.page.eXe?.app?.isInExe?.() ?? false;
+      this.game = {
+        ...parseGrading(data),
+        main: root.id,
+        idevice: "exe-activity",
+        id: instanceId,
+        msgs: texts,
+        idevicePath: isInExe ? this.page.eXe?.app?.getIdeviceInstalledExportPath?.(ideviceName) ?? "" : root.closest(".idevice_node")?.dataset.idevicePath ?? "",
+        isInExe,
+        numberQuestions: total,
+        scorerp: 0,
+        gameStarted: false,
+        gameOver: false,
+        userName: "",
+        previousScore: ""
+      };
+    }
+    static create(options) {
+      const shared = pageOf(options).$exeDevices?.iDevice?.gamification;
+      return shared ? new ActivityGrading(options, shared) : null;
+    }
+    async start(root) {
+      const { game, shared } = this;
+      shared.report.showPassScoreNotice(game);
+      if (!isGraded(game))
+        return;
+      if (game.isScorm === 2) {
+        root.insertAdjacentHTML("beforeend", shared.scorm.addButtonScoreNew(game) ?? "");
+        root.querySelector(".Games-SendScore")?.addEventListener("click", () => shared.scorm.sendScoreNew(false, game));
+      }
+      if (game.evaluation)
+        shared.report.updateEvaluationIcon(game, game.isInExe);
+      if (game.isScorm === 0)
+        return;
+      if (this.page.document.body.classList.contains("exe-scorm"))
+        await this.connect();
+      shared.scorm.registerActivity(game);
+    }
+    update(right, finished) {
+      const { game, shared } = this;
+      game.scorerp = game.numberQuestions ? 10 * right / game.numberQuestions : 0;
+      game.gameStarted = true;
+      game.gameOver = finished;
+      if (finished && game.evaluation)
+        shared.report.saveEvaluation(game);
+      if (game.isScorm === 1)
+        shared.scorm.sendScoreNew(true, game);
+    }
+    async connect() {
+      const { page, game, shared } = this;
+      if (!page.scorm) {
+        const base = page.document.documentElement.id === "exe-index" ? "libs/" : "../libs/";
+        try {
+          await loadScript(page.document, `${base}SCORM_API_wrapper.js`);
+          await loadScript(page.document, `${base}SCOFunctions.js`);
+        } catch (error) {
+          console.error(error);
+          return;
+        }
+      }
+      const api = page.scorm;
+      if (!api?.init())
+        return;
+      game.userName = shared.scorm.getUserName(api);
+      game.previousScore = shared.scorm.getPreviousScore(api);
+      if (api.SetScoreMax && api.SetScoreMin) {
+        api.SetScoreMax(100);
+        api.SetScoreMin(0);
+      } else {
+        const prefix = api.version === "2004" ? "cmi.score" : "cmi.core.score";
+        api.set(`${prefix}.max`, "100");
+        api.set(`${prefix}.min`, "0");
+      }
+    }
+  }
+
   // src/shared/idevice/questions/single-choice/data.ts
   var MIN_OPTIONS = 2;
   var createOption = () => ({ id: newId(), text: "" });
@@ -156,7 +312,9 @@ ${actions}
       questions: [createSingleChoice()],
       behaviour: { feedback: "each", retry: true, shuffleQuestions: false, shuffleOptions: false },
       texts: parseTexts(null),
-      defaultTexts: parseTexts(null)
+      defaultTexts: parseTexts(null),
+      ...createGrading(),
+      gradingTexts: parseGradingTexts(null)
     }),
     parse(raw) {
       const behaviour = isRecord(raw.behaviour) ? raw.behaviour : {};
@@ -171,7 +329,9 @@ ${actions}
           shuffleOptions: asBoolean(behaviour.shuffleOptions)
         },
         texts: parseTexts(raw.texts),
-        defaultTexts: parseTexts(raw.defaultTexts)
+        defaultTexts: parseTexts(raw.defaultTexts),
+        ...parseGrading(raw),
+        gradingTexts: parseGradingTexts(raw.gradingTexts)
       };
     }
   };
@@ -207,7 +367,7 @@ ${each ? "" : button(CHECK, "check")}
     }
     return result;
   }
-  function mount(root, data, instanceId) {
+  function mount(root, data, instanceId, page) {
     const list = root.querySelector(".exe-activity-questions");
     const score = root.querySelector(".exe-activity-score");
     const results = new Map;
@@ -216,9 +376,21 @@ ${each ? "" : button(CHECK, "check")}
       const element = find(question.id);
       return element ? [new ChoiceQuestion(element, question, choiceTexts(data), instanceId)] : [];
     });
+    const grading = ActivityGrading.create({
+      root,
+      data,
+      texts: data.gradingTexts,
+      ideviceName: "form-builder",
+      total: questions.length,
+      instanceId,
+      page
+    });
+    grading?.start(root).catch((error) => console.error(error));
     const showScore = () => {
       const right = [...results.values()].filter((result) => result === "right").length;
-      score.textContent = results.size === questions.length ? `${textFor(data, "score")}: ${right} / ${questions.length}` : "";
+      const finished = results.size === questions.length;
+      score.textContent = finished ? `${textFor(data, "score")}: ${right} / ${questions.length}` : "";
+      grading?.update(right, finished);
     };
     const checkAll = root.querySelector(`:scope > .${CHECK}`);
     const check = (question) => {
@@ -275,7 +447,12 @@ ${each ? "" : button(CHECK, "check")}
     if (data.behaviour.shuffleQuestions)
       list.append(...shuffled(questions).map((question) => question.element));
   }
-  var formBuilderRuntime = () => createRuntime({ className: "exe-form-builder", data: formBuilderData, render, mount });
+  var formBuilderRuntime = (page) => createRuntime({
+    className: "exe-form-builder",
+    data: formBuilderData,
+    render,
+    mount: (root, data, instanceId) => mount(root, data, instanceId, page)
+  });
 
   // src/idevices/form-builder/export.entry.ts
   Object.assign(window, { $formbuilder: formBuilderRuntime() });

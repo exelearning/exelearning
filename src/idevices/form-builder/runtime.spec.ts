@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import type { Game, Gamification } from '../../shared/idevice/runtime/grading';
 import { installDom, query } from '../../shared/idevice/testing/dom';
 import { type FormBuilderData, formBuilderData, textFor } from './data';
 import { formBuilderRuntime, shuffled } from './runtime';
@@ -158,6 +159,42 @@ describe('form-builder runtime', () => {
         expect(ids.sort()).toEqual(['q1', 'q2']);
         expect(host.querySelectorAll('input')).toHaveLength(4);
         expect(shuffled([1, 2, 3], () => 0)).toEqual([2, 3, 1]);
+    });
+    it('reports its score through the shared grading code', () => {
+        const scores: [string, number, boolean][] = [];
+        const record = (name: string) => (game: Game) => scores.push([name, game.scorerp, game.gameOver]);
+        const shared = {
+            scorm: {
+                registerActivity: () => {},
+                sendScoreNew: (_auto: boolean, game: Game) => record('sent')(game),
+                addButtonScoreNew: () => '',
+                getUserName: () => '',
+                getPreviousScore: () => '',
+            },
+            report: {
+                saveEvaluation: record('report'),
+                updateEvaluationIcon: () => {},
+                showPassScoreNotice: () => null,
+            },
+        } satisfies Gamification;
+        const graded = formBuilderRuntime({ $exeDevices: { iDevice: { gamification: shared } }, document });
+        const data = { ...sample({}, 'graded'), isScorm: 1, evaluation: true, evaluationID: 'report-1' };
+        const host = document.body.appendChild(document.createElement('div'));
+        host.id = data.ideviceId;
+        host.innerHTML = graded.renderView(data, null, '{content}') as string;
+        graded.renderBehaviour(data);
+
+        const first = card(host, 0);
+        first.answer('a');
+        first.check().click();
+        const second = card(host, 1);
+        second.answer('b');
+        second.check().click();
+        expect(scores).toEqual([
+            ['sent', 5, false],
+            ['report', 5, true],
+            ['sent', 5, true],
+        ]);
     });
 });
 

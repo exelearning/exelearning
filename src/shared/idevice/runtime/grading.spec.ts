@@ -1,0 +1,183 @@
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { createGrading, type GradingData, parseGradingTexts } from '../grading';
+import { installDom } from '../testing/dom';
+import { ActivityGrading, type Game, type Gamification, type GradingPage } from './grading';
+
+type Call = [string, ...unknown[]];
+
+/** The shared code, reduced to a record of what it is asked. */
+function fakeShared(calls: Call[]): Gamification {
+    const record =
+        (name: string) =>
+        (...args: unknown[]) => {
+            // A copy of the game: the shared code reads it at the time of the call.
+            calls.push([name, ...args.map(arg => (typeof arg === 'object' ? { ...(arg as Game) } : arg))]);
+        };
+    return {
+        scorm: {
+            registerActivity: record('registerActivity'),
+            sendScoreNew: record('sendScoreNew'),
+            addButtonScoreNew: game => `<button class="Games-SendScore">${game.textButtonScorm}</button>`,
+            getUserName: () => 'Ana',
+            getPreviousScore: () => '4',
+        },
+        report: {
+            saveEvaluation: record('saveEvaluation'),
+            updateEvaluationIcon: record('updateEvaluationIcon'),
+            showPassScoreNotice: record('showPassScoreNotice'),
+        },
+    };
+}
+
+describe('activity grading', () => {
+    let restore: () => void;
+    let calls: Call[];
+    let page: GradingPage;
+    let root: HTMLElement;
+
+    const start = async (data: Partial<GradingData>) => {
+        const grading = ActivityGrading.create({
+            root,
+            data: { ...createGrading(), ...data },
+            texts: parseGradingTexts({ msgYouScore: 'Your score' }),
+            ideviceName: 'form-builder',
+            total: 4,
+            instanceId: 'node-1',
+            page,
+        });
+        await grading?.start(root);
+        return grading as ActivityGrading;
+    };
+    const names = () => calls.map(([name]) => name);
+
+    beforeEach(() => {
+        restore = installDom();
+        calls = [];
+        page = { $exeDevices: { iDevice: { gamification: fakeShared(calls) } }, document };
+        const node = document.body.appendChild(document.createElement('div'));
+        node.className = 'idevice_node';
+        node.dataset.idevicePath = 'files/form-builder/';
+        root = node.appendChild(document.createElement('div'));
+    });
+    afterEach(() => restore());
+
+    it('does nothing where the shared code is missing', () => {
+        const grading = ActivityGrading.create({
+            root,
+            data: createGrading(),
+            texts: parseGradingTexts(null),
+            ideviceName: 'form-builder',
+            total: 1,
+            instanceId: 'x',
+            page: { document },
+        });
+        expect(grading).toBeNull();
+    });
+
+    it('only asks for the notice when nothing is graded', async () => {
+        const grading = await start({});
+        grading.update(4, true);
+        expect(names()).toEqual(['showPassScoreNotice']);
+        expect(grading.game).toMatchObject({ main: root.id, idevicePath: 'files/form-builder/', isInExe: false });
+    });
+
+    it('takes the report icons from the installed iDevice inside eXe', async () => {
+        page.eXe = { app: { isInExe: () => true, getIdeviceInstalledExportPath: name => `/perm/${name}/export/` } };
+        const grading = await start({});
+        expect(grading.game).toMatchObject({ isInExe: true, idevicePath: '/perm/form-builder/export/' });
+    });
+
+    it('registers the activity and sends every change in automatic mode', async () => {
+        const grading = await start({ isScorm: 1, weighted: 40 });
+        expect(names()).toEqual(['showPassScoreNotice', 'registerActivity']);
+        grading.update(1, false);
+        grading.update(3, true);
+        const sent = calls.filter(([name]) => name === 'sendScoreNew');
+        expect(sent.map(([, auto, game]) => [auto, (game as Game).scorerp, (game as Game).gameOver])).toEqual([
+            [true, 2.5, false],
+            [true, 7.5, true],
+        ]);
+        expect((sent[0][2] as Game).weighted).toBe(40);
+    });
+
+    it('leaves the sending to the button in manual mode', async () => {
+        const grading = await start({ isScorm: 2, textButtonScorm: 'Send' });
+        grading.update(2, true);
+        expect(names()).not.toContain('sendScoreNew');
+        root.querySelector<HTMLButtonElement>('.Games-SendScore')?.click();
+        expect(calls.at(-1)?.slice(0, 2)).toEqual(['sendScoreNew', false]);
+    });
+
+    it('reports to the progress report once the activity is finished', async () => {
+        const grading = await start({ evaluation: true, evaluationID: 'report-1' });
+        expect(names()).toEqual(['showPassScoreNotice', 'updateEvaluationIcon']);
+        grading.update(2, false);
+        expect(names()).not.toContain('saveEvaluation');
+        grading.update(4, true);
+        expect(calls.at(-1)?.[0]).toBe('saveEvaluation');
+        expect((calls.at(-1)?.[1] as Game).scorerp).toBe(10);
+    });
+
+    it('opens the session with the LMS in a SCORM package', async () => {
+        const values: Record<string, string> = {};
+        page.scorm = { init: () => true, set: (key, value) => (values[key] = value) };
+        document.body.classList.add('exe-scorm');
+        const grading = await start({ isScorm: 1 });
+        expect(grading.game).toMatchObject({ userName: 'Ana', previousScore: '4' });
+        expect(values).toEqual({ 'cmi.core.score.max': '100', 'cmi.core.score.min': '0' });
+        expect(names()).toContain('registerActivity');
+    });
+
+    it('loads the scripts of the package when no activity has', async () => {
+        const loaded: string[] = [];
+        document.body.classList.add('exe-scorm');
+        document.head.append = (script => {
+            loaded.push((script as HTMLScriptElement).getAttribute('src') ?? '');
+            page.scorm = { init: () => true, set: () => undefined, SetScoreMax: () => {}, SetScoreMin: () => {} };
+            (script as HTMLScriptElement).dispatchEvent(new Event('load'));
+        }) as typeof document.head.append;
+        const grading = await start({ isScorm: 1 });
+        expect(loaded).toEqual(['../libs/SCORM_API_wrapper.js', '../libs/SCOFunctions.js']);
+        expect(grading.game.userName).toBe('Ana');
+    });
+
+    it('goes on without the LMS when its scripts cannot be loaded', async () => {
+        const errors: unknown[] = [];
+        const original = console.error;
+        console.error = (error: unknown) => errors.push(error);
+        document.body.classList.add('exe-scorm');
+        document.documentElement.id = 'exe-index';
+        document.head.append = (script => {
+            (script as HTMLScriptElement).dispatchEvent(new Event('error'));
+        }) as typeof document.head.append;
+        try {
+            await start({ isScorm: 1 });
+        } finally {
+            console.error = original;
+        }
+        expect(String(errors[0])).toContain('libs/SCORM_API_wrapper.js');
+        expect(String(errors[0])).not.toContain('../');
+        expect(names()).toContain('registerActivity');
+    });
+
+    it('still registers the activity when the LMS does not answer', async () => {
+        page.scorm = { init: () => false, set: () => undefined };
+        document.body.classList.add('exe-scorm');
+        await start({ isScorm: 1 });
+        expect(names()).toContain('registerActivity');
+    });
+
+    it('scores nothing when there is nothing to score', async () => {
+        const grading = ActivityGrading.create({
+            root,
+            data: { ...createGrading(), isScorm: 1 },
+            texts: parseGradingTexts(null),
+            ideviceName: 'form-builder',
+            total: 0,
+            instanceId: 'x',
+            page,
+        });
+        grading?.update(0, true);
+        expect(grading?.game.scorerp).toBe(0);
+    });
+});

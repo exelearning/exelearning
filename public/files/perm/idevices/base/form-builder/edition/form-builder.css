@@ -88,10 +88,10 @@
 #node-content-container .exe-kit-tabs button:hover {
     color: var(--kit-ink);
 }
+/* Same weight as the others: a bolder tab would be wider and move the rest along the row. */
 #node-content-container .exe-kit-tabs button[aria-selected="true"] {
     border-color: var(--kit-primary);
     color: var(--kit-primary);
-    font-weight: 700;
 }
 #node-content-container .exe-kit-tabs button:focus-visible {
     outline-offset: -2px;
@@ -107,8 +107,12 @@
     line-height: 20px;
     text-align: center;
 }
+/* The first text of every tab starts at about the same distance from the tabs. */
 #node-content-container .exe-kit-panel {
-    padding: 16px 4px 24px;
+    padding: 24px 4px 24px;
+}
+#node-content-container .exe-kit-panel > .exe-kit-group:first-child {
+    margin-top: -8px;
 }
 #node-content-container .exe-kit-legend {
     margin-bottom: 12px;
@@ -545,11 +549,73 @@
     width: 18px;
     height: 18px;
 }
+/* Groups: a title that folds them, separated by thin lines, without boxes */
+#node-content-container .exe-kit-group {
+    min-width: 0;
+    margin: 0;
+    padding: 0 0 8px;
+    border-bottom: 1px solid var(--kit-line);
+}
+#node-content-container .exe-kit-group + .exe-kit-group {
+    margin-top: 8px;
+}
+#node-content-container .exe-kit .exe-kit-group > legend {
+    width: 100%;
+    margin: 0 !important;
+    color: var(--kit-ink);
+    font-size: inherit !important;
+}
+#node-content-container .exe-kit-group-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px;
+    padding: 6px 0;
+    border: 0;
+    background: none;
+    color: var(--kit-ink);
+    font-size: 17px;
+    font-weight: 700;
+    text-align: start;
+}
+#node-content-container .exe-kit-group-toggle:hover > span:not(.exe-kit-item-error) {
+    text-decoration: underline;
+}
+#node-content-container .exe-kit-group-toggle .is-chevron {
+    color: var(--kit-soft);
+    transform: rotate(-90deg);
+    transition: transform 0.15s;
+}
+#node-content-container .exe-kit-group-toggle[aria-expanded="true"] .is-chevron {
+    transform: none;
+}
+#node-content-container .exe-kit-group-body {
+    padding: 4px 0 0 26px;
+}
+/* Choices and numbers */
+#node-content-container .exe-kit .exe-kit-choices .exe-kit-radio:checked {
+    border-color: var(--kit-primary);
+}
+#node-content-container .exe-kit-choice > .exe-kit-help {
+    margin: -6px 0 4px 32px;
+}
+#node-content-container .exe-kit-number {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+#node-content-container .exe-kit .exe-kit-input.is-number {
+    width: 10ch;
+}
 @container (max-width: 520px) {
     #node-content-container .exe-kit-tabs {
         position: static;
     }
     #node-content-container .exe-kit-item-body {
         padding-inline: 12px;
+    }
+    #node-content-container .exe-kit-group-body {
+        padding-inline-start: 0;
     }
 }

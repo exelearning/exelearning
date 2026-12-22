@@ -157,14 +157,68 @@
     control.checked = Boolean(options.target[options.key]);
     control.addEventListener("change", () => {
       options.target[options.key] = control.checked;
+      options.onChange?.(control.checked);
+      if (options.rerender)
+        form.render();
     });
     return h("label", { class: "exe-kit-check-label" }, control, h("span", {}, options.label));
+  }
+  function numberField(form, options) {
+    const control = h("input", {
+      ...controlAttributes(form, options),
+      type: "number",
+      class: "exe-kit-input is-number",
+      min: String(options.min),
+      max: String(options.max),
+      step: String(options.step ?? 1),
+      inputmode: options.step && options.step < 1 ? "decimal" : "numeric"
+    });
+    control.value = String(options.target[options.key]);
+    const store = () => {
+      const value = options.normalize(control.value);
+      options.target[options.key] = value;
+      return value;
+    };
+    control.addEventListener("input", store);
+    control.addEventListener("blur", () => {
+      control.value = String(store());
+      form.touch(options.path);
+    });
+    const box = options.unit ? h("span", { class: "exe-kit-number" }, control, h("span", { "aria-hidden": "true" }, options.unit)) : control;
+    return h("div", { class: "exe-kit-field" }, h("label", { for: control.id, class: options.labelHidden ? "exe-kit-sr" : undefined }, options.label, options.required && requiredMark()), helpText(form, options), box, fieldError(form, options.path));
+  }
+  function radioField(form, options) {
+    const id = form.fieldId(options.path);
+    const choices = options.options.map((choice, position) => {
+      const control = h("input", {
+        type: "radio",
+        name: id,
+        id: `${id}-${position}`,
+        class: "exe-kit-radio",
+        "aria-describedby": choice.help ? `${id}-${position}-help` : undefined
+      });
+      control.checked = options.target[options.key] === choice.value;
+      control.addEventListener("change", () => {
+        if (!control.checked)
+          return;
+        options.target[options.key] = choice.value;
+        form.render();
+      });
+      return h("div", { class: "exe-kit-choice" }, h("label", { class: "exe-kit-check-label" }, control, h("span", {}, choice.label)), choice.help && h("p", { class: "exe-kit-help", id: `${id}-${position}-help` }, choice.help));
+    });
+    return h("fieldset", {
+      class: "exe-kit-field exe-kit-choices",
+      id,
+      "data-kit-path": options.path,
+      "aria-describedby": options.help ? `${id}-help` : undefined
+    }, h("legend", { class: options.labelHidden ? "exe-kit-sr" : undefined }, options.label), helpText(form, options), ...choices, fieldError(form, options.path));
   }
   var optionalFields = (title, open, ...fields) => h("details", { class: "exe-kit-optional", open }, h("summary", {}, icon("chevron"), title), h("div", {}, ...fields));
   var sectionIntro = (text) => h("p", { class: "exe-kit-intro" }, text);
 
   // src/shared/idevice/editor/form.ts
   var REVEAL_EVENT = "exe-kit-reveal";
+  var errorMark = () => h("span", { class: "exe-kit-item-error" }, icon("alert"), hiddenText(_("Errors")));
 
   class EditionForm {
     data;
@@ -244,15 +298,18 @@
       return false;
     }
     notify(text, undo) {
-      this.notice.replaceChildren(h("p", {}, text), undo && button({
-        label: _("Undo"),
-        kind: "quiet",
-        onClick: () => {
-          undo();
-          this.render();
-          this.panel.focus({ preventScroll: true });
-        }
-      }));
+      const actions = undo ? [
+        button({
+          label: _("Undo"),
+          kind: "quiet",
+          onClick: () => {
+            undo();
+            this.render();
+            this.panel.focus({ preventScroll: true });
+          }
+        })
+      ] : [];
+      this.notice.replaceChildren(h("p", {}, text), ...actions);
       this.notice.hidden = false;
       this.announce(text);
     }
@@ -313,7 +370,17 @@
         head.classList.toggle("has-errors", wrong);
         head.querySelector(".exe-kit-item-error")?.remove();
         if (wrong)
-          head.append(h("span", { class: "exe-kit-item-error" }, icon("alert"), hiddenText(_("Errors"))));
+          head.append(errorMark());
+      }
+      for (const element of this.panel.querySelectorAll("[data-kit-group]")) {
+        const toggle = element.querySelector(".exe-kit-group-toggle");
+        if (!toggle)
+          continue;
+        const wrong = element.querySelector('[aria-invalid="true"]') !== null;
+        toggle.classList.toggle("has-errors", wrong);
+        toggle.querySelector(".exe-kit-item-error")?.remove();
+        if (wrong)
+          toggle.append(errorMark());
       }
     }
     refreshSummary(issues) {
@@ -399,6 +466,207 @@
       }
     };
   }
+
+  // src/shared/idevice/grading.ts
+  var GRADING_TEXT_KEYS = [
+    "msgYouScore",
+    "msgScore",
+    "msgWeight",
+    "msgEndGameScore",
+    "msgOnlySaveScore",
+    "msgSeveralScore",
+    "msgScoreScorm",
+    "msgUncompletedActivity",
+    "msgSuccessfulActivity",
+    "msgUnsuccessfulActivity",
+    "msgPassScore",
+    "msgTypeGame"
+  ];
+  var DEFAULT_PASS_SCORE = 5;
+  var REPORT_ID_MIN_LENGTH = 5;
+  var asNumber = (value) => typeof value === "number" ? value : Number.parseFloat(String(value));
+  function normalizePassScore(value) {
+    const parsed = asNumber(value);
+    if (!Number.isFinite(parsed))
+      return DEFAULT_PASS_SCORE;
+    return Math.round(Math.min(10, Math.max(0, parsed)) * 10) / 10;
+  }
+  function normalizeWeight(value) {
+    const parsed = asNumber(value);
+    if (!Number.isFinite(parsed))
+      return 100;
+    return Math.round(Math.min(100, Math.max(1, parsed)));
+  }
+  var createGrading = () => ({
+    isScorm: 0,
+    textButtonScorm: "",
+    weighted: 100,
+    repeatActivity: true,
+    evaluation: false,
+    evaluationID: "",
+    passScoreMode: "global",
+    passScoreCustom: DEFAULT_PASS_SCORE
+  });
+  function parseGrading(raw) {
+    const mode = asNumber(raw.isScorm);
+    return {
+      isScorm: mode === 1 || mode === 2 ? mode : 0,
+      textButtonScorm: asString(raw.textButtonScorm),
+      weighted: normalizeWeight(raw.weighted),
+      repeatActivity: true,
+      evaluation: asBoolean(raw.evaluation),
+      evaluationID: asString(raw.evaluationID),
+      passScoreMode: asOneOf(raw.passScoreMode, ["global", "custom"]),
+      passScoreCustom: normalizePassScore(raw.passScoreCustom)
+    };
+  }
+  function parseGradingTexts(raw) {
+    const source = isRecord(raw) ? raw : {};
+    return Object.fromEntries(GRADING_TEXT_KEYS.map((key) => [key, asString(source[key])]));
+  }
+
+  // src/shared/idevice/editor/group.ts
+  var state = new WeakMap;
+  function group(form, options, ...fields) {
+    const groups = state.get(form) ?? new Map;
+    state.set(form, groups);
+    if (!groups.has(options.id))
+      groups.set(options.id, options.open ?? true);
+    const id = form.fieldId(`group-${options.id}`);
+    const body = h("div", { class: "exe-kit-group-body", id: `${id}-body`, "data-kit-reveal": true }, ...fields);
+    const toggle = h("button", { type: "button", class: "exe-kit-group-toggle", id, "aria-controls": body.id }, icon("chevron"), h("span", {}, options.title));
+    const element = h("fieldset", { class: "exe-kit-group", "data-kit-group": options.id }, h("legend", {}, toggle), body);
+    const show = (open) => {
+      groups.set(options.id, open);
+      body.hidden = !open;
+      toggle.setAttribute("aria-expanded", String(open));
+      element.classList.toggle("is-open", open);
+    };
+    show(groups.get(options.id) ?? true);
+    toggle.addEventListener("click", () => show(!groups.get(options.id)));
+    body.addEventListener(REVEAL_EVENT, () => show(true));
+    return element;
+  }
+
+  // src/shared/idevice/editor/grading.ts
+  var workarea = () => window;
+  function projectPassScore() {
+    const value = workarea().$exeDevicesEdition?.iDevice?.gamification?.passScore?.getGlobalValue?.();
+    return normalizePassScore(value);
+  }
+  var projectId = () => workarea().eXeLearning?.app?.project?.odeId ?? "";
+  function validateGrading(data) {
+    if (data.evaluation && data.evaluationID.trim().length < REPORT_ID_MIN_LENGTH) {
+      return [{ path: "evaluationID", message: _("The report identifier must have at least 5 characters") }];
+    }
+    return [];
+  }
+  function gradingSection() {
+    return {
+      id: "grading",
+      title: _("Grading"),
+      render: (form) => {
+        const data = form.data;
+        const saved = data.isScorm > 0;
+        return [
+          group(form, { id: "scorm", title: _("SCORM") }, radioField(form, {
+            target: data,
+            key: "isScorm",
+            path: "isScorm",
+            label: _("Score"),
+            help: _("This will only work when exported as SCORM"),
+            options: [
+              { value: 0, label: _("Do not save the score") },
+              { value: 1, label: _("Automatically save the score") },
+              { value: 2, label: _("Show a button to save the score") }
+            ]
+          }), data.isScorm === 2 && textField(form, {
+            target: data,
+            key: "textButtonScorm",
+            path: "textButtonScorm",
+            label: _("Button text"),
+            placeholder: _("Save score")
+          }), saved && numberField(form, {
+            target: data,
+            key: "weighted",
+            path: "weighted",
+            label: _("Weighted"),
+            help: _("The weight decides how much this activity counts towards the page score, compared with the other activities on the same page."),
+            min: 1,
+            max: 100,
+            unit: "%",
+            normalize: normalizeWeight
+          })),
+          group(form, { id: "report", title: _("Progress report") }, checkboxField(form, {
+            target: data,
+            key: "evaluation",
+            path: "evaluation",
+            label: _("Progress report"),
+            rerender: true,
+            onChange: (checked) => {
+              if (checked && !data.evaluationID.trim())
+                data.evaluationID = projectId();
+            }
+          }), data.evaluation && textField(form, {
+            target: data,
+            key: "evaluationID",
+            path: "evaluationID",
+            label: _("Identifier"),
+            help: _("You must indicate the ID. It can be a word, a phrase or a number of more than four characters. You will use this ID to mark the activities covered by this progress report. It must be the same in all iDevices of a report and different in each report."),
+            required: true
+          })),
+          group(form, { id: "pass-score", title: _("Minimum score to pass the activity") }, radioField(form, {
+            target: data,
+            key: "passScoreMode",
+            path: "passScoreMode",
+            label: _("Minimum score to pass the activity"),
+            labelHidden: true,
+            options: [
+              {
+                value: "global",
+                label: `${_("Global value")} (${projectPassScore()})`,
+                help: _("Global value: the activity uses the mark set in the project properties. If you change it there, this activity follows.")
+              },
+              {
+                value: "custom",
+                label: _("Customize"),
+                help: _("Customize: the activity uses its own mark and ignores the project one.")
+              }
+            ]
+          }), data.passScoreMode === "custom" && numberField(form, {
+            target: data,
+            key: "passScoreCustom",
+            path: "passScoreCustom",
+            label: _("Minimum score to pass the activity"),
+            labelHidden: true,
+            min: 0,
+            max: 10,
+            step: 0.1,
+            normalize: normalizePassScore
+          }))
+        ];
+      },
+      validate: validateGrading
+    };
+  }
+  var completeGrading = (data) => ({
+    ...data,
+    textButtonScorm: data.textButtonScorm.trim() || c_("Save score")
+  });
+  var gradingTexts = (activityName) => ({
+    msgYouScore: c_("Your score"),
+    msgScore: c_("Score"),
+    msgWeight: c_("Weight"),
+    msgEndGameScore: c_("Please start the game before saving your score."),
+    msgOnlySaveScore: c_("You can only save the score once!"),
+    msgSeveralScore: c_("You can save the score as many times as you want"),
+    msgScoreScorm: c_("The score can't be saved because this page is not part of a SCORM package."),
+    msgUncompletedActivity: c_("Incomplete activity"),
+    msgSuccessfulActivity: c_("Activity: Passed. Score: %s"),
+    msgUnsuccessfulActivity: c_("Activity: Not passed. Score: %s"),
+    msgPassScore: c_("Minimum score needed to pass this activity: %s"),
+    msgTypeGame: activityName
+  });
 
   // src/shared/idevice/editor/itemList.ts
   var unfolded = new WeakMap;
@@ -723,7 +991,9 @@
       questions: [createSingleChoice()],
       behaviour: { feedback: "each", retry: true, shuffleQuestions: false, shuffleOptions: false },
       texts: parseTexts(null),
-      defaultTexts: parseTexts(null)
+      defaultTexts: parseTexts(null),
+      ...createGrading(),
+      gradingTexts: parseGradingTexts(null)
     }),
     parse(raw) {
       const behaviour = isRecord(raw.behaviour) ? raw.behaviour : {};
@@ -738,7 +1008,9 @@
           shuffleOptions: asBoolean(behaviour.shuffleOptions)
         },
         texts: parseTexts(raw.texts),
-        defaultTexts: parseTexts(raw.defaultTexts)
+        defaultTexts: parseTexts(raw.defaultTexts),
+        ...parseGrading(raw),
+        gradingTexts: parseGradingTexts(raw.gradingTexts)
       };
     }
   };
@@ -791,44 +1063,7 @@
       where: `${_("Question")} ${position + 1}`
     }))) : [{ path: "questions", message: _("Add at least one question.") }]
   });
-  var behaviour = () => ({
-    id: "behaviour",
-    title: _("Options"),
-    render: (form) => {
-      const target = form.data.behaviour;
-      return [
-        selectField(form, {
-          target,
-          key: "feedback",
-          path: "behaviour.feedback",
-          label: _("When answers are corrected"),
-          options: [
-            { value: "each", label: _("After each question") },
-            { value: "end", label: _("All of them at the end") }
-          ]
-        }),
-        checkboxField(form, {
-          target,
-          key: "retry",
-          path: "behaviour.retry",
-          label: _("Let learners try again after a wrong answer")
-        }),
-        checkboxField(form, {
-          target,
-          key: "shuffleQuestions",
-          path: "behaviour.shuffleQuestions",
-          label: _("Random questions")
-        }),
-        checkboxField(form, {
-          target,
-          key: "shuffleOptions",
-          path: "behaviour.shuffleOptions",
-          label: _("Random options")
-        })
-      ];
-    }
-  });
-  var texts = () => {
+  var customTexts = (form) => {
     const defaults = defaultTexts();
     const labels = [
       ["check", _("Button to check the answer")],
@@ -837,26 +1072,58 @@
       ["retry", _("Button to try again")],
       ["hint", _("Hint")]
     ];
-    return {
-      id: "texts",
-      title: _("Custom texts"),
-      render: (form) => [
-        sectionIntro(_("Leave a text empty to use the one shown in grey.")),
-        ...labels.map(([key, label]) => textField(form, {
-          target: form.data.texts,
-          key,
-          path: `texts.${key}`,
-          label,
-          placeholder: defaults[key]
-        }))
-      ]
-    };
+    return group(form, { id: "texts", title: _("Custom texts"), open: false }, sectionIntro(_("Leave a text empty to use the one shown in grey.")), ...labels.map(([key, label]) => textField(form, {
+      target: form.data.texts,
+      key,
+      path: `texts.${key}`,
+      label,
+      placeholder: defaults[key]
+    })));
   };
+  var settings = () => ({
+    id: "settings",
+    title: _("Settings"),
+    render: (form) => {
+      const target = form.data.behaviour;
+      return [
+        group(form, { id: "order", title: _("Order") }, checkboxField(form, {
+          target,
+          key: "shuffleQuestions",
+          path: "behaviour.shuffleQuestions",
+          label: _("Random questions")
+        }), checkboxField(form, {
+          target,
+          key: "shuffleOptions",
+          path: "behaviour.shuffleOptions",
+          label: _("Random options")
+        })),
+        group(form, { id: "answers", title: _("Answers") }, selectField(form, {
+          target,
+          key: "feedback",
+          path: "behaviour.feedback",
+          label: _("When answers are corrected"),
+          options: [
+            { value: "each", label: _("After each question") },
+            { value: "end", label: _("All of them at the end") }
+          ]
+        }), checkboxField(form, {
+          target,
+          key: "retry",
+          path: "behaviour.retry",
+          label: _("Let learners try again after a wrong answer")
+        })),
+        customTexts(form)
+      ];
+    }
+  });
   var formBuilderEdition = () => createEdition({
     data: formBuilderData,
-    sections: () => [instructions(), questions(), behaviour(), texts()],
-    initialSection: "questions",
-    beforeSave: (data) => ({ ...data, defaultTexts: defaultTexts() })
+    sections: () => [questions(), instructions(), settings(), gradingSection()],
+    beforeSave: (data) => ({
+      ...completeGrading(data),
+      defaultTexts: defaultTexts(),
+      gradingTexts: gradingTexts(c_("Form builder"))
+    })
   });
 
   // src/idevices/form-builder/edition.entry.ts

@@ -1,4 +1,4 @@
-import type { BooleanKey, StringKey } from '../contract';
+import type { BooleanKey, NumberKey, StringKey } from '../contract';
 import { h } from './dom';
 import type { EditionForm } from './form';
 import { icon } from './icons';
@@ -13,6 +13,8 @@ interface FieldOptions {
     help?: string;
     /** For assistive technology. The section decides, in `validate`, what is missing. */
     required?: boolean;
+    /** Only read by assistive technology, when the title of the group already says it. */
+    labelHidden?: boolean;
 }
 
 /**
@@ -120,6 +122,10 @@ export interface CheckboxFieldOptions<T extends object, K extends BooleanKey<T>>
     label: string;
     target: T;
     key: K;
+    /** Other fields depend on it: the section is drawn again when it changes. */
+    rerender?: boolean;
+    /** Runs after the value changes and before the section is drawn again. */
+    onChange?(checked: boolean): void;
 }
 
 export function checkboxField<T extends object, K extends BooleanKey<T>>(
@@ -130,8 +136,113 @@ export function checkboxField<T extends object, K extends BooleanKey<T>>(
     control.checked = Boolean(options.target[options.key]);
     control.addEventListener('change', () => {
         options.target[options.key] = control.checked as T[K];
+        options.onChange?.(control.checked);
+        if (options.rerender) form.render();
     });
     return h('label', { class: 'exe-kit-check-label' }, control, h('span', {}, options.label));
+}
+
+export interface NumberFieldOptions<T extends object, K extends NumberKey<T>> extends FieldOptions {
+    target: T;
+    key: K;
+    min: number;
+    max: number;
+    step?: number;
+    /** Text after the box, such as `%`. */
+    unit?: string;
+    /** Value kept for whatever was typed; it is shown when the author leaves the field. */
+    normalize(value: string): number;
+}
+
+/** A number in a range. What is typed is corrected when the author leaves the field, never while typing. */
+export function numberField<T extends object, K extends NumberKey<T>>(
+    form: FieldForm,
+    options: NumberFieldOptions<T, K>,
+): HTMLElement {
+    const control = h('input', {
+        ...controlAttributes(form, options),
+        type: 'number',
+        class: 'exe-kit-input is-number',
+        min: String(options.min),
+        max: String(options.max),
+        step: String(options.step ?? 1),
+        inputmode: options.step && options.step < 1 ? 'decimal' : 'numeric',
+    });
+    control.value = String(options.target[options.key]);
+    const store = () => {
+        const value = options.normalize(control.value);
+        options.target[options.key] = value as T[K];
+        return value;
+    };
+    control.addEventListener('input', store);
+    control.addEventListener('blur', () => {
+        control.value = String(store());
+        form.touch(options.path);
+    });
+    const box = options.unit
+        ? h('span', { class: 'exe-kit-number' }, control, h('span', { 'aria-hidden': 'true' }, options.unit))
+        : control;
+    return h(
+        'div',
+        { class: 'exe-kit-field' },
+        h(
+            'label',
+            { for: control.id, class: options.labelHidden ? 'exe-kit-sr' : undefined },
+            options.label,
+            options.required && requiredMark(),
+        ),
+        helpText(form, options),
+        box,
+        fieldError(form, options.path),
+    );
+}
+
+export interface RadioFieldOptions<T extends object, K extends keyof T> extends FieldOptions {
+    target: T;
+    key: K;
+    options: { value: T[K]; label: string; help?: string }[];
+}
+
+/** One choice among a few, all of them in view. The section is drawn again on change: other fields may depend on it. */
+export function radioField<T extends object, K extends keyof T>(
+    form: FieldForm,
+    options: RadioFieldOptions<T, K>,
+): HTMLElement {
+    const id = form.fieldId(options.path);
+    const choices = options.options.map((choice, position) => {
+        const control = h('input', {
+            type: 'radio',
+            name: id,
+            id: `${id}-${position}`,
+            class: 'exe-kit-radio',
+            'aria-describedby': choice.help ? `${id}-${position}-help` : undefined,
+        });
+        control.checked = options.target[options.key] === choice.value;
+        control.addEventListener('change', () => {
+            if (!control.checked) return;
+            options.target[options.key] = choice.value;
+            form.render();
+        });
+        return h(
+            'div',
+            { class: 'exe-kit-choice' },
+            h('label', { class: 'exe-kit-check-label' }, control, h('span', {}, choice.label)),
+            choice.help && h('p', { class: 'exe-kit-help', id: `${id}-${position}-help` }, choice.help),
+        );
+    });
+    return h(
+        'fieldset',
+        {
+            class: 'exe-kit-field exe-kit-choices',
+            id,
+            'data-kit-path': options.path,
+            'aria-describedby': options.help ? `${id}-help` : undefined,
+        },
+        h('legend', { class: options.labelHidden ? 'exe-kit-sr' : undefined }, options.label),
+        helpText(form, options),
+        ...choices,
+        fieldError(form, options.path),
+    );
 }
 
 /** Optional fields, folded unless they already hold something. */

@@ -1,6 +1,13 @@
 import type { DataContract } from '../../shared/idevice/contract';
 import { asArray, asBoolean, asOneOf, asString, isRecord } from '../../shared/idevice/data';
 import {
+    createGrading,
+    type GradingData,
+    type GradingTexts,
+    parseGrading,
+    parseGradingTexts,
+} from '../../shared/idevice/grading';
+import {
     createSingleChoice,
     parseSingleChoice,
     type SingleChoiceQuestion,
@@ -10,7 +17,8 @@ export const TEXT_KEYS = ['check', 'right', 'wrong', 'retry', 'hint', 'choose', 
 export type TextKey = (typeof TEXT_KEYS)[number];
 export type Texts = Record<TextKey, string>;
 
-export interface FormBuilderData {
+/** The grading keys sit at the top, where the shared code of the export looks for them. */
+export interface FormBuilderData extends GradingData {
     version: 1;
     instructions: string;
     questions: SingleChoiceQuestion[];
@@ -25,6 +33,8 @@ export interface FormBuilderData {
     texts: Texts;
     /** Default texts in the language of the content. The exported page cannot translate, so they are stored. */
     defaultTexts: Texts;
+    /** Texts of the shared grading code, in the language of the content. */
+    gradingTexts: GradingTexts;
 }
 
 const parseTexts = (raw: unknown): Texts => {
@@ -42,6 +52,8 @@ export const formBuilderData: DataContract<FormBuilderData> = {
         behaviour: { feedback: 'each', retry: true, shuffleQuestions: false, shuffleOptions: false },
         texts: parseTexts(null),
         defaultTexts: parseTexts(null),
+        ...createGrading(),
+        gradingTexts: parseGradingTexts(null),
     }),
 
     parse(raw) {
@@ -58,6 +70,8 @@ export const formBuilderData: DataContract<FormBuilderData> = {
             },
             texts: parseTexts(raw.texts),
             defaultTexts: parseTexts(raw.defaultTexts),
+            ...parseGrading(raw),
+            gradingTexts: parseGradingTexts(raw.gradingTexts),
         };
     },
 };

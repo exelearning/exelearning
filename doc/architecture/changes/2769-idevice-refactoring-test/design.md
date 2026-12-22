@@ -75,13 +75,14 @@ branch are what will confirm, adjust or discard them. Findings that support them
 
 ### D5. Sections of the pilot
 
+In this order (see D15):
+
 | Section | Kind | Contents |
 | --- | --- | --- |
-| Instructions | shared | Rich text read by the learner before starting |
-| Grading | shared | Whether and how the score is saved (SCORM), weight, pass mark |
-| Custom texts | shared, optional | Learner-facing labels such as "Check", "Correct", "Incorrect", "Try again" |
 | Questions | own | Question list: add, delete, reorder; each question typed (single choice only) |
-| Behaviour options | own | Shuffle questions and options, when to show feedback (per question or at the end), retry |
+| Instructions | shared | Rich text read by the learner before starting |
+| Settings | shared tab | Groups: Order (shuffle questions and options), Answers (when they are corrected, retry), Custom texts (folded) |
+| Grading | shared | SCORM score, progress report and minimum score to pass (see D16) |
 
 Out of this test: access codes, score-percentage messages, and importing, exporting or generating questions
 with AI. The section model must admit them later without changing the contract.
@@ -199,9 +200,48 @@ The three shared sections cover distinct cases: one with a rich-text editor, one
 - The containers of the focused edition mode use `overflow: clip`. With `hidden`, moving the focus (Tab, or
   `scrollIntoView`) scrolled them and left the iDevice toolbar, with Save, out of reach. It affected every iDevice.
 
+### D15. Tabs: content first, then instructions, settings and grading
+
+Usability study from the layout proposed in #2700 (review of 10 November 2026).
+
+- The content tab, named by each iDevice (Questions), comes first and is the one in view when the editor opens. No
+  configurable default tab is needed. Opening on the third tab, as #2700 proposed, breaks left-to-right reading and
+  skips the first two every time; Google Forms and H5P open on the content too. The order may change later.
+- "Options" becomes "Settings": in this iDevice "Options" is also the label of the answers of a question. New string.
+- What is seldom used (passwords, custom texts) goes in folded groups at the end of Settings, not behind a `⋯`
+  button: one way of hiding things instead of two, found by scrolling, unfolded by the form when there is an error
+  inside, and always four tabs in the same places. H5P does the same with "Text overrides".
+- Settings and Grading use the same groups (`editor/group.ts`): a fieldset whose legend is a button with
+  `aria-expanded`, separated by thin lines, without boxes; the last one keeps its line, which closes the space. Common groups come first,
+  in the same order in every iDevice, then those of the iDevice. Groups of common use start open; only seldom used
+  ones start folded. A folded group with an error shows the error mark, like a folded item.
+- The first text of every tab starts at the same distance from the tabs, and the selected tab keeps the weight of
+  the others so that the row does not move when switching.
+- Which common settings go in which group is decided iDevice by iDevice during the migration. In the classic games,
+  the most repeated are: minimize button (22), percentage of questions (18), show solutions, feedback by percentage
+  and time per question (17 each), custom messages (15) and lives (6); passwords (27) and import/export (16) are
+  shared blocks already.
+
+### D16. Grading wraps the shared code with types
+
+- The 35 classic iDevices with a Grading tab build it with `scorm.getTab` (`common_edition.js`) and store the same
+  keys: `isScorm` (0 none, 1 automatic, 2 button), `textButtonScorm`, `weighted`, `repeatActivity`, `evaluation`,
+  `evaluationID`, `passScoreMode`, `passScoreCustom`. In the export they all call the same functions of `common.js`
+  (`scorm.registerActivity`, `sendScoreNew`, `addButtonScoreNew`, `report.saveEvaluation`, `updateEvaluationIcon`,
+  `showPassScoreNotice`, `$exe.passScore.resolve`) with a score from 0 to 10 in `scorerp`.
+- The kit stores exactly those keys, at the top of the data (`grading.ts`), so the shared code works unchanged and an
+  iDevice moved to the kit keeps its data.
+- Edition: the kit draws the tab with its own fields (`editor/grading.ts`), with the same texts, so existing
+  translations apply. The report identifier is an error in the form instead of `eXe.app.alert`, and starts with the
+  id of the project. Embedding the HTML of `getTab` was discarded: it brings jQuery and the classic look into the form.
+- Export: `runtime/grading.ts` gives the shared code types and calls it; it does not reimplement it. It loads the
+  SCORM scripts as `initGame` does. Without the shared code the activity still works and scores nothing.
+- Kept from the shared code: the manual save button opens an `alert()` for the learner.
+
 ### D12. First version: what is left out
 
-- Not yet: Grading and SCORM, rich text, and the feedback per option of D2. Instructions are plain text.
+- Not yet: rich text, and the feedback per option of D2. Instructions are plain text. Grading is in (D16), not yet
+  checked in a real LMS.
 
 ## From the issue (accepted scope)
 

@@ -1,6 +1,8 @@
 import { type ClassicEdition, createEdition } from '../../shared/idevice/editor/bridge';
 import { checkboxField, sectionIntro, selectField, textField } from '../../shared/idevice/editor/fields';
-import type { Section } from '../../shared/idevice/editor/form';
+import type { EditionForm, Section } from '../../shared/idevice/editor/form';
+import { completeGrading, gradingSection, gradingTexts } from '../../shared/idevice/editor/grading';
+import { group } from '../../shared/idevice/editor/group';
 import { itemList } from '../../shared/idevice/editor/itemList';
 import { newId } from '../../shared/idevice/data';
 import { createSingleChoice, type SingleChoiceQuestion } from '../../shared/idevice/questions/single-choice/data';
@@ -67,45 +69,8 @@ const questions = (): FormBuilderSection => ({
             : [{ path: 'questions', message: _('Add at least one question.') }],
 });
 
-const behaviour = (): FormBuilderSection => ({
-    id: 'behaviour',
-    title: _('Options'),
-    render: form => {
-        const target = form.data.behaviour;
-        return [
-            selectField(form, {
-                target,
-                key: 'feedback',
-                path: 'behaviour.feedback',
-                label: _('When answers are corrected'),
-                options: [
-                    { value: 'each', label: _('After each question') },
-                    { value: 'end', label: _('All of them at the end') },
-                ],
-            }),
-            checkboxField(form, {
-                target,
-                key: 'retry',
-                path: 'behaviour.retry',
-                label: _('Let learners try again after a wrong answer'),
-            }),
-            checkboxField(form, {
-                target,
-                key: 'shuffleQuestions',
-                path: 'behaviour.shuffleQuestions',
-                label: _('Random questions'),
-            }),
-            checkboxField(form, {
-                target,
-                key: 'shuffleOptions',
-                path: 'behaviour.shuffleOptions',
-                label: _('Random options'),
-            }),
-        ];
-    },
-});
-
-const texts = (): FormBuilderSection => {
+/** Texts of the activity the author may change. Seldom used, so the group starts folded. */
+const customTexts = (form: EditionForm<FormBuilderData>): HTMLElement => {
     const defaults = defaultTexts();
     const labels: [TextKey, string][] = [
         ['check', _('Button to check the answer')],
@@ -114,28 +79,81 @@ const texts = (): FormBuilderSection => {
         ['retry', _('Button to try again')],
         ['hint', _('Hint')],
     ];
-    return {
-        id: 'texts',
-        title: _('Custom texts'),
-        render: form => [
-            sectionIntro(_('Leave a text empty to use the one shown in grey.')),
-            ...labels.map(([key, label]) =>
-                textField(form, {
-                    target: form.data.texts,
-                    key,
-                    path: `texts.${key}`,
-                    label,
-                    placeholder: defaults[key],
+    return group(
+        form,
+        { id: 'texts', title: _('Custom texts'), open: false },
+        sectionIntro(_('Leave a text empty to use the one shown in grey.')),
+        ...labels.map(([key, label]) =>
+            textField(form, {
+                target: form.data.texts,
+                key,
+                path: `texts.${key}`,
+                label,
+                placeholder: defaults[key],
+            }),
+        ),
+    );
+};
+
+/**
+ * Settings: the common groups first, in the same order in every iDevice, then those of the iDevice, then what is
+ * seldom used (passwords, custom texts), folded.
+ */
+const settings = (): FormBuilderSection => ({
+    id: 'settings',
+    title: _('Settings'),
+    render: form => {
+        const target = form.data.behaviour;
+        return [
+            group(
+                form,
+                { id: 'order', title: _('Order') },
+                checkboxField(form, {
+                    target,
+                    key: 'shuffleQuestions',
+                    path: 'behaviour.shuffleQuestions',
+                    label: _('Random questions'),
+                }),
+                checkboxField(form, {
+                    target,
+                    key: 'shuffleOptions',
+                    path: 'behaviour.shuffleOptions',
+                    label: _('Random options'),
                 }),
             ),
-        ],
-    };
-};
+            group(
+                form,
+                { id: 'answers', title: _('Answers') },
+                selectField(form, {
+                    target,
+                    key: 'feedback',
+                    path: 'behaviour.feedback',
+                    label: _('When answers are corrected'),
+                    options: [
+                        { value: 'each', label: _('After each question') },
+                        { value: 'end', label: _('All of them at the end') },
+                    ],
+                }),
+                checkboxField(form, {
+                    target,
+                    key: 'retry',
+                    path: 'behaviour.retry',
+                    label: _('Let learners try again after a wrong answer'),
+                }),
+            ),
+            customTexts(form),
+        ];
+    },
+});
 
 export const formBuilderEdition = (): ClassicEdition =>
     createEdition({
         data: formBuilderData,
-        sections: () => [instructions(), questions(), behaviour(), texts()],
-        initialSection: 'questions',
-        beforeSave: data => ({ ...data, defaultTexts: defaultTexts() }),
+        // The content first, and in view when the editor opens.
+        sections: () => [questions(), instructions(), settings(), gradingSection()],
+        beforeSave: data => ({
+            ...completeGrading(data),
+            defaultTexts: defaultTexts(),
+            gradingTexts: gradingTexts(c_('Form builder')),
+        }),
     });
