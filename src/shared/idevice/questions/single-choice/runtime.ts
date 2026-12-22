@@ -29,7 +29,7 @@ ${hint}
 <ul class="exe-activity-options">
 ${options}
 </ul>
-<div class="exe-activity-result" role="status"></div>
+<div class="exe-activity-result" role="status" tabindex="-1"></div>
 ${actions}
 </fieldset>`;
 }
@@ -75,6 +75,16 @@ export class ChoiceQuestion {
         }
         this.result.className = 'exe-activity-result';
         this.result.innerHTML = '';
+    }
+
+    /** Focus the first option as it is seen, which may not be the first one written if they were shuffled. */
+    focusAnswer(): void {
+        this.element.querySelector<HTMLInputElement>('input[type="radio"]')?.focus();
+    }
+
+    /** Focus the result, so that the learner goes on from there and a screen reader reads it. */
+    focusResult(): void {
+        this.result.focus();
     }
 
     shuffleOptions(shuffle: (elements: Element[]) => Element[]): void {

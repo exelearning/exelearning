@@ -24,7 +24,11 @@ const first: Section<Sample> = {
             help: 'Help',
             required: true,
         }),
-        optionalFields('More', false, textField(form, { target: form.data, key: 'note', path: 'note', label: 'Note' })),
+        optionalFields(
+            form,
+            { path: 'more', title: 'More', open: false },
+            textField(form, { target: form.data, key: 'note', path: 'note', label: 'Note' }),
+        ),
     ],
     validate: data => (data.title ? [] : [{ path: 'title', message: 'Write the title', where: 'Start' }]),
 };

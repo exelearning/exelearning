@@ -22,7 +22,9 @@ function fakeShared(calls: Call[]): Gamification {
         scorm: {
             registerActivity: record('registerActivity'),
             sendScoreNew: record('sendScoreNew'),
-            addButtonScoreNew: game => `<button class="Games-SendScore">${game.textButtonScorm}</button>`,
+            // Like the shared code: a block for the messages in both modes, the button only in manual mode.
+            addButtonScoreNew: game =>
+                `<div class="Games-GetScore">${game.isScorm === 2 ? `<input type="button" class="Games-SendScore" value="${game.textButtonScorm}">` : ''}<span class="Games-RepeatActivity"></span></div>`,
             getUserName: () => 'Ana',
             getPreviousScore: () => '4',
         },
@@ -95,6 +97,9 @@ describe('activity grading', () => {
     it('registers the activity and sends every change in automatic mode', async () => {
         const grading = await start({ isScorm: 1, weighted: 40 });
         expect(names()).toEqual(['showPassScoreNotice', 'registerActivity']);
+        // Where the shared code writes "Your score", also without a button.
+        expect(root.querySelector('.Games-RepeatActivity')).not.toBeNull();
+        expect(root.querySelector('.Games-SendScore')).toBeNull();
         grading.update(1, false);
         grading.update(3, true);
         const sent = calls.filter(([name]) => name === 'sendScoreNew');
@@ -106,7 +111,8 @@ describe('activity grading', () => {
     });
 
     it('leaves the sending to the button in manual mode', async () => {
-        const grading = await start({ isScorm: 2, textButtonScorm: 'Send' });
+        const grading = await start({ isScorm: 2, textButtonScorm: 'Send "now"' });
+        expect(root.querySelector<HTMLInputElement>('.Games-SendScore')?.value).toBe('Send "now"');
         grading.update(2, true);
         expect(names()).not.toContain('sendScoreNew');
         root.querySelector<HTMLButtonElement>('.Games-SendScore')?.click();

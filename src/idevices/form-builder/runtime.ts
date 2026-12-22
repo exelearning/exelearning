@@ -32,7 +32,7 @@ function render(data: FormBuilderData): string {
 ${data.questions.map(question => renderChoice(question, choiceTexts(data), actions)).join('\n')}
 </div>
 ${each ? '' : button(CHECK, 'check')}
-<p class="exe-activity-score" role="status"></p>`;
+<p class="exe-activity-score" role="status" tabindex="-1"></p>`;
 }
 
 export function shuffled<T>(items: T[], random: () => number = Math.random): T[] {
@@ -46,7 +46,7 @@ export function shuffled<T>(items: T[], random: () => number = Math.random): T[]
 
 function mount(root: HTMLElement, data: FormBuilderData, instanceId: string, page?: GradingPage): void {
     const list = root.querySelector('.exe-activity-questions')!;
-    const score = root.querySelector('.exe-activity-score')!;
+    const score = root.querySelector<HTMLElement>('.exe-activity-score')!;
     const results = new Map<ChoiceQuestion, 'right' | 'wrong'>();
 
     const find = (id: string) =>
@@ -93,10 +93,11 @@ function mount(root: HTMLElement, data: FormBuilderData, instanceId: string, pag
         if (checkOne) {
             checkOne.hidden = false;
             checkOne.addEventListener('click', () => {
-                if (!check(question)) return question.inputs[0].focus();
+                if (!check(question)) return question.focusAnswer();
                 showScore();
                 // The button just pressed is gone; without this the focus would go back to the top of the page.
                 if (retry && !retry.hidden) retry.focus();
+                else question.focusResult();
             });
         }
         retry?.addEventListener('click', () => {
@@ -106,7 +107,7 @@ function mount(root: HTMLElement, data: FormBuilderData, instanceId: string, pag
             if (checkOne) checkOne.hidden = false;
             if (checkAll) checkAll.hidden = false;
             showScore();
-            question.element.querySelector('input')?.focus();
+            question.focusAnswer();
         });
     }
     if (checkAll) {
@@ -114,9 +115,11 @@ function mount(root: HTMLElement, data: FormBuilderData, instanceId: string, pag
         checkAll.addEventListener('click', () => {
             const pending = questions.filter(question => !results.has(question)).filter(question => !check(question));
             const [first] = pending;
-            if (first) return first.inputs[0].focus();
+            if (first) return first.focusAnswer();
             checkAll.hidden = true;
             showScore();
+            // The button is gone: the focus goes to the score, the closing of the activity.
+            score.focus();
         });
     }
     if (data.behaviour.shuffleQuestions) list.append(...shuffled(questions).map(question => question.element));

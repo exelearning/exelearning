@@ -5,6 +5,7 @@
  * Score on a scale of 0 to 10 (`scorerp`), as the rest of the iDevices compute it.
  */
 import { type GradingData, type GradingTexts, isGraded, parseGrading } from '../grading';
+import { escapeHtml } from './html';
 
 /** The options object the shared code reads and completes. */
 export interface Game extends GradingData {
@@ -126,8 +127,11 @@ export class ActivityGrading {
         const { game, shared } = this;
         shared.report.showPassScoreNotice(game);
         if (!isGraded(game)) return;
-        if (game.isScorm === 2) {
-            root.insertAdjacentHTML('beforeend', shared.scorm.addButtonScoreNew(game) ?? '');
+        if (game.isScorm !== 0) {
+            // The shared code writes the score messages into this block: with the button (2) and without it (1). It
+            // puts the button text into an attribute as it is, so the text goes escaped.
+            const html = shared.scorm.addButtonScoreNew({ ...game, textButtonScorm: escapeHtml(game.textButtonScorm) });
+            root.insertAdjacentHTML('beforeend', html ?? '');
             root.querySelector('.Games-SendScore')?.addEventListener('click', () =>
                 shared.scorm.sendScoreNew(false, game),
             );

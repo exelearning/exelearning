@@ -246,13 +246,30 @@ export function radioField<T extends object, K extends keyof T>(
 }
 
 /** Optional fields, folded unless they already hold something. */
-export const optionalFields = (title: string, open: boolean, ...fields: Node[]): HTMLElement =>
-    h(
+// Open or closed, by path, for as long as the form lives: drawing the form again must not close what the author opened.
+const optionalState = new WeakMap<FieldForm, Map<string, boolean>>();
+
+/**
+ * Fields that can be left empty, behind a line that opens them. `open` applies the first time: usually, whether any of
+ * them has a value.
+ */
+export function optionalFields(
+    form: FieldForm,
+    options: { path: string; title: string; open: boolean },
+    ...fields: Node[]
+): HTMLElement {
+    const opened = optionalState.get(form) ?? new Map<string, boolean>();
+    optionalState.set(form, opened);
+    const open = opened.get(options.path) ?? options.open;
+    const element = h(
         'details',
         { class: 'exe-kit-optional', open },
-        h('summary', {}, icon('chevron'), title),
+        h('summary', {}, icon('chevron'), options.title),
         h('div', {}, ...fields),
-    );
+    ) as HTMLDetailsElement;
+    element.addEventListener('toggle', () => opened.set(options.path, element.open));
+    return element;
+}
 
 /** One sentence at the top of a section that says what it is for. */
 export const sectionIntro = (text: string): HTMLElement => h('p', { class: 'exe-kit-intro' }, text);

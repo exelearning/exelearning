@@ -19,7 +19,7 @@ ${hint}
 <ul class="exe-activity-options">
 ${options}
 </ul>
-<div class="exe-activity-result" role="status"></div>
+<div class="exe-activity-result" role="status" tabindex="-1"></div>
 ${actions}
 </fieldset>`;
   }
@@ -59,6 +59,12 @@ ${actions}
       }
       this.result.className = "exe-activity-result";
       this.result.innerHTML = "";
+    }
+    focusAnswer() {
+      this.element.querySelector('input[type="radio"]')?.focus();
+    }
+    focusResult() {
+      this.result.focus();
     }
     shuffleOptions(shuffle) {
       const list = this.element.querySelector(".exe-activity-options");
@@ -223,8 +229,9 @@ ${actions}
       shared.report.showPassScoreNotice(game);
       if (!isGraded(game))
         return;
-      if (game.isScorm === 2) {
-        root.insertAdjacentHTML("beforeend", shared.scorm.addButtonScoreNew(game) ?? "");
+      if (game.isScorm !== 0) {
+        const html = shared.scorm.addButtonScoreNew({ ...game, textButtonScorm: escapeHtml(game.textButtonScorm) });
+        root.insertAdjacentHTML("beforeend", html ?? "");
         root.querySelector(".Games-SendScore")?.addEventListener("click", () => shared.scorm.sendScoreNew(false, game));
       }
       if (game.evaluation)
@@ -368,7 +375,7 @@ ${data.questions.map((question) => renderChoice(question, choiceTexts(data), act
 `)}
 </div>
 ${each ? "" : button(CHECK, "check")}
-<p class="exe-activity-score" role="status"></p>`;
+<p class="exe-activity-score" role="status" tabindex="-1"></p>`;
   }
   function shuffled(items, random = Math.random) {
     const result = [...items];
@@ -426,10 +433,12 @@ ${each ? "" : button(CHECK, "check")}
         checkOne.hidden = false;
         checkOne.addEventListener("click", () => {
           if (!check(question))
-            return question.inputs[0].focus();
+            return question.focusAnswer();
           showScore();
           if (retry && !retry.hidden)
             retry.focus();
+          else
+            question.focusResult();
         });
       }
       retry?.addEventListener("click", () => {
@@ -441,7 +450,7 @@ ${each ? "" : button(CHECK, "check")}
         if (checkAll)
           checkAll.hidden = false;
         showScore();
-        question.element.querySelector("input")?.focus();
+        question.focusAnswer();
       });
     }
     if (checkAll) {
@@ -450,9 +459,10 @@ ${each ? "" : button(CHECK, "check")}
         const pending = questions.filter((question) => !results.has(question)).filter((question) => !check(question));
         const [first] = pending;
         if (first)
-          return first.inputs[0].focus();
+          return first.focusAnswer();
         checkAll.hidden = true;
         showScore();
+        score.focus();
       });
     }
     if (data.behaviour.shuffleQuestions)

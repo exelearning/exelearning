@@ -145,8 +145,12 @@ export function renderSingleChoice<T>(form: EditionForm<T>, question: SingleChoi
         }),
         options,
         optionalFields(
-            _('Feedback (optional)'),
-            Boolean(question.feedbackRight || question.feedbackWrong || question.hint),
+            form,
+            {
+                path: `${path}.feedback`,
+                title: _('Feedback (optional)'),
+                open: Boolean(question.feedbackRight || question.feedbackWrong || question.hint),
+            },
             text('feedbackRight', _('Message shown when answer is correct')),
             text('feedbackWrong', _('Message shown when answer is wrong')),
             text('hint', _('Hint')),

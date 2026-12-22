@@ -222,7 +222,15 @@
       "aria-describedby": options.help ? `${id}-help` : undefined
     }, h("legend", { class: options.labelHidden ? "exe-kit-sr" : undefined }, options.label), helpText(form, options), ...choices, fieldError(form, options.path));
   }
-  var optionalFields = (title, open, ...fields) => h("details", { class: "exe-kit-optional", open }, h("summary", {}, icon("chevron"), title), h("div", {}, ...fields));
+  var optionalState = new WeakMap;
+  function optionalFields(form, options, ...fields) {
+    const opened = optionalState.get(form) ?? new Map;
+    optionalState.set(form, opened);
+    const open = opened.get(options.path) ?? options.open;
+    const element = h("details", { class: "exe-kit-optional", open }, h("summary", {}, icon("chevron"), options.title), h("div", {}, ...fields));
+    element.addEventListener("toggle", () => opened.set(options.path, element.open));
+    return element;
+  }
   var sectionIntro = (text) => h("p", { class: "exe-kit-intro" }, text);
 
   // src/shared/idevice/editor/form.ts
@@ -1042,7 +1050,11 @@
         multiline: true
       }),
       options,
-      optionalFields(_("Feedback (optional)"), Boolean(question.feedbackRight || question.feedbackWrong || question.hint), text("feedbackRight", _("Message shown when answer is correct")), text("feedbackWrong", _("Message shown when answer is wrong")), text("hint", _("Hint")))
+      optionalFields(form, {
+        path: `${path}.feedback`,
+        title: _("Feedback (optional)"),
+        open: Boolean(question.feedbackRight || question.feedbackWrong || question.hint)
+      }, text("feedbackRight", _("Message shown when answer is correct")), text("feedbackWrong", _("Message shown when answer is wrong")), text("hint", _("Hint")))
     ];
   }
 

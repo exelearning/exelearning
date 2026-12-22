@@ -78,6 +78,19 @@ describe('form-builder edition', () => {
         expect(query<HTMLDetailsElement>('details').open).toBe(true);
     });
 
+    it('keeps the feedback open while the author fills in the question', () => {
+        edition.init(host, {});
+        const feedback = () => query<HTMLDetailsElement>('details');
+        expect(feedback().open).toBe(false);
+        feedback().open = true;
+        feedback().dispatchEvent(new Event('toggle'));
+        const radio = query<HTMLInputElement>('input[type="radio"]');
+        radio.checked = true;
+        radio.dispatchEvent(new Event('change'));
+        expect(document.querySelector('.is-correct')).not.toBeNull();
+        expect(feedback().open).toBe(true);
+    });
+
     it('adds, removes and restores options', () => {
         edition.init(host, stored());
         expect(document.querySelectorAll('.exe-kit-option .is-danger')).toHaveLength(0);

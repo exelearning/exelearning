@@ -106,6 +106,8 @@ describe('form-builder runtime', () => {
         first.check().click();
         expect(first.result().className).toContain('is-right');
         expect(first.retry().hidden).toBe(true);
+        // Nothing to press after a right answer: the focus goes to the result instead of the top of the page.
+        expect(document.activeElement).toBe(first.result());
         expect(score(host)).toBe('');
 
         const second = card(host, 1);
@@ -128,6 +130,7 @@ describe('form-builder runtime', () => {
         all.click();
         expect(all.hidden).toBe(true);
         expect(score(host)).toBe('Score: 1 / 2');
+        expect(document.activeElement).toBe(query('.exe-activity-score', host));
         expect(host.querySelector('.exe-activity-retry')).toBeNull();
     });
 
@@ -169,6 +172,20 @@ describe('form-builder runtime', () => {
         expect(host.querySelectorAll('input')).toHaveLength(4);
         expect(shuffled([1, 2, 3], () => 0)).toEqual([2, 3, 1]);
     });
+
+    it('asks for an answer from the first option as it is seen, also when they are shuffled', () => {
+        const random = Math.random;
+        Math.random = () => 0;
+        const host = show(sample({ shuffleOptions: true }));
+        Math.random = random;
+        const first = card(host, 0);
+        expect(query<HTMLInputElement>('input', first.element).value).toBe('b');
+        first.check().click();
+        expect(document.activeElement).toBe(query('input', first.element));
+        query<HTMLButtonElement>('.exe-activity-check', card(host, 1).element).click();
+        expect(document.activeElement).toBe(query('input', card(host, 1).element));
+    });
+
     it('reports its score through the shared grading code', () => {
         const scores: [string, number, boolean][] = [];
         const record = (name: string) => (game: Game) => scores.push([name, game.scorerp, game.gameOver]);
