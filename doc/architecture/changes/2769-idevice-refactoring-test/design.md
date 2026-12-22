@@ -238,6 +238,20 @@ Usability study from the layout proposed in #2700 (review of 10 November 2026).
   SCORM scripts as `initGame` does. Without the shared code the activity still works and scores nothing.
 - Kept from the shared code: the manual save button opens an `alert()` for the learner.
 
+### D17. Every text the learner reads can be changed by the author
+
+- The interface goes in the language of the application (`_()`) and what the learner reads in that of the content
+  (`c_()`); they may differ. Each learner text is a `TextDefinition` (`editor/texts.ts`): key, label with `_()`,
+  default with `c_()`, both literal so that `make translations` finds them, and an optional help for placeholders.
+- Custom texts is built from that list, with a folded subgroup for the grading texts, so no text can be left out; a
+  spec compares the fields with the keys. This covers what eXe has not translated into the language of the content.
+- The defaults are stored when saving (`defaultTexts`), because the export cannot translate. The texts of the shared
+  grading code are part of the same list, including the three it reads in SCORM (`msgYouLastScore`, `msgSaveAuto`,
+  `msgPlaySeveralTimes`), which were missing and would have shown "undefined".
+- Sentences with values use placeholders and `format()`: `%s` in turn, or `%1`, `%2` when a language may change the
+  order (`Score: %1 / %2`, `Question %s`, `Deleted: %s`). Never join translated pieces. A saved result text without
+  placeholders is followed by the numbers, as before.
+
 ### D12. First version: what is left out
 
 - Not yet: rich text, and the feedback per option of D2. Instructions are plain text. Grading is in (D16), not yet

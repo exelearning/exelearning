@@ -1,3 +1,4 @@
+import { format } from '../format';
 import { button, h, hiddenText } from './dom';
 import { fieldError } from './fields';
 import { type EditionForm, REVEAL_EVENT } from './form';
@@ -7,8 +8,8 @@ export interface ItemListOptions<T, I extends { id: string }> {
     items: I[];
     /** Path of the list. The path of each item is `path.id`. */
     path: string;
-    /** What an item is called, e.g. "Question". */
-    noun: string;
+    /** Name of the item in that position, from 1, e.g. `n => format(_('Question %s'), n)`. */
+    itemName(position: number): string;
     addLabel: string;
     create(): I;
     duplicate(item: I): I;
@@ -29,7 +30,7 @@ const unfolded = new WeakMap<object, Set<string>>();
 export function itemList<T, I extends { id: string }>(form: EditionForm<T>, options: ItemListOptions<T, I>): Node[] {
     const { items } = options;
     const pathOf = (item: I) => `${options.path}.${item.id}`;
-    const nameOf = (position: number) => `${options.noun} ${position + 1}`;
+    const nameOf = (position: number) => options.itemName(position + 1);
     const visit = (item: I) => form.focus(options.firstField(pathOf(item)));
 
     // A single item is there to be filled in; several are first seen as a list.
@@ -49,7 +50,7 @@ export function itemList<T, I extends { id: string }>(form: EditionForm<T>, opti
         items.splice(to, 0, item);
         form.render();
         document.getElementById(`${form.fieldId(pathOf(item))}-title`)?.scrollIntoView({ block: 'nearest' });
-        form.announce(`${nameOf(to)} / ${items.length}`);
+        form.announce(format(_('%1 of %2'), nameOf(to), items.length));
     };
     const remove = (position: number) => {
         const [item] = items.splice(position, 1);
@@ -57,7 +58,7 @@ export function itemList<T, I extends { id: string }>(form: EditionForm<T>, opti
         const neighbour = items[Math.min(position, items.length - 1)];
         if (neighbour) document.getElementById(`${form.fieldId(pathOf(neighbour))}-title`)?.focus();
         else form.focus(options.path);
-        form.notify(`${_('Deleted')}: ${nameOf(position)}`, () => items.splice(position, 0, item));
+        form.notify(format(_('Deleted: %s'), nameOf(position)), () => items.splice(position, 0, item));
     };
 
     const foldAll = button({
@@ -153,7 +154,7 @@ export function itemList<T, I extends { id: string }>(form: EditionForm<T>, opti
         const action = (suffix: string, label: string, name: IconName, onClick: () => void, unavailable = false) =>
             button({
                 id: `${id}-${suffix}`,
-                label: `${label}: ${nameOf(position)}`,
+                label: format(label, nameOf(position)),
                 icon: name,
                 kind: 'icon',
                 danger: suffix === 'delete',
@@ -191,16 +192,16 @@ export function itemList<T, I extends { id: string }>(form: EditionForm<T>, opti
                 { class: 'exe-kit-item-head' },
                 handle,
                 h('h3', {}, toggle),
-                action('up', _('Move up'), 'arrowUp', () => move(position, position - 1), position === 0),
+                action('up', _('Move up: %s'), 'arrowUp', () => move(position, position - 1), position === 0),
                 action(
                     'down',
-                    _('Move down'),
+                    _('Move down: %s'),
                     'arrowDown',
                     () => move(position, position + 1),
                     position === items.length - 1,
                 ),
-                action('copy', _('Duplicate'), 'duplicate', () => insert(position + 1, options.duplicate(item))),
-                action('delete', _('Delete'), 'delete', () => remove(position)),
+                action('copy', _('Duplicate: %s'), 'duplicate', () => insert(position + 1, options.duplicate(item))),
+                action('delete', _('Delete: %s'), 'delete', () => remove(position)),
             ),
             body,
         );

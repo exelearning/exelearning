@@ -1,25 +1,46 @@
 import { type ClassicEdition, createEdition } from '../../shared/idevice/editor/bridge';
-import { checkboxField, sectionIntro, selectField, textField } from '../../shared/idevice/editor/fields';
-import type { EditionForm, Section } from '../../shared/idevice/editor/form';
-import { completeGrading, gradingSection, gradingTexts } from '../../shared/idevice/editor/grading';
+import { checkboxField, selectField, textField } from '../../shared/idevice/editor/fields';
+import type { Section } from '../../shared/idevice/editor/form';
+import { completeGrading, gradingSection, gradingTextDefinitions } from '../../shared/idevice/editor/grading';
 import { group } from '../../shared/idevice/editor/group';
 import { itemList } from '../../shared/idevice/editor/itemList';
+import { customTextsGroup, defaultTexts, type TextDefinition } from '../../shared/idevice/editor/texts';
 import { newId } from '../../shared/idevice/data';
+import { format } from '../../shared/idevice/format';
 import { createSingleChoice, type SingleChoiceQuestion } from '../../shared/idevice/questions/single-choice/data';
 import { renderSingleChoice, validateSingleChoice } from '../../shared/idevice/questions/single-choice/editor';
-import { type FormBuilderData, formBuilderData, type TextKey, type Texts } from './data';
+import { type FormBuilderData, formBuilderData, type TextKey } from './data';
 
 type FormBuilderSection = Section<FormBuilderData>;
 
-const defaultTexts = (): Texts => ({
-    check: c_('Check'),
-    right: c_('Correct'),
-    wrong: c_('Incorrect'),
-    retry: c_('Try again'),
-    hint: c_('Hint'),
-    choose: c_('Select an answer.'),
-    score: c_('Score'),
+/** Texts of the activity the learner reads. Each one can be changed in Custom texts. */
+const activityTexts = (): TextDefinition<TextKey>[] => [
+    { key: 'check', label: _('Button to check the answer'), default: c_('Check') },
+    { key: 'right', label: _('Correct answer'), default: c_('Correct') },
+    { key: 'wrong', label: _('Wrong answer'), default: c_('Incorrect') },
+    { key: 'retry', label: _('Button to try again'), default: c_('Try again') },
+    { key: 'hint', label: _('Hint'), default: c_('Hint') },
+    { key: 'choose', label: _('No answer selected'), default: c_('Select an answer.') },
+    {
+        key: 'score',
+        label: _('Result at the end'),
+        default: c_('Score: %1 / %2'),
+        help: _('%1 is replaced by the right answers and %2 by the number of questions.'),
+    },
+];
+
+/** The type of activity in the progress report. */
+const activityName = (): string => c_('Form builder');
+
+const textGroups = () => ({
+    activity: activityTexts(),
+    grading: { id: 'grading', title: _('Grading'), definitions: gradingTextDefinitions(activityName()) },
 });
+
+const allTexts = (): TextDefinition<TextKey>[] => {
+    const { activity, grading } = textGroups();
+    return [...activity, ...grading.definitions];
+};
 
 const instructions = (): FormBuilderSection => ({
     id: 'instructions',
@@ -50,7 +71,7 @@ const questions = (): FormBuilderSection => ({
         itemList(form, {
             items: form.data.questions,
             path: 'questions',
-            noun: _('Question'),
+            itemName: position => format(_('Question %s'), position),
             addLabel: _('Add question'),
             create: createSingleChoice,
             duplicate: duplicateQuestion,
@@ -63,37 +84,11 @@ const questions = (): FormBuilderSection => ({
             ? data.questions.flatMap((question, position) =>
                   validateSingleChoice(question, `questions.${question.id}`).map(issue => ({
                       ...issue,
-                      where: `${_('Question')} ${position + 1}`,
+                      where: format(_('Question %s'), position + 1),
                   })),
               )
             : [{ path: 'questions', message: _('Add at least one question.') }],
 });
-
-/** Texts of the activity the author may change. Seldom used, so the group starts folded. */
-const customTexts = (form: EditionForm<FormBuilderData>): HTMLElement => {
-    const defaults = defaultTexts();
-    const labels: [TextKey, string][] = [
-        ['check', _('Button to check the answer')],
-        ['right', _('Correct answer')],
-        ['wrong', _('Wrong answer')],
-        ['retry', _('Button to try again')],
-        ['hint', _('Hint')],
-    ];
-    return group(
-        form,
-        { id: 'texts', title: _('Custom texts'), open: false },
-        sectionIntro(_('Leave a text empty to use the one shown in grey.')),
-        ...labels.map(([key, label]) =>
-            textField(form, {
-                target: form.data.texts,
-                key,
-                path: `texts.${key}`,
-                label,
-                placeholder: defaults[key],
-            }),
-        ),
-    );
-};
 
 /**
  * Settings: the common groups first, in the same order in every iDevice, then those of the iDevice, then what is
@@ -141,7 +136,7 @@ const settings = (): FormBuilderSection => ({
                     label: _('Let learners try again after a wrong answer'),
                 }),
             ),
-            customTexts(form),
+            customTextsGroup(form, form.data.texts, textGroups().activity, textGroups().grading),
         ];
     },
 });
@@ -153,7 +148,6 @@ export const formBuilderEdition = (): ClassicEdition =>
         sections: () => [questions(), instructions(), settings(), gradingSection()],
         beforeSave: data => ({
             ...completeGrading(data),
-            defaultTexts: defaultTexts(),
-            gradingTexts: gradingTexts(c_('Form builder')),
+            defaultTexts: defaultTexts(allTexts()),
         }),
     });

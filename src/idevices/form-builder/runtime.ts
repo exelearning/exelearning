@@ -2,6 +2,8 @@ import { ChoiceQuestion, renderChoice } from '../../shared/idevice/questions/sin
 import { type ClassicRuntime, createRuntime } from '../../shared/idevice/runtime/bridge';
 import { ActivityGrading, type GradingPage } from '../../shared/idevice/runtime/grading';
 import { escapeHtml, paragraphs } from '../../shared/idevice/runtime/html';
+import { format } from '../../shared/idevice/format';
+import { gradingMessages } from '../../shared/idevice/grading';
 import { type FormBuilderData, formBuilderData, textFor } from './data';
 
 const CHECK = 'exe-activity-check';
@@ -13,6 +15,10 @@ const choiceTexts = (data: FormBuilderData) => ({
     hint: textFor(data, 'hint'),
     choose: textFor(data, 'choose'),
 });
+
+/** The result at the end. A text without `%1`, as saved before it had one, is followed by the numbers. */
+const scoreText = (template: string, right: number, total: number): string =>
+    template.includes('%') ? format(template, right, total) : `${template}: ${right} / ${total}`;
 
 function render(data: FormBuilderData): string {
     // The buttons only work with JavaScript, so they stay hidden until the activity starts. Checking is the main action.
@@ -53,7 +59,7 @@ function mount(root: HTMLElement, data: FormBuilderData, instanceId: string, pag
     const grading = ActivityGrading.create({
         root,
         data,
-        texts: data.gradingTexts,
+        texts: gradingMessages(data),
         ideviceName: 'form-builder',
         total: questions.length,
         instanceId,
@@ -64,7 +70,7 @@ function mount(root: HTMLElement, data: FormBuilderData, instanceId: string, pag
     const showScore = () => {
         const right = [...results.values()].filter(result => result === 'right').length;
         const finished = results.size === questions.length;
-        score.textContent = finished ? `${textFor(data, 'score')}: ${right} / ${questions.length}` : '';
+        score.textContent = finished ? scoreText(textFor(data, 'score'), right, questions.length) : '';
         grading?.update(right, finished);
     };
     const checkAll = root.querySelector<HTMLButtonElement>(`:scope > .${CHECK}`);

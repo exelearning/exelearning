@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import {
     createGrading,
+    GRADING_TEXT_KEYS,
+    gradingMessages,
     isGraded,
     normalizePassScore,
     normalizeWeight,
     parseGrading,
-    parseGradingTexts,
 } from './grading';
 
 describe('grading data', () => {
@@ -53,8 +54,18 @@ describe('grading data', () => {
 
     it('turns anything unknown into the data of a new iDevice', () => {
         expect(parseGrading({ isScorm: 7, passScoreMode: 'other', weighted: null })).toEqual(createGrading());
-        expect(parseGradingTexts(null).msgYouScore).toBe('');
-        expect(parseGradingTexts({ msgYouScore: 'Score', other: 'x' })).toMatchObject({ msgYouScore: 'Score' });
+    });
+
+    it('gives the shared code every text, from the author or the default one', () => {
+        const defaults = Object.fromEntries(GRADING_TEXT_KEYS.map(key => [key, `default ${key}`]));
+        const texts = Object.fromEntries(GRADING_TEXT_KEYS.map(key => [key, '']));
+        const messages = gradingMessages({
+            texts: { ...texts, msgYouScore: ' Mark ' },
+            defaultTexts: defaults,
+        } as never);
+        expect(Object.keys(messages)).toEqual([...GRADING_TEXT_KEYS]);
+        expect(messages.msgYouScore).toBe('Mark');
+        expect(messages.msgPassScore).toBe('default msgPassScore');
     });
 
     it('is graded when the score is saved or reported', () => {

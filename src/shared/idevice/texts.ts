@@ -1,0 +1,28 @@
+/**
+ * Texts the learner reads, shared by the edition and the export.
+ *
+ * Each one is stored twice: what the author wrote in Custom texts (`texts`, empty means the default) and the default
+ * in the language of the content (`defaultTexts`), filled in when the iDevice is saved, because the exported page
+ * cannot translate. The edition interface goes in the language of the application (`_()`); these texts go in the
+ * language of the content (`c_()`), which may be another.
+ */
+import { asString, isRecord } from './data';
+
+export type TextValues<K extends string> = Record<K, string>;
+
+export interface TextData<K extends string> {
+    /** What the author wrote. Empty means the default text. */
+    texts: TextValues<K>;
+    /** Default texts in the language of the content. */
+    defaultTexts: TextValues<K>;
+}
+
+/** One string for each key: missing or wrong values are empty. */
+export function parseTextValues<K extends string>(keys: readonly K[], raw: unknown): TextValues<K> {
+    const source = isRecord(raw) ? raw : {};
+    return Object.fromEntries(keys.map(key => [key, asString(source[key])])) as TextValues<K>;
+}
+
+/** Text the learner reads: the one of the author or, if empty, the default one. */
+export const textOf = <K extends string>(data: TextData<K>, key: K): string =>
+    data.texts[key]?.trim() || data.defaultTexts[key] || key;

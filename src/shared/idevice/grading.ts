@@ -4,7 +4,8 @@
  * The keys are the ones every scoring iDevice already stores and that the shared code of the export
  * (`$exeDevices.iDevice.gamification`, `$exe.passScore`) reads, so that an iDevice moved to the kit keeps its data.
  */
-import { asBoolean, asOneOf, asString, isRecord } from './data';
+import { asBoolean, asOneOf, asString } from './data';
+import { type TextData, textOf } from './texts';
 
 /** 0: the score is not saved. 1: it is saved by itself. 2: the learner saves it with a button. */
 export type ScoreMode = 0 | 1 | 2;
@@ -25,19 +26,22 @@ export interface GradingData {
     passScoreCustom: number;
 }
 
+/** Every text the shared code of the export reads from `msgs`. A missing one would be shown as "undefined". */
 export const GRADING_TEXT_KEYS = [
+    'msgTypeGame',
     'msgYouScore',
     'msgScore',
     'msgWeight',
-    'msgEndGameScore',
-    'msgOnlySaveScore',
+    'msgYouLastScore',
+    'msgSaveAuto',
+    'msgPlaySeveralTimes',
     'msgSeveralScore',
+    'msgEndGameScore',
     'msgScoreScorm',
     'msgUncompletedActivity',
     'msgSuccessfulActivity',
     'msgUnsuccessfulActivity',
     'msgPassScore',
-    'msgTypeGame',
 ] as const;
 export type GradingTextKey = (typeof GRADING_TEXT_KEYS)[number];
 /** Texts of the shared code, in the language of the content. */
@@ -88,10 +92,9 @@ export function parseGrading(raw: Record<string, unknown>): GradingData {
     };
 }
 
-export function parseGradingTexts(raw: unknown): GradingTexts {
-    const source = isRecord(raw) ? raw : {};
-    return Object.fromEntries(GRADING_TEXT_KEYS.map(key => [key, asString(source[key])])) as GradingTexts;
-}
+/** The texts the shared code needs, each one the author's or the default. */
+export const gradingMessages = (data: TextData<GradingTextKey>): GradingTexts =>
+    Object.fromEntries(GRADING_TEXT_KEYS.map(key => [key, textOf(data, key)])) as GradingTexts;
 
 /** Whether anything judges the score: the LMS or the progress report. */
 export const isGraded = (data: GradingData): boolean => data.isScorm > 0 || data.evaluation;

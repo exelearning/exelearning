@@ -111,20 +111,29 @@ ${actions}
     };
   }
 
+  // src/shared/idevice/texts.ts
+  function parseTextValues(keys, raw) {
+    const source = isRecord(raw) ? raw : {};
+    return Object.fromEntries(keys.map((key) => [key, asString(source[key])]));
+  }
+  var textOf = (data, key) => data.texts[key]?.trim() || data.defaultTexts[key] || key;
+
   // src/shared/idevice/grading.ts
   var GRADING_TEXT_KEYS = [
+    "msgTypeGame",
     "msgYouScore",
     "msgScore",
     "msgWeight",
-    "msgEndGameScore",
-    "msgOnlySaveScore",
+    "msgYouLastScore",
+    "msgSaveAuto",
+    "msgPlaySeveralTimes",
     "msgSeveralScore",
+    "msgEndGameScore",
     "msgScoreScorm",
     "msgUncompletedActivity",
     "msgSuccessfulActivity",
     "msgUnsuccessfulActivity",
-    "msgPassScore",
-    "msgTypeGame"
+    "msgPassScore"
   ];
   var DEFAULT_PASS_SCORE = 5;
   var asNumber = (value) => typeof value === "number" ? value : Number.parseFloat(String(value));
@@ -163,10 +172,7 @@ ${actions}
       passScoreCustom: normalizePassScore(raw.passScoreCustom)
     };
   }
-  function parseGradingTexts(raw) {
-    const source = isRecord(raw) ? raw : {};
-    return Object.fromEntries(GRADING_TEXT_KEYS.map((key) => [key, asString(source[key])]));
-  }
+  var gradingMessages = (data) => Object.fromEntries(GRADING_TEXT_KEYS.map((key) => [key, textOf(data, key)]));
   var isGraded = (data) => data.isScorm > 0 || data.evaluation;
 
   // src/shared/idevice/runtime/grading.ts
@@ -267,6 +273,15 @@ ${actions}
     }
   }
 
+  // src/shared/idevice/format.ts
+  function format(template, ...values) {
+    let next = 0;
+    return template.replace(/%(\d|s)/g, (match, which) => {
+      const position = which === "s" ? next++ : Number(which) - 1;
+      return position >= 0 && position < values.length ? String(values[position]) : match;
+    });
+  }
+
   // src/shared/idevice/questions/single-choice/data.ts
   var MIN_OPTIONS = 2;
   var createOption = () => ({ id: newId(), text: "" });
@@ -299,11 +314,9 @@ ${actions}
   }
 
   // src/idevices/form-builder/data.ts
-  var TEXT_KEYS = ["check", "right", "wrong", "retry", "hint", "choose", "score"];
-  var parseTexts = (raw) => {
-    const source = isRecord(raw) ? raw : {};
-    return Object.fromEntries(TEXT_KEYS.map((key) => [key, asString(source[key])]));
-  };
+  var ACTIVITY_TEXT_KEYS = ["check", "right", "wrong", "retry", "hint", "choose", "score"];
+  var TEXT_KEYS = [...ACTIVITY_TEXT_KEYS, ...GRADING_TEXT_KEYS];
+  var parseTexts = (raw) => parseTextValues(TEXT_KEYS, raw);
   var formBuilderData = {
     version: 1,
     create: () => ({
@@ -313,8 +326,7 @@ ${actions}
       behaviour: { feedback: "each", retry: true, shuffleQuestions: false, shuffleOptions: false },
       texts: parseTexts(null),
       defaultTexts: parseTexts(null),
-      ...createGrading(),
-      gradingTexts: parseGradingTexts(null)
+      ...createGrading()
     }),
     parse(raw) {
       const behaviour = isRecord(raw.behaviour) ? raw.behaviour : {};
@@ -330,24 +342,23 @@ ${actions}
         },
         texts: parseTexts(raw.texts),
         defaultTexts: parseTexts(raw.defaultTexts),
-        ...parseGrading(raw),
-        gradingTexts: parseGradingTexts(raw.gradingTexts)
+        ...parseGrading(raw)
       };
     }
   };
-  var textFor = (data, key) => data.texts[key].trim() || data.defaultTexts[key] || key;
 
   // src/idevices/form-builder/runtime.ts
   var CHECK = "exe-activity-check";
   var RETRY = "exe-activity-retry";
   var choiceTexts = (data) => ({
-    right: textFor(data, "right"),
-    wrong: textFor(data, "wrong"),
-    hint: textFor(data, "hint"),
-    choose: textFor(data, "choose")
+    right: textOf(data, "right"),
+    wrong: textOf(data, "wrong"),
+    hint: textOf(data, "hint"),
+    choose: textOf(data, "choose")
   });
+  var scoreText = (template, right, total) => template.includes("%") ? format(template, right, total) : `${template}: ${right} / ${total}`;
   function render(data) {
-    const button = (className, key) => `<button type="button" class="exe-activity-button ${key === "check" ? "is-primary" : "is-secondary"} ${className}" hidden>${escapeHtml(textFor(data, key))}</button>`;
+    const button = (className, key) => `<button type="button" class="exe-activity-button ${key === "check" ? "is-primary" : "is-secondary"} ${className}" hidden>${escapeHtml(textOf(data, key))}</button>`;
     const each = data.behaviour.feedback === "each";
     const actions = `${each ? button(CHECK, "check") : ""}${data.behaviour.retry ? button(RETRY, "retry") : ""}`;
     const instructions = paragraphs(data.instructions);
@@ -379,7 +390,7 @@ ${each ? "" : button(CHECK, "check")}
     const grading = ActivityGrading.create({
       root,
       data,
-      texts: data.gradingTexts,
+      texts: gradingMessages(data),
       ideviceName: "form-builder",
       total: questions.length,
       instanceId,
@@ -389,7 +400,7 @@ ${each ? "" : button(CHECK, "check")}
     const showScore = () => {
       const right = [...results.values()].filter((result) => result === "right").length;
       const finished = results.size === questions.length;
-      score.textContent = finished ? `${textFor(data, "score")}: ${right} / ${questions.length}` : "";
+      score.textContent = finished ? scoreText(textOf(data, "score"), right, questions.length) : "";
       grading?.update(right, finished);
     };
     const checkAll = root.querySelector(`:scope > .${CHECK}`);

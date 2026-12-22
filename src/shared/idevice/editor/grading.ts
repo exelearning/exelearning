@@ -1,7 +1,8 @@
 import type { Issue } from '../contract';
+import { format } from '../format';
 import {
     type GradingData,
-    type GradingTexts,
+    type GradingTextKey,
     normalizePassScore,
     normalizeWeight,
     REPORT_ID_MIN_LENGTH,
@@ -9,6 +10,7 @@ import {
 import { checkboxField, numberField, radioField, textField } from './fields';
 import type { Section } from './form';
 import { group } from './group';
+import type { TextDefinition } from './texts';
 
 /** What the kit reads of the workarea. Both are optional: the form also works without them, as in its tests. */
 interface Workarea {
@@ -25,6 +27,9 @@ export function projectPassScore(): number {
     const value = workarea().$exeDevicesEdition?.iDevice?.gamification?.passScore?.getGlobalValue?.();
     return normalizePassScore(value);
 }
+
+/** A number as the interface writes it, e.g. 7,5 in Spanish. */
+const localNumber = (value: number): string => value.toLocaleString(document.documentElement.lang || undefined);
 
 const projectId = (): string => workarea().eXeLearning?.app?.project?.odeId ?? '';
 
@@ -68,7 +73,7 @@ export function gradingSection<T extends GradingData>(): Section<T> {
                             key: 'textButtonScorm',
                             path: 'textButtonScorm',
                             label: _('Button text'),
-                            placeholder: _('Save score'),
+                            placeholder: c_('Save score'),
                         }),
                     saved &&
                         numberField(form, {
@@ -123,7 +128,7 @@ export function gradingSection<T extends GradingData>(): Section<T> {
                         options: [
                             {
                                 value: 'global',
-                                label: `${_('Global value')} (${projectPassScore()})`,
+                                label: format(_('Global value (%s)'), localNumber(projectPassScore())),
                                 help: _(
                                     'Global value: the activity uses the mark set in the project properties. If you change it there, this activity follows.',
                                 ),
@@ -158,20 +163,65 @@ export function gradingSection<T extends GradingData>(): Section<T> {
 export const completeGrading = <T extends GradingData>(data: T): T => ({
     ...data,
     textButtonScorm: data.textButtonScorm.trim() || c_('Save score'),
+    // The identifier names the report in the browser of the learner: "report " and "report" would be two reports.
+    evaluationID: data.evaluationID.trim(),
 });
 
-/** Texts of the shared code of the export, in the language of the content. */
-export const gradingTexts = (activityName: string): GradingTexts => ({
-    msgYouScore: c_('Your score'),
-    msgScore: c_('Score'),
-    msgWeight: c_('Weight'),
-    msgEndGameScore: c_('Please start the game before saving your score.'),
-    msgOnlySaveScore: c_('You can only save the score once!'),
-    msgSeveralScore: c_('You can save the score as many times as you want'),
-    msgScoreScorm: c_("The score can't be saved because this page is not part of a SCORM package."),
-    msgUncompletedActivity: c_('Incomplete activity'),
-    msgSuccessfulActivity: c_('Activity: Passed. Score: %s'),
-    msgUnsuccessfulActivity: c_('Activity: Not passed. Score: %s'),
-    msgPassScore: c_('Minimum score needed to pass this activity: %s'),
-    msgTypeGame: activityName,
-});
+/**
+ * Texts of the shared code of the export, for Custom texts. `activityName` is the type of activity in the progress
+ * report, written by the iDevice with `c_()`.
+ */
+export const gradingTextDefinitions = (activityName: string): TextDefinition<GradingTextKey>[] => {
+    const score = _('%s is replaced by the score.');
+    return [
+        { key: 'msgTypeGame', label: _('Type of activity'), default: activityName },
+        { key: 'msgYouScore', label: _('Your score'), default: c_('Your score') },
+        { key: 'msgScore', label: _('Score'), default: c_('Score') },
+        { key: 'msgWeight', label: _('Weight'), default: c_('Weight') },
+        { key: 'msgYouLastScore', label: _('The last score saved is'), default: c_('The last score saved is') },
+        {
+            key: 'msgSaveAuto',
+            label: _('Your score will be automatically saved after each question.'),
+            default: c_('Your score will be automatically saved after each question.'),
+        },
+        {
+            key: 'msgPlaySeveralTimes',
+            label: _('You can do this activity as many times as you want'),
+            default: c_('You can do this activity as many times as you want'),
+        },
+        {
+            key: 'msgSeveralScore',
+            label: _('You can save the score as many times as you want'),
+            default: c_('You can save the score as many times as you want'),
+        },
+        {
+            key: 'msgEndGameScore',
+            label: _('Please start the game before saving your score.'),
+            default: c_('Please start the game before saving your score.'),
+        },
+        {
+            key: 'msgScoreScorm',
+            label: _("The score can't be saved because this page is not part of a SCORM package."),
+            default: c_("The score can't be saved because this page is not part of a SCORM package."),
+        },
+        { key: 'msgUncompletedActivity', label: _('Incomplete activity'), default: c_('Incomplete activity') },
+        {
+            key: 'msgSuccessfulActivity',
+            label: _('Activity: Passed. Score: %s'),
+            default: c_('Activity: Passed. Score: %s'),
+            help: score,
+        },
+        {
+            key: 'msgUnsuccessfulActivity',
+            label: _('Activity: Not passed. Score: %s'),
+            default: c_('Activity: Not passed. Score: %s'),
+            help: score,
+        },
+        {
+            key: 'msgPassScore',
+            label: _('Minimum score needed to pass this activity: %s'),
+            default: c_('Minimum score needed to pass this activity: %s'),
+            help: _('%s is replaced by the minimum score.'),
+        },
+    ];
+};

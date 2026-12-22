@@ -128,7 +128,9 @@ export class ActivityGrading {
         if (!isGraded(game)) return;
         if (game.isScorm === 2) {
             root.insertAdjacentHTML('beforeend', shared.scorm.addButtonScoreNew(game) ?? '');
-            root.querySelector('.Games-SendScore')?.addEventListener('click', () => shared.scorm.sendScoreNew(false, game));
+            root.querySelector('.Games-SendScore')?.addEventListener('click', () =>
+                shared.scorm.sendScoreNew(false, game),
+            );
         }
         if (game.evaluation) shared.report.updateEvaluationIcon(game, game.isInExe);
         if (game.isScorm === 0) return;

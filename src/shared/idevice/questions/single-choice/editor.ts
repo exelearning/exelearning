@@ -1,4 +1,5 @@
 import type { Issue } from '../../contract';
+import { format } from '../../format';
 import { button, h, hiddenText } from '../../editor/dom';
 import { bindText, fieldError, helpFor, optionalFields, requiredMark, textField } from '../../editor/fields';
 import type { EditionForm } from '../../editor/form';
@@ -15,7 +16,7 @@ export function validateSingleChoice(question: SingleChoiceQuestion, path: strin
         if (option.text.trim()) return;
         issues.push({
             path: `${path}.options.${option.id}`,
-            message: _('Option %s is empty.').replace('%s', letter(position)),
+            message: format(_('Option %s is empty.'), letter(position)),
         });
     });
     if (!question.options.some(option => option.id === question.correctOptionId)) {
@@ -32,7 +33,7 @@ export function renderSingleChoice<T>(form: EditionForm<T>, question: SingleChoi
         form.render();
         const neighbour = question.options[Math.min(position, question.options.length - 1)];
         form.focus(`${path}.options.${neighbour.id}`);
-        form.notify(`${_('Deleted')}: ${_('Option')} ${letter(position)}`, () =>
+        form.notify(format(_('Deleted: %s'), format(_('Option %s'), letter(position))), () =>
             question.options.splice(position, 0, removed),
         );
     };
@@ -41,7 +42,7 @@ export function renderSingleChoice<T>(form: EditionForm<T>, question: SingleChoi
         const optionPath = `${path}.options.${option.id}`;
         const id = form.fieldId(optionPath);
         const correct = option.id === question.correctOptionId;
-        const name = `${_('Option')} ${letter(position)}`;
+        const name = format(_('Option %s'), letter(position));
 
         const radio = h('input', {
             type: 'radio',
@@ -73,8 +74,8 @@ export function renderSingleChoice<T>(form: EditionForm<T>, question: SingleChoi
                 'label',
                 { class: 'exe-kit-option-pick' },
                 radio,
-                hiddenText(`${_('Correct answer')}: `),
-                letter(position),
+                hiddenText(format(_('Correct answer: %s'), letter(position))),
+                h('span', { 'aria-hidden': 'true' }, letter(position)),
             ),
             h(
                 'div',
@@ -86,7 +87,7 @@ export function renderSingleChoice<T>(form: EditionForm<T>, question: SingleChoi
             question.options.length > MIN_OPTIONS &&
                 button({
                     id: `${id}-delete`,
-                    label: `${_('Delete')}: ${name}`,
+                    label: format(_('Delete: %s'), name),
                     icon: 'delete',
                     kind: 'icon',
                     danger: true,

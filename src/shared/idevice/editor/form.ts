@@ -1,4 +1,5 @@
 import type { Issue } from '../contract';
+import { format } from '../format';
 import { button, h, hiddenText } from './dom';
 import { requiredMark } from './fields';
 import { icon } from './icons';
@@ -120,7 +121,7 @@ export class EditionForm<T> {
         this.summaryShown = true;
         this.notice.hidden = true;
         this.goTo(issues[0]);
-        this.announce(`${_('The iDevice has not been saved.')} ${_('Fields to fix:')} ${issues.length}`);
+        this.announce(format(_('The iDevice has not been saved. Fields to fix: %s'), issues.length));
         return false;
     }
 
@@ -203,7 +204,14 @@ export class EditionForm<T> {
             tab.querySelector('.exe-kit-count')?.remove();
             const count = issues.filter(issue => issue.section === id).length;
             if (count) {
-                tab.append(h('span', { class: 'exe-kit-count' }, hiddenText(`${_('Errors')}: `), String(count)));
+                tab.append(
+                    h(
+                        'span',
+                        { class: 'exe-kit-count' },
+                        hiddenText(format(_('Errors: %s'), count)),
+                        h('span', { 'aria-hidden': 'true' }, String(count)),
+                    ),
+                );
             }
         }
     }

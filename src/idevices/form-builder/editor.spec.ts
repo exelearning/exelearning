@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { buttonNamed, installDom, query, type } from '../../shared/idevice/testing/dom';
-import type { FormBuilderData } from './data';
+import { type FormBuilderData, TEXT_KEYS } from './data';
 import { formBuilderEdition } from './editor';
 
 const stored = () => ({
@@ -243,6 +243,7 @@ describe('form-builder edition', () => {
             ['Order', 'true'],
             ['Answers', 'true'],
             ['Custom texts', 'false'],
+            ['Grading', 'false'],
         ]);
         expect(document.querySelectorAll('.exe-kit-group-body:not([hidden]) input[type="checkbox"]')).toHaveLength(3);
 
@@ -251,6 +252,40 @@ describe('form-builder edition', () => {
         expect(check.placeholder).toBe('Check');
         type(check, 'Go');
         expect(save()).toMatchObject({ texts: { check: 'Go' } });
+    });
+
+    it('lets the author change every text the learner reads', () => {
+        edition.init(host, stored());
+        buttonNamed('Settings').click();
+        buttonNamed('Custom texts').click();
+        buttonNamed('Grading', document.querySelector<HTMLElement>('[data-kit-group="texts"]') ?? document).click();
+        const paths = [...document.querySelectorAll('[data-kit-group="texts"] [data-kit-path]')].map(field =>
+            field.getAttribute('data-kit-path'),
+        );
+        expect(paths).toEqual(TEXT_KEYS.map(key => `texts.${key}`));
+        const saved = save();
+        expect(Object.keys(saved.defaultTexts)).toEqual([...TEXT_KEYS]);
+        expect(saved.defaultTexts).toMatchObject({ score: 'Score: %1 / %2', msgTypeGame: 'Form builder' });
+    });
+
+    it('writes the interface in the language of the application and the texts of learners in that of the content', () => {
+        const globals = globalThis as unknown as Record<string, (text: string) => string>;
+        globals._ = text => `[ui] ${text}`;
+        globals.c_ = text => `[content] ${text}`;
+        edition.init(host, stored());
+        buttonNamed('[ui] Settings').click();
+        const texts = query('[data-kit-group="texts"]');
+        expect(texts.querySelector('.exe-kit-group-toggle')?.textContent).toBe('[ui] Custom texts');
+        expect(query<HTMLInputElement>('#exe-kit-texts-check').placeholder).toBe('[content] Check');
+        buttonNamed('[ui] Grading').click();
+        const scorm = query<HTMLInputElement>('#exe-kit-isScorm-2');
+        scorm.checked = true;
+        scorm.dispatchEvent(new Event('change'));
+        expect(query<HTMLInputElement>('#exe-kit-textButtonScorm').placeholder).toBe('[content] Save score');
+        expect(save()).toMatchObject({
+            textButtonScorm: '[content] Save score',
+            defaultTexts: { check: '[content] Check', msgYouScore: '[content] Your score' },
+        });
     });
 
     it('stores the grading where the shared code of the export reads it', () => {
@@ -262,7 +297,7 @@ describe('form-builder edition', () => {
             repeatActivity: true,
             evaluation: false,
             passScoreMode: 'global',
-            gradingTexts: { msgYouScore: 'Your score', msgTypeGame: 'Form builder' },
+            defaultTexts: { msgYouScore: 'Your score', msgTypeGame: 'Form builder' },
         });
 
         buttonNamed('Grading').click();

@@ -1,24 +1,23 @@
 import type { DataContract } from '../../shared/idevice/contract';
 import { asArray, asBoolean, asOneOf, asString, isRecord } from '../../shared/idevice/data';
-import {
-    createGrading,
-    type GradingData,
-    type GradingTexts,
-    parseGrading,
-    parseGradingTexts,
-} from '../../shared/idevice/grading';
+import { createGrading, GRADING_TEXT_KEYS, type GradingData, parseGrading } from '../../shared/idevice/grading';
 import {
     createSingleChoice,
     parseSingleChoice,
     type SingleChoiceQuestion,
 } from '../../shared/idevice/questions/single-choice/data';
 
-export const TEXT_KEYS = ['check', 'right', 'wrong', 'retry', 'hint', 'choose', 'score'] as const;
+import { parseTextValues, type TextData, type TextValues } from '../../shared/idevice/texts';
+
+/** Texts of the activity itself. */
+export const ACTIVITY_TEXT_KEYS = ['check', 'right', 'wrong', 'retry', 'hint', 'choose', 'score'] as const;
+/** Every text the learner reads: those of the activity and those of the shared grading code. */
+export const TEXT_KEYS = [...ACTIVITY_TEXT_KEYS, ...GRADING_TEXT_KEYS] as const;
 export type TextKey = (typeof TEXT_KEYS)[number];
-export type Texts = Record<TextKey, string>;
+export type Texts = TextValues<TextKey>;
 
 /** The grading keys sit at the top, where the shared code of the export looks for them. */
-export interface FormBuilderData extends GradingData {
+export interface FormBuilderData extends GradingData, TextData<TextKey> {
     version: 1;
     instructions: string;
     questions: SingleChoiceQuestion[];
@@ -29,18 +28,9 @@ export interface FormBuilderData extends GradingData {
         shuffleQuestions: boolean;
         shuffleOptions: boolean;
     };
-    /** What the author wrote. Empty means the default text. */
-    texts: Texts;
-    /** Default texts in the language of the content. The exported page cannot translate, so they are stored. */
-    defaultTexts: Texts;
-    /** Texts of the shared grading code, in the language of the content. */
-    gradingTexts: GradingTexts;
 }
 
-const parseTexts = (raw: unknown): Texts => {
-    const source = isRecord(raw) ? raw : {};
-    return Object.fromEntries(TEXT_KEYS.map(key => [key, asString(source[key])])) as Texts;
-};
+const parseTexts = (raw: unknown): Texts => parseTextValues(TEXT_KEYS, raw);
 
 export const formBuilderData: DataContract<FormBuilderData> = {
     version: 1,
@@ -53,7 +43,6 @@ export const formBuilderData: DataContract<FormBuilderData> = {
         texts: parseTexts(null),
         defaultTexts: parseTexts(null),
         ...createGrading(),
-        gradingTexts: parseGradingTexts(null),
     }),
 
     parse(raw) {
@@ -71,11 +60,8 @@ export const formBuilderData: DataContract<FormBuilderData> = {
             texts: parseTexts(raw.texts),
             defaultTexts: parseTexts(raw.defaultTexts),
             ...parseGrading(raw),
-            gradingTexts: parseGradingTexts(raw.gradingTexts),
         };
     },
 };
 
-/** Text the learner reads: the one of the author or, if empty, the default one. */
-export const textFor = (data: FormBuilderData, key: TextKey): string =>
-    data.texts[key].trim() || data.defaultTexts[key] || key;
+export { textOf as textFor } from '../../shared/idevice/texts';

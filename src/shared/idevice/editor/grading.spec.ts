@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { createGrading, type GradingData } from '../grading';
+import { createGrading, GRADING_TEXT_KEYS, type GradingData } from '../grading';
 import { buttonNamed, installDom, query, type } from '../testing/dom';
 import { EditionForm } from './form';
-import { completeGrading, gradingSection, gradingTexts, projectPassScore, validateGrading } from './grading';
+import { completeGrading, gradingSection, gradingTextDefinitions, projectPassScore, validateGrading } from './grading';
 
 const choose = (id: string) => {
     const radio = query<HTMLInputElement>(`#${id}`);
@@ -116,10 +116,16 @@ describe('grading helpers', () => {
         expect(completeGrading({ ...createGrading(), textButtonScorm: 'Send' }).textButtonScorm).toBe('Send');
     });
 
-    it('names the activity in the texts of the shared code', () => {
-        expect(gradingTexts('Quiz')).toMatchObject({
-            msgTypeGame: 'Quiz',
-            msgPassScore: expect.stringContaining('%s'),
-        });
+    it('stores the report identifier without spaces around it', () => {
+        expect(completeGrading({ ...createGrading(), evaluationID: ' report1 ' }).evaluationID).toBe('report1');
+    });
+
+    it('lets the author change every text of the shared code, the type of activity included', () => {
+        const definitions = gradingTextDefinitions('Quiz');
+        expect(definitions.map(definition => definition.key)).toEqual([...GRADING_TEXT_KEYS]);
+        expect(definitions[0]).toMatchObject({ key: 'msgTypeGame', default: 'Quiz' });
+        const passScore = definitions.find(definition => definition.key === 'msgPassScore');
+        expect(passScore?.default).toContain('%s');
+        expect(passScore?.help).toContain('%s');
     });
 });

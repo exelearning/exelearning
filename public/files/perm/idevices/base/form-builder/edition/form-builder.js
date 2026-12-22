@@ -17,6 +17,15 @@
     return contract.parse(raw);
   }
 
+  // src/shared/idevice/format.ts
+  function format(template, ...values) {
+    let next = 0;
+    return template.replace(/%(\d|s)/g, (match, which) => {
+      const position = which === "s" ? next++ : Number(which) - 1;
+      return position >= 0 && position < values.length ? String(values[position]) : match;
+    });
+  }
+
   // src/shared/idevice/editor/icons.ts
   var ICONS = {
     arrowUp: ["0 0 24 24", ["M12 19V5", "m5 12 7-7 7 7"]],
@@ -294,7 +303,7 @@
       this.summaryShown = true;
       this.notice.hidden = true;
       this.goTo(issues[0]);
-      this.announce(`${_("The iDevice has not been saved.")} ${_("Fields to fix:")} ${issues.length}`);
+      this.announce(format(_("The iDevice has not been saved. Fields to fix: %s"), issues.length));
       return false;
     }
     notify(text, undo) {
@@ -360,7 +369,7 @@
         tab.querySelector(".exe-kit-count")?.remove();
         const count = issues.filter((issue) => issue.section === id).length;
         if (count) {
-          tab.append(h("span", { class: "exe-kit-count" }, hiddenText(`${_("Errors")}: `), String(count)));
+          tab.append(h("span", { class: "exe-kit-count" }, hiddenText(format(_("Errors: %s"), count)), h("span", { "aria-hidden": "true" }, String(count))));
         }
       }
     }
@@ -467,20 +476,28 @@
     };
   }
 
+  // src/shared/idevice/texts.ts
+  function parseTextValues(keys, raw) {
+    const source = isRecord(raw) ? raw : {};
+    return Object.fromEntries(keys.map((key) => [key, asString(source[key])]));
+  }
+
   // src/shared/idevice/grading.ts
   var GRADING_TEXT_KEYS = [
+    "msgTypeGame",
     "msgYouScore",
     "msgScore",
     "msgWeight",
-    "msgEndGameScore",
-    "msgOnlySaveScore",
+    "msgYouLastScore",
+    "msgSaveAuto",
+    "msgPlaySeveralTimes",
     "msgSeveralScore",
+    "msgEndGameScore",
     "msgScoreScorm",
     "msgUncompletedActivity",
     "msgSuccessfulActivity",
     "msgUnsuccessfulActivity",
-    "msgPassScore",
-    "msgTypeGame"
+    "msgPassScore"
   ];
   var DEFAULT_PASS_SCORE = 5;
   var REPORT_ID_MIN_LENGTH = 5;
@@ -520,10 +537,6 @@
       passScoreCustom: normalizePassScore(raw.passScoreCustom)
     };
   }
-  function parseGradingTexts(raw) {
-    const source = isRecord(raw) ? raw : {};
-    return Object.fromEntries(GRADING_TEXT_KEYS.map((key) => [key, asString(source[key])]));
-  }
 
   // src/shared/idevice/editor/group.ts
   var state = new WeakMap;
@@ -554,6 +567,7 @@
     const value = workarea().$exeDevicesEdition?.iDevice?.gamification?.passScore?.getGlobalValue?.();
     return normalizePassScore(value);
   }
+  var localNumber = (value) => value.toLocaleString(document.documentElement.lang || undefined);
   var projectId = () => workarea().eXeLearning?.app?.project?.odeId ?? "";
   function validateGrading(data) {
     if (data.evaluation && data.evaluationID.trim().length < REPORT_ID_MIN_LENGTH) {
@@ -585,7 +599,7 @@
             key: "textButtonScorm",
             path: "textButtonScorm",
             label: _("Button text"),
-            placeholder: _("Save score")
+            placeholder: c_("Save score")
           }), saved && numberField(form, {
             target: data,
             key: "weighted",
@@ -624,7 +638,7 @@
             options: [
               {
                 value: "global",
-                label: `${_("Global value")} (${projectPassScore()})`,
+                label: format(_("Global value (%s)"), localNumber(projectPassScore())),
                 help: _("Global value: the activity uses the mark set in the project properties. If you change it there, this activity follows.")
               },
               {
@@ -651,29 +665,70 @@
   }
   var completeGrading = (data) => ({
     ...data,
-    textButtonScorm: data.textButtonScorm.trim() || c_("Save score")
+    textButtonScorm: data.textButtonScorm.trim() || c_("Save score"),
+    evaluationID: data.evaluationID.trim()
   });
-  var gradingTexts = (activityName) => ({
-    msgYouScore: c_("Your score"),
-    msgScore: c_("Score"),
-    msgWeight: c_("Weight"),
-    msgEndGameScore: c_("Please start the game before saving your score."),
-    msgOnlySaveScore: c_("You can only save the score once!"),
-    msgSeveralScore: c_("You can save the score as many times as you want"),
-    msgScoreScorm: c_("The score can't be saved because this page is not part of a SCORM package."),
-    msgUncompletedActivity: c_("Incomplete activity"),
-    msgSuccessfulActivity: c_("Activity: Passed. Score: %s"),
-    msgUnsuccessfulActivity: c_("Activity: Not passed. Score: %s"),
-    msgPassScore: c_("Minimum score needed to pass this activity: %s"),
-    msgTypeGame: activityName
-  });
+  var gradingTextDefinitions = (activityName) => {
+    const score = _("%s is replaced by the score.");
+    return [
+      { key: "msgTypeGame", label: _("Type of activity"), default: activityName },
+      { key: "msgYouScore", label: _("Your score"), default: c_("Your score") },
+      { key: "msgScore", label: _("Score"), default: c_("Score") },
+      { key: "msgWeight", label: _("Weight"), default: c_("Weight") },
+      { key: "msgYouLastScore", label: _("The last score saved is"), default: c_("The last score saved is") },
+      {
+        key: "msgSaveAuto",
+        label: _("Your score will be automatically saved after each question."),
+        default: c_("Your score will be automatically saved after each question.")
+      },
+      {
+        key: "msgPlaySeveralTimes",
+        label: _("You can do this activity as many times as you want"),
+        default: c_("You can do this activity as many times as you want")
+      },
+      {
+        key: "msgSeveralScore",
+        label: _("You can save the score as many times as you want"),
+        default: c_("You can save the score as many times as you want")
+      },
+      {
+        key: "msgEndGameScore",
+        label: _("Please start the game before saving your score."),
+        default: c_("Please start the game before saving your score.")
+      },
+      {
+        key: "msgScoreScorm",
+        label: _("The score can't be saved because this page is not part of a SCORM package."),
+        default: c_("The score can't be saved because this page is not part of a SCORM package.")
+      },
+      { key: "msgUncompletedActivity", label: _("Incomplete activity"), default: c_("Incomplete activity") },
+      {
+        key: "msgSuccessfulActivity",
+        label: _("Activity: Passed. Score: %s"),
+        default: c_("Activity: Passed. Score: %s"),
+        help: score
+      },
+      {
+        key: "msgUnsuccessfulActivity",
+        label: _("Activity: Not passed. Score: %s"),
+        default: c_("Activity: Not passed. Score: %s"),
+        help: score
+      },
+      {
+        key: "msgPassScore",
+        label: _("Minimum score needed to pass this activity: %s"),
+        default: c_("Minimum score needed to pass this activity: %s"),
+        help: _("%s is replaced by the minimum score.")
+      }
+    ];
+  };
 
   // src/shared/idevice/editor/itemList.ts
   var unfolded = new WeakMap;
   function itemList(form, options) {
     const { items } = options;
     const pathOf = (item) => `${options.path}.${item.id}`;
-    const nameOf = (position) => `${options.noun} ${position + 1}`;
+    const nameOf = (position) => options.itemName(position + 1);
     const visit = (item) => form.focus(options.firstField(pathOf(item)));
     const open = unfolded.get(items) ?? new Set(items.length === 1 ? [items[0].id] : []);
     unfolded.set(items, open);
@@ -691,7 +746,7 @@
       items.splice(to, 0, item);
       form.render();
       document.getElementById(`${form.fieldId(pathOf(item))}-title`)?.scrollIntoView({ block: "nearest" });
-      form.announce(`${nameOf(to)} / ${items.length}`);
+      form.announce(format(_("%1 of %2"), nameOf(to), items.length));
     };
     const remove = (position) => {
       const [item] = items.splice(position, 1);
@@ -701,7 +756,7 @@
         document.getElementById(`${form.fieldId(pathOf(neighbour))}-title`)?.focus();
       else
         form.focus(options.path);
-      form.notify(`${_("Deleted")}: ${nameOf(position)}`, () => items.splice(position, 0, item));
+      form.notify(format(_("Deleted: %s"), nameOf(position)), () => items.splice(position, 0, item));
     };
     const foldAll = button({
       id: `${form.fieldId(options.path)}-fold`,
@@ -793,7 +848,7 @@
       const unfoldedNow = isOpen(item);
       const action = (suffix, label, name, onClick, unavailable = false) => button({
         id: `${id}-${suffix}`,
-        label: `${label}: ${nameOf(position)}`,
+        label: format(label, nameOf(position)),
         icon: name,
         kind: "icon",
         danger: suffix === "delete",
@@ -811,7 +866,7 @@
       }, icon("chevron"), h("span", { class: "exe-kit-item-name" }, nameOf(position)), hiddenText(": "), summary);
       const body = h("div", { class: "exe-kit-item-body", id: `${id}-body`, "data-kit-reveal": true, hidden: !unfoldedNow }, ...options.renderItem(item, pathOf(item)));
       const handle = h("span", { class: "exe-kit-drag" }, icon("drag"));
-      const section = h("section", { class: `exe-kit-item${unfoldedNow ? " is-open" : ""}`, "aria-labelledby": `${id}-title` }, h("div", { class: "exe-kit-item-head" }, handle, h("h3", {}, toggle), action("up", _("Move up"), "arrowUp", () => move(position, position - 1), position === 0), action("down", _("Move down"), "arrowDown", () => move(position, position + 1), position === items.length - 1), action("copy", _("Duplicate"), "duplicate", () => insert(position + 1, options.duplicate(item))), action("delete", _("Delete"), "delete", () => remove(position))), body);
+      const section = h("section", { class: `exe-kit-item${unfoldedNow ? " is-open" : ""}`, "aria-labelledby": `${id}-title` }, h("div", { class: "exe-kit-item-head" }, handle, h("h3", {}, toggle), action("up", _("Move up: %s"), "arrowUp", () => move(position, position - 1), position === 0), action("down", _("Move down: %s"), "arrowDown", () => move(position, position + 1), position === items.length - 1), action("copy", _("Duplicate: %s"), "duplicate", () => insert(position + 1, options.duplicate(item))), action("delete", _("Delete: %s"), "delete", () => remove(position))), body);
       const setOpen = (value) => {
         if (value)
           open.add(item.id);
@@ -845,6 +900,20 @@
       ...items.map(renderItem),
       h("div", { class: "exe-kit-add" }, add, fieldError(form, options.path, true))
     ];
+  }
+
+  // src/shared/idevice/editor/texts.ts
+  var defaultTexts = (definitions) => Object.fromEntries(definitions.map((definition) => [definition.key, definition.default]));
+  function customTextsGroup(form, target, definitions, ...more) {
+    const fields = (items) => items.map((item) => textField(form, {
+      target,
+      key: item.key,
+      path: `texts.${item.key}`,
+      label: item.label,
+      help: item.help,
+      placeholder: item.default
+    }));
+    return group(form, { id: "texts", title: _("Custom texts"), open: false }, sectionIntro(_("Type your own texts or use the default ones:")), ...fields(definitions), ...more.map((item) => group(form, { id: `texts-${item.id}`, title: item.title, open: false }, ...fields(item.definitions))));
   }
 
   // src/shared/idevice/questions/single-choice/data.ts
@@ -889,7 +958,7 @@
         return;
       issues.push({
         path: `${path}.options.${option.id}`,
-        message: _("Option %s is empty.").replace("%s", letter(position))
+        message: format(_("Option %s is empty."), letter(position))
       });
     });
     if (!question.options.some((option) => option.id === question.correctOptionId)) {
@@ -904,13 +973,13 @@
       form.render();
       const neighbour = question.options[Math.min(position, question.options.length - 1)];
       form.focus(`${path}.options.${neighbour.id}`);
-      form.notify(`${_("Deleted")}: ${_("Option")} ${letter(position)}`, () => question.options.splice(position, 0, removed));
+      form.notify(format(_("Deleted: %s"), format(_("Option %s"), letter(position))), () => question.options.splice(position, 0, removed));
     };
     const renderOption = (option, position) => {
       const optionPath = `${path}.options.${option.id}`;
       const id = form.fieldId(optionPath);
       const correct = option.id === question.correctOptionId;
-      const name = `${_("Option")} ${letter(position)}`;
+      const name = format(_("Option %s"), letter(position));
       const radio = h("input", {
         type: "radio",
         class: "exe-kit-radio",
@@ -932,9 +1001,9 @@
         "aria-describedby": `${id}-error`
       });
       bindText(form, optionPath, text2, option, "text");
-      return h("div", { class: `exe-kit-option${correct ? " is-correct" : ""}` }, h("label", { class: "exe-kit-option-pick" }, radio, hiddenText(`${_("Correct answer")}: `), letter(position)), h("div", { class: "exe-kit-option-text" }, text2, correct && h("span", { class: "exe-kit-option-mark", "aria-hidden": "true" }, icon("check"), _("Correct"))), question.options.length > MIN_OPTIONS && button({
+      return h("div", { class: `exe-kit-option${correct ? " is-correct" : ""}` }, h("label", { class: "exe-kit-option-pick" }, radio, hiddenText(format(_("Correct answer: %s"), letter(position))), h("span", { "aria-hidden": "true" }, letter(position))), h("div", { class: "exe-kit-option-text" }, text2, correct && h("span", { class: "exe-kit-option-mark", "aria-hidden": "true" }, icon("check"), _("Correct"))), question.options.length > MIN_OPTIONS && button({
         id: `${id}-delete`,
-        label: `${_("Delete")}: ${name}`,
+        label: format(_("Delete: %s"), name),
         icon: "delete",
         kind: "icon",
         danger: true,
@@ -978,11 +1047,9 @@
   }
 
   // src/idevices/form-builder/data.ts
-  var TEXT_KEYS = ["check", "right", "wrong", "retry", "hint", "choose", "score"];
-  var parseTexts = (raw) => {
-    const source = isRecord(raw) ? raw : {};
-    return Object.fromEntries(TEXT_KEYS.map((key) => [key, asString(source[key])]));
-  };
+  var ACTIVITY_TEXT_KEYS = ["check", "right", "wrong", "retry", "hint", "choose", "score"];
+  var TEXT_KEYS = [...ACTIVITY_TEXT_KEYS, ...GRADING_TEXT_KEYS];
+  var parseTexts = (raw) => parseTextValues(TEXT_KEYS, raw);
   var formBuilderData = {
     version: 1,
     create: () => ({
@@ -992,8 +1059,7 @@
       behaviour: { feedback: "each", retry: true, shuffleQuestions: false, shuffleOptions: false },
       texts: parseTexts(null),
       defaultTexts: parseTexts(null),
-      ...createGrading(),
-      gradingTexts: parseGradingTexts(null)
+      ...createGrading()
     }),
     parse(raw) {
       const behaviour = isRecord(raw.behaviour) ? raw.behaviour : {};
@@ -1009,22 +1075,35 @@
         },
         texts: parseTexts(raw.texts),
         defaultTexts: parseTexts(raw.defaultTexts),
-        ...parseGrading(raw),
-        gradingTexts: parseGradingTexts(raw.gradingTexts)
+        ...parseGrading(raw)
       };
     }
   };
 
   // src/idevices/form-builder/editor.ts
-  var defaultTexts = () => ({
-    check: c_("Check"),
-    right: c_("Correct"),
-    wrong: c_("Incorrect"),
-    retry: c_("Try again"),
-    hint: c_("Hint"),
-    choose: c_("Select an answer."),
-    score: c_("Score")
+  var activityTexts = () => [
+    { key: "check", label: _("Button to check the answer"), default: c_("Check") },
+    { key: "right", label: _("Correct answer"), default: c_("Correct") },
+    { key: "wrong", label: _("Wrong answer"), default: c_("Incorrect") },
+    { key: "retry", label: _("Button to try again"), default: c_("Try again") },
+    { key: "hint", label: _("Hint"), default: c_("Hint") },
+    { key: "choose", label: _("No answer selected"), default: c_("Select an answer.") },
+    {
+      key: "score",
+      label: _("Result at the end"),
+      default: c_("Score: %1 / %2"),
+      help: _("%1 is replaced by the right answers and %2 by the number of questions.")
+    }
+  ];
+  var activityName = () => c_("Form builder");
+  var textGroups = () => ({
+    activity: activityTexts(),
+    grading: { id: "grading", title: _("Grading"), definitions: gradingTextDefinitions(activityName()) }
   });
+  var allTexts = () => {
+    const { activity, grading } = textGroups();
+    return [...activity, ...grading.definitions];
+  };
   var instructions = () => ({
     id: "instructions",
     title: _("Instructions"),
@@ -1050,7 +1129,7 @@
     render: (form) => itemList(form, {
       items: form.data.questions,
       path: "questions",
-      noun: _("Question"),
+      itemName: (position) => format(_("Question %s"), position),
       addLabel: _("Add question"),
       create: createSingleChoice,
       duplicate: duplicateQuestion,
@@ -1060,26 +1139,9 @@
     }),
     validate: (data) => data.questions.length ? data.questions.flatMap((question, position) => validateSingleChoice(question, `questions.${question.id}`).map((issue) => ({
       ...issue,
-      where: `${_("Question")} ${position + 1}`
+      where: format(_("Question %s"), position + 1)
     }))) : [{ path: "questions", message: _("Add at least one question.") }]
   });
-  var customTexts = (form) => {
-    const defaults = defaultTexts();
-    const labels = [
-      ["check", _("Button to check the answer")],
-      ["right", _("Correct answer")],
-      ["wrong", _("Wrong answer")],
-      ["retry", _("Button to try again")],
-      ["hint", _("Hint")]
-    ];
-    return group(form, { id: "texts", title: _("Custom texts"), open: false }, sectionIntro(_("Leave a text empty to use the one shown in grey.")), ...labels.map(([key, label]) => textField(form, {
-      target: form.data.texts,
-      key,
-      path: `texts.${key}`,
-      label,
-      placeholder: defaults[key]
-    })));
-  };
   var settings = () => ({
     id: "settings",
     title: _("Settings"),
@@ -1112,7 +1174,7 @@
           path: "behaviour.retry",
           label: _("Let learners try again after a wrong answer")
         })),
-        customTexts(form)
+        customTextsGroup(form, form.data.texts, textGroups().activity, textGroups().grading)
       ];
     }
   });
@@ -1121,8 +1183,7 @@
     sections: () => [questions(), instructions(), settings(), gradingSection()],
     beforeSave: (data) => ({
       ...completeGrading(data),
-      defaultTexts: defaultTexts(),
-      gradingTexts: gradingTexts(c_("Form builder"))
+      defaultTexts: defaultTexts(allTexts())
     })
   });
 

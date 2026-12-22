@@ -131,6 +131,15 @@ describe('form-builder runtime', () => {
         expect(host.querySelector('.exe-activity-retry')).toBeNull();
     });
 
+    it('puts the numbers where the text of the result says, in any order', () => {
+        const data = { ...sample({ feedback: 'end' }), texts: { score: '%2 questions, %1 right' } };
+        const host = show(data);
+        card(host, 0).answer('a');
+        card(host, 1).answer('b');
+        query<HTMLButtonElement>('.exe-activity-check', host).click();
+        expect(score(host)).toBe('2 questions, 1 right');
+    });
+
     it('brings the common button back when a question is tried again', () => {
         const host = show(sample({ feedback: 'end' }));
         const all = query<HTMLButtonElement>('.exe-activity > .exe-activity-check', host);

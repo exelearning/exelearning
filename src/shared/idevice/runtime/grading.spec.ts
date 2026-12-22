@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { createGrading, type GradingData, parseGradingTexts } from '../grading';
+import { createGrading, GRADING_TEXT_KEYS, type GradingData, type GradingTexts } from '../grading';
+
+const messages = (values: Partial<GradingTexts> = {}): GradingTexts => ({
+    ...(Object.fromEntries(GRADING_TEXT_KEYS.map(key => [key, key])) as GradingTexts),
+    ...values,
+});
 import { installDom } from '../testing/dom';
 import { ActivityGrading, type Game, type Gamification, type GradingPage } from './grading';
 
@@ -39,7 +44,7 @@ describe('activity grading', () => {
         const grading = ActivityGrading.create({
             root,
             data: { ...createGrading(), ...data },
-            texts: parseGradingTexts({ msgYouScore: 'Your score' }),
+            texts: messages({ msgYouScore: 'Your score' }),
             ideviceName: 'form-builder',
             total: 4,
             instanceId: 'node-1',
@@ -65,7 +70,7 @@ describe('activity grading', () => {
         const grading = ActivityGrading.create({
             root,
             data: createGrading(),
-            texts: parseGradingTexts(null),
+            texts: messages(),
             ideviceName: 'form-builder',
             total: 1,
             instanceId: 'x',
@@ -114,8 +119,9 @@ describe('activity grading', () => {
         grading.update(2, false);
         expect(names()).not.toContain('saveEvaluation');
         grading.update(4, true);
-        expect(calls.at(-1)?.[0]).toBe('saveEvaluation');
-        expect((calls.at(-1)?.[1] as Game).scorerp).toBe(10);
+        const [name, game] = calls.at(-1) ?? [];
+        expect(name).toBe('saveEvaluation');
+        expect((game as Game).scorerp).toBe(10);
     });
 
     it('opens the session with the LMS in a SCORM package', async () => {
@@ -171,7 +177,7 @@ describe('activity grading', () => {
         const grading = ActivityGrading.create({
             root,
             data: { ...createGrading(), isScorm: 1 },
-            texts: parseGradingTexts(null),
+            texts: messages(),
             ideviceName: 'form-builder',
             total: 0,
             instanceId: 'x',
