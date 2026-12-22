@@ -217,7 +217,8 @@ Usability study from the layout proposed in #2700 (review of 10 November 2026).
   was discarded while it would hide one thing only: two clicks, and a menu inside a tab list is not a standard
   accessible pattern. A button in Settings that opens the texts is the alternative, to be mentioned.
 - Settings and Grading use the same groups (`editor/group.ts`): a fieldset whose legend is a button with
-  `aria-expanded`, separated by thin lines, without boxes; the last one keeps its line, which closes the space. Common groups come first,
+  `aria-expanded`, separated by thin lines, without boxes; the last one keeps its line, which closes the space. The
+  line sits halfway: as much space under the last field of a group as over the title of the next one. Common groups come first,
   in the same order in every iDevice, then those of the iDevice. Groups of common use start open; only seldom used
   ones start folded. A folded group with an error shows the error mark, like a folded item.
 - The first text of every tab starts at the same distance from the tabs, and the selected tab keeps the weight of
@@ -253,6 +254,10 @@ Usability study from the layout proposed in #2700 (review of 10 November 2026).
   language of the content.
 - Fields go in a grid with as many columns as fit the form (`auto-fill`, 18rem minimum). A long label takes two lines
   instead of being cut; `subgrid` keeps the fields of a row level, with the help under the field.
+- Only in this tab, labels take the primary colour (5.9:1, AA): the default text inside each field is grey like the
+  labels elsewhere, and the colour tells what a field is from what the learner reads. The classic iDevices colour
+  them too, each in its own colour, some below AA. The folded group after the grid spans the whole width, so its
+  columns line up with those above, and has one line above it, on its legend.
 - The defaults are stored when saving (`defaultTexts`), because the export cannot translate. The texts of the shared
   grading code are part of the same list, including the three it reads in SCORM (`msgYouLastScore`, `msgSaveAuto`,
   `msgPlaySeveralTimes`), which were missing and would have shown "undefined".
