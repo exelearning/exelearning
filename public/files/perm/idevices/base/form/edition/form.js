@@ -1318,6 +1318,7 @@ var $exeDevice = {
                 $exeDevice.behaviourButtonAddOption(
                     `${$exeDevice.formPreviewId}_buttonAddOption`
                 );
+                $exeDevice.behaviourButtonRemoveOption('remove_option_1');
                 $exeDevice.behaviourButtonSaveQuestion('selection');
                 $exeDevice.behaviourButtonRemoveQuestion();
                 const questionTitleContainer =

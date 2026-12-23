@@ -777,6 +777,33 @@ describe('form iDevice edition', () => {
       });
     });
 
+    describe('behaviourButtonAddSelectionQuestion', () => {
+      it('lets the first option of a new question be removed before saving it', () => {
+        document.body.innerHTML = `
+          <div id="body">
+            <div><span id="menuToggle"></span><div><button id="addSelection"></button></div></div>
+            <ul id="formPreview"></ul>
+            <p id="msgNoQuestions"></p>
+          </div>`;
+        $exeDevice.ideviceBody = document.getElementById('body');
+        $exeDevice.saveInEditionQuestion = vi.fn();
+        $exeDevice.disableArrowUpDown = vi.fn();
+        $exeDevice.behaviourButtonAddSelectionQuestion('addSelection', 'beforeend');
+        document.getElementById('addSelection').click();
+        const body = $exeDevice.ideviceBody;
+        body.querySelector('#formPreview_buttonAddOption').click();
+        const texts = body.querySelectorAll('textarea.small-textarea');
+        texts[0].value = 'First';
+        texts[1].value = 'Second';
+
+        body.querySelector('#remove_option_1').click();
+
+        expect(body.querySelectorAll('input[id^=option_]')).toHaveLength(1);
+        expect(body.querySelector('#option_1').nextElementSibling.textContent.trim()).toBe('Option 1');
+        expect([...body.querySelectorAll('textarea.small-textarea')].map(t => t.value)).toEqual(['Second']);
+      });
+    });
+
     describe('setDataFromSelectionQuestion', () => {
       function buildSelectionForm() {
         document.body.innerHTML = `

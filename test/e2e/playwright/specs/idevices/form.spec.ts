@@ -427,6 +427,34 @@ test.describe('Form iDevice', () => {
             await workarea.save();
         });
 
+        test('should remove the first option of a new selection question', async ({
+            authenticatedPage,
+            createProject,
+        }) => {
+            const page = authenticatedPage;
+
+            await gotoWorkarea(page, await createProject(page, 'Form Remove First Option Test'));
+            await waitForAppReady(page);
+            await addFormIdeviceFromPanel(page);
+            await openQuestionsPanel(page);
+            await page.locator('#buttonAddSelectionQuestionBottom').click();
+            await fillQuestionEditor(page, 'Which one is a planet?');
+
+            const optionTexts = page.locator('#formPreviewTextareaContainer textarea.small-textarea');
+            await optionTexts.first().fill('Moon');
+            await page.locator('#formPreview_buttonAddOption').click();
+            await optionTexts.nth(1).fill('Mars');
+            await page.locator('#remove_option_1').click();
+
+            await expect(page.locator('#formPreviewTextareaContainer input[id^="option_"]')).toHaveCount(1);
+            await expect(optionTexts).toHaveCount(1);
+            await expect(optionTexts.first()).toHaveValue('Mars');
+            await page.locator('#saveQuestion').click();
+            const savedQuestion = page.locator('#formPreview .FormView_question').first();
+            await expect(savedQuestion).toContainText('Mars');
+            await expect(savedQuestion).not.toContainText('Moon');
+        });
+
         test('should add multiple questions of different types', async ({ authenticatedPage, createProject }) => {
             const page = authenticatedPage;
             const workarea = new WorkareaPage(page);
