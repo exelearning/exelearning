@@ -107,6 +107,49 @@ describe('form iDevice export', () => {
       document.body.replaceChildren();
     });
 
+    it('replaces feedback after each check and keeps only the selected explanation', () => {
+      const data = render({
+        activityType: 'selection', selectionType: 'single', baseText: 'Question',
+        answers: [[false, 'A', '<p>First</p>'], [true, 'B', '<b>Second</b>'], [false, 'C']],
+      });
+      const radios = document.querySelectorAll('input');
+      const feedback = () => document.querySelector('.form-feedback-message').textContent.trim();
+      $form.checkAllQuestions(data);
+      expect(feedback()).toBe(data.msgs.msgKO);
+      radios[0].checked = true;
+      $form.checkAllQuestions(data);
+      expect(feedback()).toBe('First');
+      radios[1].checked = true;
+      $form.checkAllQuestions(data);
+      expect(feedback()).toBe('Second');
+      expect(data.rightQuestions).toBe(1);
+      radios[2].checked = true;
+      $form.checkAllQuestions(data);
+      expect(feedback()).toBe(data.msgs.msgKO);
+      expect(document.querySelectorAll('.form-feedback-message')).toHaveLength(1);
+    });
+
+    it('keeps the common feedback for checkboxes and safely renders option images', () => {
+      const image = { src: 'one.png', alt: 'A "quote" < 3', width: '80', height: 'bad' };
+      const question = {
+        activityType: 'selection', selectionType: 'multiple', baseText: 'Select both',
+        answers: [[true, '', '', [image]], [true, 'B', '<img src="two.png">']],
+        suggestion: '<img src="three.png">', feedbackRight: 'Both',
+      };
+      const data = render(question);
+      const img = document.querySelector('label img');
+      expect(img.getAttribute('alt')).toBe(image.alt);
+      expect(img.getAttribute('width')).toBe('80');
+      expect(img.hasAttribute('height')).toBe(false);
+      document.querySelectorAll('input').forEach(input => { input.checked = true; });
+      $form.checkAllQuestions(data);
+      expect(document.querySelector('.form-feedback-message').textContent.trim()).toBe('Both');
+      const media = document.createElement('div');
+      media.innerHTML = $form.extractMediaElements([question]);
+      expect([...media.querySelectorAll('a')].map(a => a.getAttribute('href')))
+        .toEqual(['one.png', 'two.png', 'three.png']);
+    });
+
     it('preserves literal pipes in legacy answers and native alternative lists', () => {
       expect($form.fillAlternatives('A|B', { legacyCloze: {} })).toEqual(['A|B']);
       expect($form.fillAlternatives('A|B', {})).toEqual(['A', 'B']);

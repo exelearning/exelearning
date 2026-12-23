@@ -821,6 +821,41 @@ describe('form iDevice edition', () => {
         expect(document.querySelector('.small-textarea').value).toBe('');
       });
 
+      it('keeps images and feedback with the remaining option after removing the first', () => {
+        const q = buildSelectionForm();
+        const images = [{src: 'asset://red.png', alt: 'Red "square"', width: '10', height: '20'}];
+        const original = $exeDevice.questionsForm[0];
+        Object.assign(original, {
+          answers: [[false, 'Not red', 'Try again'], [true, '', 'Yes', images]],
+          suggestion: 'Look', feedbackRight: 'Right', feedbackWrong: 'Wrong',
+        });
+        const root = $exeDevice.ideviceBody;
+        root.innerHTML = `<div id="formPreview"><textarea id="formPreviewQuestion"></textarea>
+          <div id="buttonRadioCheckboxToggle" selection-type="single"></div>
+          <div id="option_1_container"><input id="option_1" type="radio"><label></label><button id="remove_option_1"></button></div>
+          <textarea class="small-textarea"></textarea>
+          <div id="option_2_container"><input id="option_2" type="radio"><label></label><button id="remove_option_2"></button></div>
+          <textarea class="small-textarea"></textarea>
+          <input id="formPreview_buttonAddOption" type="button" />
+          ${$exeDevice.createFeedbackFieldset('formPreview')}</div>`;
+        $exeDevice.dataIdQuestionBeforeEdit = 'q1';
+        vi.spyOn($exeDevice, 'getEditorTinyMCEValue').mockReturnValue('Question?');
+        $exeDevice.behaviourButtonRemoveOption('remove_option_1');
+        $exeDevice.setDataFromSelectionQuestion(q);
+        expect(root.querySelector('.form-option-details img').alt).toBe('Red "square"');
+        root.querySelector('#remove_option_1').click();
+        const field = root.querySelector('[name="optionFeedback"]');
+        expect(field.value).toBe('Yes');
+        field.value = 'Correct';
+        const saved = $exeDevice.createQuestionObject('formPreview', 'selection');
+        expect(saved.answers).toEqual([[true, '', 'Correct', images]]);
+        expect(saved.suggestion).toBe('Look');
+        expect(saved.feedbackRight).toBe('Right');
+        expect(saved.feedbackWrong).toBe('Wrong');
+        root.innerHTML = $exeDevice.getPreviewTextSelectionQuestion(saved);
+        expect(root.querySelector('label img').getAttribute('src')).toBe('asset://red.png');
+      });
+
       it('keeps the original marking mode and updates the answers when editing a legacy cloze', () => {
         buildSelectionForm();
         const legacyCloze = { instantMarking: true, showScore: false };

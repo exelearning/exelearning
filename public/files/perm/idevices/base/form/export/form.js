@@ -442,12 +442,13 @@ var $form = {
             // Extract from baseText (all question types have this)
             extractFromHTML(question.baseText);
             // Extract from answers (for selection type questions)
-            // answers is array of [isCorrect:boolean, text:string]
+            // Legacy choices may also have feedback and images per option.
             if (question.answers && Array.isArray(question.answers)) {
                 question.answers.forEach((answer) => {
                     if (Array.isArray(answer) && answer.length > 1) {
-                        // answer[1] is the text
                         extractFromHTML(answer[1]);
+                        extractFromHTML(answer[2]);
+                        extractFromHTML(this.optionImages(answer[3]));
                     }
                 });
             }
@@ -455,6 +456,7 @@ var $form = {
             // Extract from feedbackRight and feedbackWrong (all question types can have these)
             extractFromHTML(question.feedbackRight);
             extractFromHTML(question.feedbackWrong);
+            extractFromHTML(question.suggestion);
             // Note: Other fields like wrongAnswersValue (dropdown), answer (true-false),
             // capitalization/strict (fill) don't contain HTML, so we don't need to process them
         }
@@ -1403,6 +1405,7 @@ var $form = {
             htmlSelection += `<input type="${optionType}" name="${id}_SelectionQuestion" id="${id}_option_${index + 1}" value="${this.escapeHtmlAttr(option[1])}">`;
             htmlSelection += `<label for="${id}_option_${index + 1}">`;
             htmlSelection += this.escapeHtmlButKeepRenderedMath(option[1]);
+            htmlSelection += this.optionImages(option[3]);
             htmlSelection += `</label>`;
             htmlSelection += `</div>`;
             if (option[0]) {
@@ -1444,6 +1447,19 @@ var $form = {
         htmlTrueFalse += `<span id="TrueFalseAnswer_${id}" class="trueFalseAnswer" style="display:none;">${answer}</span>`;
         htmlTrueFalse += `</div>`;
         return htmlTrueFalse;
+    },
+
+    // Render only the image attributes kept by the importer. Option text
+    // remains plain text, including literal angle brackets.
+    optionImages(images) {
+        if (!Array.isArray(images)) return '';
+        return images.map(image => {
+            if (!image?.src) return '';
+            const { src, alt, width, height } = image;
+            const w = /^\d+$/.test(width) ? ` width="${width}"` : '';
+            const h = /^\d+$/.test(height) ? ` height="${height}"` : '';
+            return `<img src="${this.escapeHtmlAttr(src)}" alt="${this.escapeHtmlAttr(alt)}"${w}${h}>`;
+        }).join('');
     },
 
     shuffle(a) {
@@ -1743,16 +1759,16 @@ var $form = {
             .find('[id^=SelectionQuestion_]')
             .data('id');
         const answersValues = [];
-        let somethingChecked = false;
+        let selectedFeedback = '';
         $question
             .find(`input[name="${questionId}_SelectionQuestion"]`)
-            .each((_, answer) => {
+            .each((index, answer) => {
                 const $answer = $(answer);
-                if ($answer.is(':checked')) {
-                    answersValues.push(true);
-                    somethingChecked = true;
-                } else {
-                    answersValues.push(false);
+                const checked = $answer.is(':checked');
+                answersValues.push(checked);
+                if (checked && questionData?.selectionType === 'single') {
+                    const feedback = questionData.answers?.[index]?.[2];
+                    if (typeof feedback === 'string') selectedFeedback = feedback;
                 }
             });
         const answerElement = $(`#SelectionAnswer_${questionId}`, $question)
@@ -1768,9 +1784,8 @@ var $form = {
             data.wrongQuestions++;
         }
 
-        // Show feedback
         if (questionData) {
-            $form.showFeedback($question, isCorrect, questionData, data);
+            $form.showFeedback($question, isCorrect, questionData, data, selectedFeedback);
         }
     },
     /**
@@ -1911,11 +1926,14 @@ var $form = {
         return true;
     },
 
-    showFeedback: function ($question, isCorrect, questionData, data) {
+    showFeedback: function ($question, isCorrect, questionData, data, selectedFeedback = '') {
         $question.find('.form-feedback-message').remove();
         let feedbackText = isCorrect
             ? questionData.feedbackRight
             : questionData.feedbackWrong;
+        if (selectedFeedback.trim()) {
+            feedbackText = (feedbackText || '') + selectedFeedback;
+        }
         if (!feedbackText || feedbackText.trim() === '') {
             feedbackText = isCorrect ? data.msgs.msgOk : data.msgs.msgKO;
         }

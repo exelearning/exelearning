@@ -1,13 +1,20 @@
 import { test, expect } from '../fixtures/auth.fixture';
 import type { Locator, Page } from '@playwright/test';
+import { readFile, writeFile } from 'node:fs/promises';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import * as path from 'path';
 import {
+    downloadProject,
     editIdevice,
+    getPreviewFrame,
     gotoWorkarea,
+    navigateInPreview,
     navigateToPageByTitle,
     openElpFile,
     saveIdevice,
     waitForAppReady,
+    waitForPreviewContent,
+    waitForServiceWorker,
 } from '../helpers/workarea-helpers';
 
 /**
@@ -20,6 +27,17 @@ import {
  */
 const FPD_ELP_FIXTURE = path.resolve(__dirname, '../../../fixtures/old_elp_fpd_idevices.elp');
 const FPD_ALL_ELP_FIXTURE = path.resolve(__dirname, '../../../fixtures/old_elp_fpd_all_idevices.elp');
+
+/** Use an existing bundled image as the entire first option. */
+async function writeImageOptionProject(file: string, transform: (xml: string) => string = xml => xml) {
+    const files = unzipSync(await readFile(FPD_ALL_ELP_FIXTURE));
+    const xml = strFromU8(files['contentv3.xml']).replace(
+        '[P1 · Opción 1] Oxígeno',
+        '&lt;img alt=&quot;Red&quot; src=&quot;resources/fpd-debes-conocer-roja.png&quot; /&gt;',
+    );
+    files['contentv3.xml'] = strToU8(transform(xml));
+    await writeFile(file, zipSync(files));
+}
 
 /** Titles of the blocks on the current page, in order; '' for an untitled block. */
 const blockTitles = (page: Page): Promise<string[]> =>
@@ -205,7 +223,7 @@ test.describe('Legacy ELP Import - eXe 2.9 FPD iDevices (issue #2930)', () => {
 
         await openElpFile(page, FPD_ALL_ELP_FIXTURE, 6);
 
-        // Single choice: the hint, and the feedback of each wrong option headed by its text.
+        // Choosing oxygen must not reveal the other wrong options.
         await openPage(page, 'Elección y selección múltiple');
         const singleChoice = page.locator('#node-content article.box').first();
         const firstQuestion = singleChoice.locator('.FormView_question').first();
@@ -214,8 +232,14 @@ test.describe('Legacy ELP Import - eXe 2.9 FPD iDevices (issue #2930)', () => {
         await firstQuestion.locator('input[type="radio"]').first().check();
         await singleChoice.locator('[id^="form-button-check-"]').click();
         const wrongFeedback = firstQuestion.locator('.form-feedback-message.form-feedback-wrong');
-        await expect(wrongFeedback.locator('strong').first()).toHaveText('[P1 · Opción 1] Oxígeno');
         await expect(wrongFeedback).toContainText('no es un gas de efecto invernadero');
+        await expect(wrongFeedback).not.toContainText('Retroalimentación 2');
+        await expect(wrongFeedback).not.toContainText('Retroalimentación 4');
+        await singleChoice.locator('[id^="form-button-reset-"]').click();
+        await firstQuestion.locator('input[type="radio"]').nth(1).check();
+        await singleChoice.locator('[id^="form-button-check-"]').click();
+        await expect(wrongFeedback).toContainText('[P1 · Retroalimentación 2]');
+        await expect(wrongFeedback).not.toContainText('[P1 · Retroalimentación 1]');
 
         await openPage(page, 'Verdadero o falso y espacios en blanco');
         const fillIn = async (block: Locator, words: string[]) => {
@@ -277,4 +301,101 @@ test.describe('Legacy ELP Import - eXe 2.9 FPD iDevices (issue #2930)', () => {
             await expect.poll(statements).toEqual(before);
         });
     }
+
+    test('preserves image-only options and ignores empty cloze alternatives', async ({
+        authenticatedPage: page,
+        createProject,
+    }, info) => {
+        test.slow();
+        const input = info.outputPath('variation.elp');
+        await writeImageOptionProject(input, xml =>
+            xml
+                .replaceAll('&lt;u&gt;Sol&lt;/u&gt;', '&lt;u&gt;|Sol|sol|&lt;/u&gt;')
+                .replaceAll('value="Sol"', 'value="|Sol|sol|"')
+                .replace(/value="showScore"><\/string>\s*<bool value="1"/, flag => flag.replace('"1"', '"0"')),
+        );
+        await gotoWorkarea(page, await createProject(page, 'FPD alternatives'));
+        await waitForAppReady(page);
+        await openElpFile(page, input, 6);
+        await openPage(page, 'Elección y selección múltiple');
+        const device = page.locator('#node-content .idevice_node.form').first();
+        const image = device.locator('.button-response-form label img[alt="Red"]');
+        await expect(image).toHaveJSProperty('complete', true);
+        await expect.poll(() => image.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+        const editFirstQuestion = async (form: Locator) => {
+            const id = (await form.getAttribute('id'))!;
+            await editIdevice(page, id);
+            await form.locator('.QuestionLabel_edit').first().click();
+            await page.waitForFunction(() => {
+                const field = document.querySelector<HTMLTextAreaElement>('#formPreviewTextareaContainer textarea');
+                return field && (window as any).tinymce?.get(field.id)?.initialized;
+            });
+            return id;
+        };
+        const id = await editFirstQuestion(device);
+        const feedback = device.locator('textarea[name="optionFeedback"]').first();
+        await expect(feedback).toHaveValue(/Retroalimentación 1/);
+        await feedback.fill('Updated explanation');
+        await device.locator('#saveQuestion').click();
+        await saveIdevice(page, id);
+        await openPage(page, 'Verdadero o falso y espacios en blanco');
+        const cloze = page.locator('#node-content .idevice_node.form').first();
+        const clozeId = await editFirstQuestion(cloze);
+        await cloze.locator('#saveQuestion').click();
+        await saveIdevice(page, clozeId);
+        await expect(cloze.locator('.fillInput')).toHaveCount(4);
+
+        const saved = info.outputPath('edited.elpx');
+        await (await downloadProject(page)).saveAs(saved);
+        await gotoWorkarea(page, await createProject(page, 'Reopen edited FPD'));
+        await waitForAppReady(page);
+        await openElpFile(page, saved, 6);
+        await openPage(page, 'Elección y selección múltiple');
+        await expect.poll(() => image.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+        await device.locator('input[type="radio"]').first().check();
+        await device.locator('[id^="form-button-check-"]').click();
+        await expect(device.locator('.form-feedback-message').first()).toHaveText('Updated explanation');
+        await openPage(page, 'Verdadero o falso y espacios en blanco');
+        for (const [index, word] of ['energía', '', 'efecto invernadero', 'azul'].entries()) {
+            await cloze.locator('.fillInput').nth(index).fill(word);
+        }
+        await cloze.locator('[id^="form-button-check-"]').click();
+        await expect(cloze.locator('.form-feedback-wrong')).toBeVisible();
+        await expect(cloze.locator('[id^="form-score-"]')).toContainText('3/4');
+        const language = page.locator('#node-content .idevice_node.form').nth(1);
+        await language.locator('.fillInput').nth(1).fill('liv');
+        await expect(language.locator('.fillInput').nth(1)).toHaveAttribute('aria-invalid', 'true');
+        await language.locator('[id^="form-button-check-"]').click();
+        await expect(language.locator('.form-feedback-wrong')).toBeVisible();
+        await expect(language.locator('[id^="form-score-"]')).toBeHidden();
+    });
+
+    test('loads option and selected feedback images in preview', async ({
+        authenticatedPage: page,
+        createProject,
+    }, info) => {
+        const input = info.outputPath('images.elp');
+        await writeImageOptionProject(input);
+        await gotoWorkarea(page, await createProject(page, 'FPD preview'));
+        await waitForAppReady(page);
+        await openElpFile(page, input, 6);
+        const title = 'Elección y selección múltiple';
+        await openPage(page, title);
+        await waitForServiceWorker(page);
+        expect(await waitForPreviewContent(page)).toBe(true);
+        const frame = getPreviewFrame(page);
+        if (!(await frame.locator('.idevice_node.form').count())) await navigateInPreview(page, title);
+        const form = frame.locator('.idevice_node.form').first();
+        const optionImage = form.locator('.button-response-form label img[alt="Red"]');
+        await expect(optionImage).toBeVisible();
+        await expect
+            .poll(() => optionImage.evaluate(node => (node as HTMLImageElement).naturalWidth))
+            .toBeGreaterThan(0);
+        const second = form.locator('.FormView_question').nth(1);
+        await second.locator('input[type="radio"]').first().check();
+        await form.locator('[id^="form-button-check-"]').click();
+        const image = second.locator('.form-feedback-correct img');
+        await expect(image).toBeVisible();
+        await expect(image).toHaveJSProperty('naturalWidth', 240);
+    });
 });

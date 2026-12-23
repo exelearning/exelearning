@@ -792,9 +792,10 @@ describe('ElpxImporter', () => {
             expect(correct(choice1)).toEqual([false, false, true, false]);
             expect(correct(choice2)).toEqual([true, false, false]);
             expect(choice1.suggestion).toContain('[Elección múltiple · Pista 1]');
-            expect(choice1.feedbackRight).toContain('[P1 · Retroalimentación 3]');
-            expect(choice1.feedbackWrong).toContain('<strong>[P1 · Opción 1] Oxígeno</strong>');
-            expect(choice2.feedbackRight).toContain('asset://fpd-eleccion-multiple-azul.png');
+            expect(choice1.answers[2][2]).toContain('[P1 · Retroalimentación 3]');
+            expect(choice1.answers[0][2]).toContain('[P1 · Retroalimentación 1]');
+            expect(choice1.feedbackWrong).toBeUndefined();
+            expect(choice2.answers[0][2]).toContain('asset://fpd-eleccion-multiple-azul.png');
             for (const block of [singleChoice, multipleChoice, cloze, clozeLang]) {
                 expect(block.props.msgs).toMatchObject({
                     msgCheck: 'Comprobar',

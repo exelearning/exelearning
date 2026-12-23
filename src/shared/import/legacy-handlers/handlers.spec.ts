@@ -1152,9 +1152,8 @@ describe('MultichoiceHandler', () => {
                 feedbackRight?: string;
                 feedbackWrong?: string;
             }[];
-            // The form iDevice only reads [isCorrect, text] from an answer
-            expect(questions[0].answers[0]).toEqual([true, 'A']);
-            expect(questions[0].feedbackRight).toBe('Correct!');
+            expect(questions[0].answers[0]).toEqual([true, 'A', 'Correct!']);
+            expect(questions[0].feedbackRight).toBeUndefined();
             expect(questions[0].feedbackWrong).toBeUndefined();
         });
 
@@ -1195,7 +1194,7 @@ describe('MultichoiceHandler', () => {
             const firstQuestion = (dict: Element) =>
                 (handler.extractProperties(dict).questionsData as Record<string, unknown>[])[0];
 
-            it('should head the feedback of each wrong option with its text', () => {
+            it('keeps individual feedback with each option, including an option with none', () => {
                 handler.canHandle('exe.engine.eleccionmultiplefpdidevice.EleccionmultiplefpdIdevice');
                 const dict = question('', [
                     option('Coal', false, '&lt;p&gt;Coal runs out&lt;/p&gt;'),
@@ -1206,39 +1205,90 @@ describe('MultichoiceHandler', () => {
 
                 expect(firstQuestion(dict)).toMatchObject({
                     answers: [
-                        [false, 'Coal'],
-                        [true, 'Wind'],
-                        [false, 'Gas'],
+                        [false, 'Coal', '<p>Coal runs out</p>'],
+                        [true, 'Wind', '<p>Yes, it never runs out</p>'],
+                        [false, 'Gas', '<p>Gas runs out too</p>'],
                         [false, 'Oil'],
                     ],
-                    feedbackRight: '<p>Yes, it never runs out</p>',
-                    feedbackWrong:
-                        '<p><strong>Coal</strong></p><p>Coal runs out</p>' +
-                        '<p><strong>Gas</strong></p><p>Gas runs out too</p>',
                 });
+                expect(firstQuestion(dict)).not.toHaveProperty('feedbackWrong');
             });
 
-            it('should head the feedback of each right option when several have one', () => {
+            it('keeps feedback separate even when several options have the same text', () => {
                 handler.canHandle('MultichoiceIdevice');
-                const dict = question('', [option('Wind', true, 'Renewable'), option('Sun', true, 'Renewable too')]);
+                const dict = question('', [option('Wind', true, 'Renewable'), option('Wind', false, 'Wrong')]);
 
-                expect(firstQuestion(dict).feedbackRight).toBe(
-                    '<p><strong>Wind</strong></p>Renewable<p><strong>Sun</strong></p>Renewable too',
-                );
+                expect(firstQuestion(dict).answers).toEqual([
+                    [true, 'Wind', 'Renewable'],
+                    [false, 'Wind', 'Wrong'],
+                ]);
             });
 
-            it('should escape the option text it uses as a heading', () => {
+            it('preserves the option text as literal text alongside feedback', () => {
                 handler.canHandle('MultichoiceIdevice');
                 const dict = question('', [option('a &amp;lt; b', false, 'No')]);
 
-                expect(firstQuestion(dict).feedbackWrong).toBe('<p><strong>a &lt; b</strong></p>No');
+                expect(firstQuestion(dict).answers).toEqual([[false, 'a < b', 'No']]);
             });
 
-            it('should not head the feedback of an option without text', () => {
+            it('preserves feedback even on a textless option', () => {
                 handler.canHandle('MultichoiceIdevice');
                 const dict = question('', [option('&lt;p&gt;&lt;/p&gt;', false, 'No')]);
 
-                expect(firstQuestion(dict).feedbackWrong).toBe('No');
+                expect(firstQuestion(dict).answers).toEqual([[false, '', 'No']]);
+            });
+
+            it('keeps the image source, alt and dimensions even when the image is the entire option', () => {
+                const image =
+                    '&lt;p&gt;&lt;img src=&quot;resources/a.png&quot; alt=&quot;Red&quot; width=&quot;45&quot; height=&quot;30&quot; class=&quot;decorative&quot;&gt;&lt;/p&gt;';
+                const dict = question('', [option(image, true), option('Text' + image, false, 'No')]);
+                const images = [{ src: 'resources/a.png', alt: 'Red', width: '45', height: '30' }];
+                expect(firstQuestion(dict).answers).toEqual([
+                    [true, '', '', images],
+                    [false, 'Text', 'No', images],
+                ]);
+            });
+
+            // Written as the HTML stored in the option, then escaped into the XML attribute.
+            const asXmlValue = (html: string) =>
+                html
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;')
+                    .replace(/\n/g, '&#10;');
+
+            it.each([
+                ['upper case tags', '<P><IMG SRC="UP.PNG" ALT="Up"></P>', [{ src: 'UP.PNG', alt: 'Up' }]],
+                ['unquoted values', '<img src=bare.png alt=bare>', [{ src: 'bare.png', alt: 'bare' }]],
+                ['a ">" inside a value', '<img alt="a > b" src="gt.png">', [{ src: 'gt.png', alt: 'a > b' }]],
+                [
+                    'single quotes and character references',
+                    "<img src='q.png' alt='it&#39;s &amp; &#xE1;&nbsp;b &copy;'>",
+                    [{ src: 'q.png', alt: "it's & á\u00a0b &copy;" }],
+                ],
+                [
+                    'a repeated attribute',
+                    '<img data-src="lazy.png" src="first.png" src="second.png">',
+                    [{ src: 'first.png', alt: '' }],
+                ],
+                [
+                    'a commented out image',
+                    '<!-- <img src="old.png"> --><img src="new.png">',
+                    [{ src: 'new.png', alt: '' }],
+                ],
+                [
+                    'line breaks and a relative width',
+                    '<img\nsrc="n.png"\nwidth="50%"\nheight="20">',
+                    [{ src: 'n.png', alt: '', height: '20' }],
+                ],
+                ['an unclosed value', '<img src="cut.png" alt="u"<p>next</p>', [{ src: 'cut.png', alt: 'u' }]],
+                ['an image written as text', 'a &lt;img src="fake.png"&gt;', undefined],
+                ['an image without source', '<img alt="none"><imgx src="x.png">', undefined],
+            ])('reads option images with %s', (_case, html, images) => {
+                handler.canHandle('MultichoiceIdevice');
+                const [answer] = firstQuestion(question('', [option(asXmlValue(html), true)])).answers as unknown[][];
+                expect(answer[3]).toEqual(images);
             });
 
             it('should leave both feedbacks out when no option has one', () => {
@@ -1264,7 +1314,7 @@ describe('MultichoiceHandler', () => {
                 });
             });
 
-            it('should put the question feedback before the option feedback', () => {
+            it('separates shared question feedback from the feedback of each option', () => {
                 handler.canHandle('MultichoiceIdevice');
                 const dict = question(textArea('feedbackTextArea', 'General'), [
                     option('Wind', true, 'Right'),
@@ -1272,8 +1322,12 @@ describe('MultichoiceHandler', () => {
                 ]);
 
                 expect(firstQuestion(dict)).toMatchObject({
-                    feedbackRight: 'GeneralRight',
-                    feedbackWrong: 'General<p><strong>Coal</strong></p>Wrong',
+                    feedbackRight: 'General',
+                    feedbackWrong: 'General',
+                    answers: [
+                        [true, 'Wind', 'Right'],
+                        [false, 'Coal', 'Wrong'],
+                    ],
                 });
             });
         });

@@ -1456,7 +1456,10 @@ var $exeDevice = {
         $exeDevice.ideviceBody
             .querySelector(`#${selectorId}`)
             .addEventListener('click', function () {
-                this.parentElement.nextElementSibling.remove();
+                const text = this.parentElement.nextElementSibling;
+                const details = text.nextElementSibling;
+                if (details?.classList.contains('form-option-details')) details.remove();
+                text.remove();
                 this.parentElement.remove();
                 $exeDevice.updateOptionNumbers();
             });
@@ -1904,7 +1907,13 @@ var $exeDevice = {
                         }
                     }
 
-                    question.answers.push([option.checked, optionText]);
+                    const answer = [option.checked, optionText];
+                    // Track the original option, not its new position after a deletion.
+                    const images = previous?.answers?.[option.dataset.sourceIndex]?.[3];
+                    const feedback = textareaElement?.nextElementSibling?.querySelector('[name="optionFeedback"]')?.value;
+                    if (feedback || images) answer.push(feedback || '');
+                    if (images) answer.push(images);
+                    question.answers.push(answer);
                 });
                 question.selectionType = $exeDevice.ideviceBody
                     .querySelector('#buttonRadioCheckboxToggle')
@@ -2782,11 +2791,28 @@ var $exeDevice = {
                 .querySelector('INPUT').checked = false;
         }
 
+        const hasFeedback = questionData.answers.some(answer => answer[2]);
         questionData.answers.forEach((answer, index) => {
-            const [isCorrect, text] = answer;
+            const [isCorrect, text, feedback, images] = answer;
 
             if (optionTextareas[index]) {
                 optionTextareas[index].value = text;
+                if (hasFeedback || images) {
+                    const details = document.createElement('div');
+                    details.className = 'form-option-details';
+                    details.innerHTML = this.optionImages(images);
+                    if (hasFeedback) {
+                        const label = document.createElement('label');
+                        label.textContent = _('Feedback');
+                        const field = document.createElement('textarea');
+                        field.name = 'optionFeedback';
+                        field.className = 'form-control';
+                        field.value = feedback || '';
+                        label.append(field);
+                        details.append(label);
+                    }
+                    optionTextareas[index].after(details);
+                }
             }
 
             const optionInput = $exeDevice.ideviceBody.querySelector(
@@ -2794,6 +2820,7 @@ var $exeDevice = {
             );
             if (optionInput) {
                 optionInput.checked = isCorrect;
+                optionInput.dataset.sourceIndex = index;
             }
         });
         const suggestionInput = $exeDevice.ideviceBody.querySelector(
@@ -3059,6 +3086,19 @@ var $exeDevice = {
         return this.escapeHtmlText(text).replace(/"/g, '&quot;');
     },
 
+    // Render only the image attributes kept by the importer. Option text
+    // remains plain text, including literal angle brackets.
+    optionImages(images) {
+        if (!Array.isArray(images)) return '';
+        return images.map(image => {
+            if (!image?.src) return '';
+            const { src, alt, width, height } = image;
+            const w = /^\d+$/.test(width) ? ` width="${width}"` : '';
+            const h = /^\d+$/.test(height) ? ` height="${height}"` : '';
+            return `<img src="${this.escapeHtmlAttr(src)}" alt="${this.escapeHtmlAttr(alt)}"${w}${h}>`;
+        }).join('');
+    },
+
     getProcessTextSelectionQuestion(baseText, optionType, answer) {
         let id = this.generateRandomId();
         let htmlSelection = baseText.replace(
@@ -3072,6 +3112,7 @@ var $exeDevice = {
             htmlSelection += `<input type="${optionType}" name="${id}_SelectionQuestion" id="${id}_option_${index + 1}" value="${this.escapeHtmlAttr(option[1])}">`;
             htmlSelection += `<label for="${id}_option_${index + 1}">`;
             htmlSelection += this.escapeHtmlText(option[1]);
+            htmlSelection += this.optionImages(option[3]);
             htmlSelection += `</label>`;
             htmlSelection += `</div>`;
             if (option[0]) {
