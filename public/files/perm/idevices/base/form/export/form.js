@@ -1878,7 +1878,9 @@ var $form = {
     },
 
     markFillInput(input, question) {
-        const guess = input.value.trim();
+        // eXe 2.9 compared what the learner typed, spaces included, so a
+        // strict legacy gap rejects " sun ". Native forms ignore them.
+        const guess = question.legacyCloze ? input.value : input.value.trim();
         const normalize = word => question.capitalization ? word : word.toLowerCase();
         const value = normalize(guess);
         const alternatives = this.fillAlternatives(input.nextElementSibling.textContent, question);

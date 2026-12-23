@@ -260,6 +260,10 @@ test.describe('Legacy ELP Import - eXe 2.9 FPD iDevices (issue #2930)', () => {
         await fillIn(cloze, ['Energía', 'sol', 'efecto invernadero', 'azul']);
         await expect(cloze.locator('.form-feedback-message.form-feedback-wrong')).toContainText('Las palabras eran');
         await expect(cloze.locator('[id^="form-score-"]')).toContainText('2/4');
+        // eXe 2.9 compared the typed text as it was, spaces included.
+        await cloze.locator('[id^="form-button-reset-"]').click();
+        await fillIn(cloze, [' energía ', 'Sol', 'efecto invernadero', 'azul']);
+        await expect(cloze.locator('[id^="form-score-"]')).toContainText('3/4');
 
         // Even in loose mode, 2.9 required short words to match exactly.
         const clozeLang = page.locator('#node-content article.box').nth(2);

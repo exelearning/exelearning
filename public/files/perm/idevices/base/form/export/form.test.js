@@ -236,6 +236,22 @@ describe('form iDevice export', () => {
       expect(data).toMatchObject({ rightQuestions: 2, totalQuestions: 4, wrongQuestions: 2 });
     });
 
+    it('rejects spaces around a strict legacy answer, as eXe 2.9 did, and ignores them in native forms', () => {
+      const data = render(
+        { activityType: 'fill', baseText: '<u>Energy</u>', legacyCloze: { instantMarking: false }, strict: true },
+        { activityType: 'fill', baseText: '<u>town</u>', strict: true },
+      );
+      const [legacy, native] = document.querySelectorAll('.fillInput');
+      legacy.value = ' Energy ';
+      native.value = ' town ';
+      $form.checkAllQuestions(data);
+      expect(legacy.getAttribute('aria-invalid')).toBe('true');
+      expect(data).toMatchObject({ rightQuestions: 1, totalQuestions: 2, wrongQuestions: 1 });
+      legacy.value = 'Energy';
+      $form.checkAllQuestions(data);
+      expect(data).toMatchObject({ rightQuestions: 2, totalQuestions: 2, wrongQuestions: 0 });
+    });
+
     it.each([
       ['live', 'liv', false], ['word', 'wore', false], ['energy', 'enexxy', true],
       ['energy', 'xenergy', true], ['energy', 'nergy', true], ['energy', 'en', false],
