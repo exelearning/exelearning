@@ -8,9 +8,11 @@ import { gotoWorkarea, navigateToPageByTitle, openElpFile, waitForAppReady } fro
  * assessment activities on import, and its blocks showed English or type-name
  * titles instead of the ones eXe 2.9 showed. Their feedback was not shown
  * either, and their icons, which no style had, became broken images. The
- * fixture is the example attached to the issue.
+ * first fixture is the example attached to the issue; the second one has every
+ * FPD iDevice with all its fields filled in, saved again by eXe 2.9.
  */
 const FPD_ELP_FIXTURE = path.resolve(__dirname, '../../../fixtures/old_elp_fpd_idevices.elp');
+const FPD_ALL_ELP_FIXTURE = path.resolve(__dirname, '../../../fixtures/old_elp_fpd_all_idevices.elp');
 
 /** Titles of the blocks on the current page, in order; '' for an untitled block. */
 const blockTitles = (page: Page): Promise<string[]> =>
@@ -179,5 +181,50 @@ test.describe('Legacy ELP Import - eXe 2.9 FPD iDevices (issue #2930)', () => {
         await expect(multipleChoice.locator('.form-feedback-message.form-feedback-correct')).toContainText(
             'dolor sit amet',
         );
+    });
+
+    test('keeps the hints, feedback and marking options eXe 2.9 gave the learner', async ({
+        authenticatedPage,
+        createProject,
+    }) => {
+        const page = authenticatedPage;
+
+        const projectUuid = await createProject(page, 'Legacy FPD learner options test');
+        await gotoWorkarea(page, projectUuid);
+        await waitForAppReady(page);
+
+        await openElpFile(page, FPD_ALL_ELP_FIXTURE, 6);
+
+        // Single choice: the hint, and the feedback of each wrong option headed by its text.
+        await openPage(page, 'Elección y selección múltiple');
+        const singleChoice = page.locator('#node-content article.box').first();
+        const firstQuestion = singleChoice.locator('.FormView_question').first();
+        await firstQuestion.locator('.FRMP-SuggestionIcon').click();
+        await expect(firstQuestion.locator('.FRMP-Suggestion')).toContainText('Se produce al quemar combustibles');
+        await firstQuestion.locator('input[type="radio"]').first().check();
+        await singleChoice.locator('[id^="form-button-check-"]').click();
+        const wrongFeedback = firstQuestion.locator('.form-feedback-message.form-feedback-wrong');
+        await expect(wrongFeedback.locator('strong').first()).toHaveText('[P1 · Opción 1] Oxígeno');
+        await expect(wrongFeedback).toContainText('no es un gas de efecto invernadero');
+
+        await openPage(page, 'Verdadero o falso y espacios en blanco');
+        const fillIn = async (block: Locator, words: string[]) => {
+            for (const [index, word] of words.entries()) {
+                await block.locator('input.fillInput').nth(index).fill(word);
+            }
+            await block.locator('[id^="form-button-check-"]').click();
+        };
+
+        // Cloze checking case, strictly: the feedback, which gives the words
+        // away, only appears once the learner checks the answers.
+        const cloze = page.locator('#node-content article.box').nth(1);
+        await expect(cloze.getByText('Las palabras eran')).toHaveCount(0);
+        await fillIn(cloze, ['Energía', 'sol', 'efecto invernadero', 'azul']);
+        await expect(cloze.locator('.form-feedback-message.form-feedback-wrong')).toContainText('Las palabras eran');
+
+        // Cloze that ignores case and accepts a small spelling slip.
+        const clozeLang = page.locator('#node-content article.box').nth(2);
+        await fillIn(clozeLang, ['Is', 'liv', 'have']);
+        await expect(clozeLang.locator('.form-feedback-message.form-feedback-correct')).toContainText('The words were');
     });
 });
