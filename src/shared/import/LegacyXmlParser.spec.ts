@@ -118,6 +118,15 @@ describe('LegacyXmlParser', () => {
     });
 
     describe('getLocalizedIdeviceTitle', () => {
+        it.each([
+            ['ro', 'Situation'],
+            ['eo', 'Situation'],
+            ['en_US', 'Situation'],
+            ['pt_BR', 'Caso prático'],
+            ['ca_ES@valencia', 'Cas pràctic'],
+        ])('uses the package catalogue or source title for %s', (lang, title) => {
+            expect(parser.getLocalizedIdeviceTitle('Situation', lang)).toBe(title);
+        });
         it('should translate Activity to Spanish', () => {
             const result = parser.getLocalizedIdeviceTitle('Activity', 'es');
             expect(result).toBe('Actividad');

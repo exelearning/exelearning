@@ -16,6 +16,7 @@
 
 import type { IdeviceHandler, IdeviceHandlerContext, FeedbackResult, BlockProperties } from './IdeviceHandler';
 import { FEEDBACK_TRANSLATIONS } from '../interfaces';
+import { legacyLanguage } from '../legacyLanguage';
 import { stripLegacyExeTextWrapper } from '../legacyExeTextWrapper';
 import { resolveFieldInstances } from '../resolveFieldInstances';
 
@@ -100,7 +101,7 @@ export abstract class BaseLegacyHandler implements IdeviceHandler {
      */
     getLocalizedFeedbackText(langCode: string | undefined): string {
         // Normalize language code (e.g., 'es-ES' -> 'es')
-        const lang = (langCode || '').split('-')[0].toLowerCase();
+        const lang = legacyLanguage(langCode);
         return FEEDBACK_TRANSLATIONS[lang] || FEEDBACK_TRANSLATIONS.es;
     }
 

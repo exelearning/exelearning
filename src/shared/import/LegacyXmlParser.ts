@@ -24,6 +24,7 @@ import { LegacyHandlerRegistry } from './legacy-handlers';
 import type { IdeviceHandlerContext } from './legacy-handlers';
 import { stripLegacyExeTextWrapper } from './legacyExeTextWrapper';
 import { resolveFieldInstances } from './resolveFieldInstances';
+import { legacyLanguage } from './legacyLanguage';
 
 /**
  * Metadata extracted from legacy Python pickle format
@@ -168,6 +169,7 @@ export class LegacyXmlParser {
         'Free Text',
         'Texto libre',
         'Text lliure',
+        'Text Lliure',
         'Testu librea',
         'Texto livre',
         'Texte libre',
@@ -481,7 +483,7 @@ export class LegacyXmlParser {
      * Get localized "Show Feedback" text based on language code
      */
     getLocalizedFeedbackText(langCode: string): string {
-        const lang = (langCode || '').split('-')[0].toLowerCase();
+        const lang = legacyLanguage(langCode);
         return FEEDBACK_TRANSLATIONS[lang] || FEEDBACK_TRANSLATIONS.es;
     }
 
@@ -489,7 +491,7 @@ export class LegacyXmlParser {
      * Get localized "Case Study" title based on language code
      */
     getLocalizedCaseStudyTitle(langCode: string): string {
-        return this.getLocalizedIdeviceTitle('Case Study', langCode) || 'Caso práctico';
+        return this.getLocalizedIdeviceTitle('Case Study', langCode) || 'Case Study';
     }
 
     /**
@@ -498,8 +500,8 @@ export class LegacyXmlParser {
     getLocalizedIdeviceTitle(englishTitle: string, langCode: string): string | null {
         const translations = LegacyXmlParser.IDEVICE_TITLE_TRANSLATIONS[englishTitle];
         if (!translations) return null;
-        const lang = (langCode || '').split('-')[0].toLowerCase();
-        return translations[lang] || translations.es || englishTitle;
+        const lang = legacyLanguage(langCode);
+        return Object.hasOwn(translations, lang) ? translations[lang] : englishTitle;
     }
 
     /**
