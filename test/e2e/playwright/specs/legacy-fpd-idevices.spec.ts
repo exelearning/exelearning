@@ -340,6 +340,13 @@ test.describe('Legacy ELP Import - eXe 2.9 FPD iDevices (issue #2930)', () => {
         const feedback = device.locator('textarea[name="optionFeedback"]').first();
         await expect(feedback).toHaveValue(/Retroalimentación 1/);
         await feedback.fill('Updated explanation');
+        // A new option gets its own feedback field, which goes away with it.
+        const feedbacks = device.locator('textarea[name="optionFeedback"]');
+        const optionCount = await feedbacks.count();
+        await device.locator('#formPreview_buttonAddOption').click();
+        await expect(feedbacks).toHaveCount(optionCount + 1);
+        await device.locator(`#remove_option_${optionCount + 1}`).click();
+        await expect(feedbacks).toHaveCount(optionCount);
         await device.locator('#saveQuestion').click();
         await saveIdevice(page, id);
         await openPage(page, 'Verdadero o falso y espacios en blanco');

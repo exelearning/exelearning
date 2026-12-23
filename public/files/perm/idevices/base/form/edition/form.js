@@ -1442,6 +1442,13 @@ var $exeDevice = {
                 </div>
                 ${$exeDevice.createTextArea(`${$exeDevice.formPreviewId}Textarea_${randomId}`, 'small-textarea')}`;
                 this.insertAdjacentHTML('beforebegin', newOptionHTML);
+                // A question whose options carry their own feedback gives the
+                // new option an empty one to fill in.
+                if (ideviceBody.querySelector('[name="optionFeedback"]')) {
+                    this.previousElementSibling.after(
+                        $exeDevice.createOptionDetails(undefined, '')
+                    );
+                }
                 $exeTinyMCE.init('multiple-visible', '.exe-html-editor', {
                     forced_root_block: '',
                     forced_br_newlines: true,
@@ -2799,20 +2806,9 @@ var $exeDevice = {
             if (optionTextareas[index]) {
                 optionTextareas[index].value = text;
                 if (hasFeedback || images) {
-                    const details = document.createElement('div');
-                    details.className = 'form-option-details';
-                    details.innerHTML = this.optionImages(images);
-                    if (hasFeedback) {
-                        const label = document.createElement('label');
-                        label.textContent = _('Feedback');
-                        const field = document.createElement('textarea');
-                        field.name = 'optionFeedback';
-                        field.className = 'form-control';
-                        field.value = feedback || '';
-                        label.append(field);
-                        details.append(label);
-                    }
-                    optionTextareas[index].after(details);
+                    optionTextareas[index].after(
+                        this.createOptionDetails(images, hasFeedback ? feedback || '' : undefined)
+                    );
                 }
             }
 
@@ -3085,6 +3081,27 @@ var $exeDevice = {
     /** Escape plain text for safe insertion inside a double-quoted attribute. */
     escapeHtmlAttr(text) {
         return this.escapeHtmlText(text).replace(/"/g, '&quot;');
+    },
+
+    /**
+     * What an option keeps besides its text: its images and, when `feedback`
+     * is a string, a field to edit the feedback shown for that option.
+     */
+    createOptionDetails(images, feedback) {
+        const details = document.createElement('div');
+        details.className = 'form-option-details';
+        details.innerHTML = this.optionImages(images);
+        if (typeof feedback === 'string') {
+            const label = document.createElement('label');
+            label.textContent = _('Feedback');
+            const field = document.createElement('textarea');
+            field.name = 'optionFeedback';
+            field.className = 'form-control';
+            field.value = feedback;
+            label.append(field);
+            details.append(label);
+        }
+        return details;
     },
 
     // Render only the image attributes kept by the importer. Option text

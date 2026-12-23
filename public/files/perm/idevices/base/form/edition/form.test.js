@@ -883,6 +883,54 @@ describe('form iDevice edition', () => {
         expect(root.querySelector('label img').getAttribute('src')).toBe('asset://red.png');
       });
 
+      describe('adding an option', () => {
+        function openQuestion(answers) {
+          const q = buildSelectionForm();
+          $exeDevice.questionsForm[0].answers = answers;
+          const root = $exeDevice.ideviceBody;
+          root.innerHTML = `<div id="formPreview"><textarea id="formPreviewQuestion"></textarea>
+            <button id="buttonRadioCheckboxToggle" selection-type="single">toggle_off</button>
+            <div id="option_1_container"><input id="option_1" type="radio"><label></label><button id="remove_option_1"></button></div>
+            <textarea class="small-textarea"></textarea>
+            <input id="formPreview_buttonAddOption" type="button" />
+            ${$exeDevice.createFeedbackFieldset('formPreview')}</div>`;
+          $exeDevice.dataIdQuestionBeforeEdit = 'q1';
+          vi.spyOn($exeDevice, 'getEditorTinyMCEValue').mockReturnValue('Question?');
+          $exeDevice.behaviourButtonAddOption('formPreview_buttonAddOption');
+          $exeDevice.behaviourButtonRemoveOption('remove_option_1');
+          $exeDevice.setDataFromSelectionQuestion(q);
+          root.querySelector('#formPreview_buttonAddOption').click();
+          root.querySelectorAll('textarea.small-textarea')[2].value = 'Green';
+          return root;
+        }
+
+        it('gives the new option a feedback field when the options have their own feedback', () => {
+          const root = openQuestion([[true, 'Red', 'Yes'], [false, 'Blue', 'No']]);
+          const fields = root.querySelectorAll('[name="optionFeedback"]');
+
+          expect([...fields].map(field => field.value)).toEqual(['Yes', 'No', '']);
+          fields[2].value = 'Not green';
+          expect($exeDevice.createQuestionObject('formPreview', 'selection').answers).toEqual([
+            [true, 'Red', 'Yes'],
+            [false, 'Blue', 'No'],
+            [false, 'Green', 'Not green'],
+          ]);
+          root.querySelector('#remove_option_3').click();
+          expect(root.querySelectorAll('.form-option-details')).toHaveLength(2);
+        });
+
+        it('adds no feedback field to a question without per-option feedback', () => {
+          const root = openQuestion([[true, 'Red'], [false, 'Blue']]);
+
+          expect(root.querySelector('[name="optionFeedback"]')).toBeNull();
+          expect($exeDevice.createQuestionObject('formPreview', 'selection').answers).toEqual([
+            [true, 'Red'],
+            [false, 'Blue'],
+            [false, 'Green'],
+          ]);
+        });
+      });
+
       it('keeps the original marking mode and updates the answers when editing a legacy cloze', () => {
         buildSelectionForm();
         const legacyCloze = { instantMarking: true, showScore: false };
