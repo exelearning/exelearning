@@ -2439,7 +2439,7 @@ ${textArea('41', pblHtml)}
         });
     });
 
-    describe('iDevice titles as eXe 2.9 showed them (issue #2930)', () => {
+    describe('iDevice headers as eXe 2.9 showed them (issue #2930)', () => {
         const spanish = '<string role="key" value="_lang"/>\n<unicode value="es"/>';
 
         /** A text FPD iDevice; `emphasis` is the stored value element. */
@@ -2509,6 +2509,40 @@ ${textArea('300', '<p>body</p>')}
             );
 
             expect(block.name).toBe('Atención');
+        });
+
+        /** A text FPD iDevice storing `icon` as its icon name. */
+        const withIcon = (className: string, icon: string): string =>
+            fpdIdevice(className, 'Situation', fpdStyle).replace(
+                '<string role="key" value="activityTextArea"/>',
+                `<string role="key" value="icon"/>\n<unicode value="${icon}"/>\n<string role="key" value="activityTextArea"/>`,
+            );
+
+        // The icon names the FPD iDevices of eXe 2.9 store; no style had an image for them
+        it.each([
+            'autoevaluacionfpd',
+            'casopracticofpd',
+            'citasparapensarfpd',
+            'debesconocerfpd',
+            'destacadofpd',
+            'ejercicioresuelto',
+            'ejercicioresueltofpd',
+            'orientacionesfpd',
+            'parasabermasfpd',
+            'recomendacionfpd',
+            'reflexionfpd',
+        ])('imports the %s icon, which eXe 2.9 never drew, as no icon', icon => {
+            const block = firstBlock(singlePage(withIcon('CasopracticofpdIdevice', icon), spanish));
+
+            expect(block.idevices[0].icon).toBe('');
+            expect(block.iconName).toBe('');
+        });
+
+        it('keeps the theme icon an older FPD iDevice stored', () => {
+            // Para saber más stored "activity" before it had an icon of its own
+            const block = firstBlock(singlePage(withIcon('ParasabermasfpdIdevice', 'activity'), spanish));
+
+            expect(block.iconName).toBe('activity');
         });
 
         it('gives every default title a value in each language it covers', () => {

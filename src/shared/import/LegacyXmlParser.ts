@@ -130,6 +130,29 @@ export class LegacyXmlParser {
     };
 
     /**
+     * LEGACY ICONS THAT NO STYLE EVER SHIPPED
+     *
+     * The FPD iDevices of eXe 2.9 store these icon names, but no eXe 2.9 style
+     * had an image for them: with INTEF, base, cedec, kids or simplepoint the
+     * iDevice showed no icon (only UDL drew one, from the iDevice class). No
+     * theme has them either, so they would render as a broken image; they are
+     * imported as a block without icon (issue #2930).
+     */
+    static LEGACY_ICONS_WITHOUT_IMAGE: ReadonlySet<string> = new Set([
+        'autoevaluacionfpd',
+        'casopracticofpd',
+        'citasparapensarfpd',
+        'debesconocerfpd',
+        'destacadofpd',
+        'ejercicioresuelto',
+        'ejercicioresueltofpd',
+        'orientacionesfpd',
+        'parasabermasfpd',
+        'recomendacionfpd',
+        'reflexionfpd',
+    ]);
+
+    /**
      * DEFAULT IDEVICE TITLES THAT SHOULD NOT BE SHOWN AS BLOCK NAMES
      *
      * When importing legacy ELP files from eXe 2.x, iDevices often have
@@ -1567,7 +1590,9 @@ export class LegacyXmlParser {
             let iconName = '';
             if (dict) {
                 const rawIcon = this.findDictStringValue(dict, 'icon');
-                if (rawIcon) {
+                if (rawIcon && LegacyXmlParser.LEGACY_ICONS_WITHOUT_IMAGE.has(rawIcon)) {
+                    this.logger.log(`[LegacyXmlParser] iDevice icon: ${rawIcon} had no image, imported without icon`);
+                } else if (rawIcon) {
                     iconName = LegacyXmlParser.LEGACY_ICON_MAP[rawIcon] || rawIcon;
                     this.logger.log(`[LegacyXmlParser] iDevice icon: ${rawIcon} -> ${iconName}`);
                 }

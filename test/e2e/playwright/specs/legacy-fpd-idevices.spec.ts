@@ -7,7 +7,8 @@ import { gotoWorkarea, navigateToPageByTitle, openElpFile, waitForAppReady } fro
  * Issue #2930: an eXe 2.9 package with FPD iDevices lost the questions of its
  * assessment activities on import, and its blocks showed English or type-name
  * titles instead of the ones eXe 2.9 showed. Their feedback was not shown
- * either. The fixture is the example attached to the issue.
+ * either, and their icons, which no style had, became broken images. The
+ * fixture is the example attached to the issue.
  */
 const FPD_ELP_FIXTURE = path.resolve(__dirname, '../../../fixtures/old_elp_fpd_idevices.elp');
 
@@ -45,7 +46,7 @@ test.describe('Legacy ELP Import - eXe 2.9 FPD iDevices (issue #2930)', () => {
         }
     });
 
-    test('keeps the assessment questions and the titles eXe 2.9 showed', async ({
+    test('keeps the assessment questions and the block headers eXe 2.9 showed', async ({
         authenticatedPage,
         createProject,
     }) => {
@@ -89,6 +90,22 @@ test.describe('Legacy ELP Import - eXe 2.9 FPD iDevices (issue #2930)', () => {
             { name: 'Autoevaluación Selección Múltiple', type: 'form', questions: 1 },
             { name: 'Autoevaluación Verdadero/Falso', type: 'trueorfalse', questions: 1 },
         ]);
+
+        // No style of eXe 2.9 had an image for the FPD icons: no block keeps one.
+        const iconNames = await page.evaluate(() => {
+            const doc = (window as any).eXeLearning.app.project._yjsBridge.getDocumentManager().getDoc();
+            return doc
+                .getArray('navigation')
+                .toArray()
+                .flatMap((pageMap: any) =>
+                    pageMap
+                        .get('blocks')
+                        .toArray()
+                        .map((block: any) => block.get('iconName')),
+                );
+        });
+        expect(iconNames).toHaveLength(18);
+        expect([...new Set(iconNames)]).toEqual(['']);
 
         // First page: translated titles, no title where eXe 2.9 showed none,
         // and both questions of the self-assessment with their four options.
