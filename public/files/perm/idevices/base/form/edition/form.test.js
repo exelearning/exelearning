@@ -820,6 +820,20 @@ describe('form iDevice edition', () => {
 
         expect(document.querySelector('.small-textarea').value).toBe('');
       });
+
+      it('keeps the original marking mode and updates the answers when editing a legacy cloze', () => {
+        buildSelectionForm();
+        const legacyCloze = { instantMarking: true, showScore: false };
+        $exeDevice.dataIdQuestionBeforeEdit = 'q1';
+        $exeDevice.questionsForm[0].legacyCloze = legacyCloze;
+        $exeDevice.ideviceBody.innerHTML = `<div id="formPreview"><textarea id="q"></textarea>
+          <input type="checkbox" id="checkCapitalization_q" checked>
+          <input type="checkbox" id="checkStrictQualification_q"></div>`;
+        vi.spyOn($exeDevice, 'getEditorTinyMCEValue').mockReturnValue('<p><u>One</u> <u>two</u></p>');
+        expect($exeDevice.createQuestionObject('formPreview', 'fill')).toMatchObject({
+          legacyCloze, answers: ['One', 'two'], capitalization: true, strict: false,
+        });
+      });
     });
 
     describe('toggle-input delegated handler', () => {

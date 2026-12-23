@@ -90,6 +90,103 @@ describe('form iDevice export', () => {
     });
   });
 
+  describe('legacy question behavior', () => {
+    function render(...questionsData) {
+      $form.replaceResourceDirectoryPaths = (_data, text) => text;
+      const data = { id: 'legacy', questionsData, msgs: $form.msgs };
+      document.body.innerHTML = `
+        <div id="frmMainContainer-legacy">
+          <div id="form-questions-legacy">${$form.generatePage(questionsData, data)}</div>
+          <button id="form-button-show-answers-legacy">Show</button>
+        </div>`;
+      $form.bindInstantMarking(data);
+      return data;
+    }
+
+    afterEach(() => {
+      document.body.replaceChildren();
+    });
+
+    it('preserves literal pipes in legacy answers and native alternative lists', () => {
+      expect($form.fillAlternatives('A|B', { legacyCloze: {} })).toEqual(['A|B']);
+      expect($form.fillAlternatives('A|B', {})).toEqual(['A', 'B']);
+      expect($form.fillAlternatives('|A||B|', { legacyCloze: {} })).toEqual(['A', 'B']);
+    });
+
+    it('marks instant gaps, rejects empty alternatives and resets their state', () => {
+      const data = render({
+        activityType: 'fill', baseText: '<u>|Red|Rouge|</u> <u>live</u> <u>a</u>',
+        legacyCloze: { instantMarking: true, showScore: false },
+      });
+      const [color, verb, letter] = document.querySelectorAll('.fillInput');
+      const type = (input, value) => {
+        input.value = value;
+        input.dispatchEvent(new Event('input'));
+      };
+      type(color, ' rouge ');
+      expect(color.value).toBe('Rouge');
+      expect(color.getAttribute('aria-invalid')).toBe('false');
+      type(verb, 'liv');
+      expect(verb.getAttribute('aria-invalid')).toBe('true');
+      type(letter, 'a');
+      type(letter, '');
+      expect(letter.hasAttribute('aria-invalid')).toBe(false);
+      $form.checkAllQuestions(data);
+      expect(data).toMatchObject({ rightQuestions: 1, totalQuestions: 3, wrongQuestions: 2 });
+      const hide = vi.spyOn($form, 'hideScore');
+      $form.showScore(50, data);
+      expect(hide).toHaveBeenCalledWith(data.id);
+      $form.setBehaviourButtonShowAnswers(data);
+      document.getElementById('form-button-show-answers-legacy').click();
+      expect(color.value).toBe('Red');
+      expect(verb.value).toBe('live');
+      expect(verb.hasAttribute('aria-invalid')).toBe(false);
+      $form.saveScormScore = vi.fn();
+      $form.rebootGame(data);
+      expect(color.value).toBe('');
+      expect(color.hasAttribute('aria-invalid')).toBe(false);
+      expect(data.totalQuestions).toBe(0);
+    });
+
+    it('checks strict and case-sensitive gaps only on submit, alongside a native form', () => {
+      const data = render(
+        { activityType: 'fill', baseText: '<u>Energy</u> <u>East</u> <u>|a|b|</u>',
+          legacyCloze: { instantMarking: false }, strict: true, capitalization: true },
+        { activityType: 'fill', baseText: '<u>live</u> <u>town</u>' },
+      );
+      const inputs = document.querySelectorAll('.fillInput');
+      ['Enerxy', 'east', '', 'liv', 'TOWN'].forEach((value, i) => {
+        inputs[i].value = value;
+        inputs[i].dispatchEvent(new Event('input'));
+      });
+      expect(document.querySelector('[aria-invalid]')).toBeNull();
+      $form.checkAllQuestions(data);
+      expect(data).toMatchObject({ rightQuestions: 1, totalQuestions: 4, wrongQuestions: 3 });
+      expect(inputs[0].getAttribute('aria-invalid')).toBe('true');
+      expect(inputs[3].value).toBe('liv');
+      inputs[1].value = 'East';
+      inputs[2].value = 'b';
+      inputs[4].value = 'xx';
+      $form.checkAllQuestions(data);
+      expect(data).toMatchObject({ rightQuestions: 2, totalQuestions: 4, wrongQuestions: 2 });
+    });
+
+    it.each([
+      ['live', 'liv', false], ['word', 'wore', false], ['energy', 'enexxy', true],
+      ['energy', 'xenergy', true], ['energy', 'nergy', true], ['energy', 'en', false],
+      ['energy', 'computer', false], ['energy', 'abcdefghijkl', false],
+    ])('compares 2.9 answers %s and %s using the legacy tolerance', (answer, guess, expected) => {
+      expect($form.matchesLegacyCloze(answer, guess)).toBe(expected);
+    });
+
+    it.each([
+      ['book', 'bok', true], ['book', 'books', true], ['book', 'bock', true],
+      ['book', 'cok', false], ['book', 'books!', false], ['😀ab', '😀ac', true],
+    ])('preserves one-edit tolerance for native answers %s and %s', (answer, guess, expected) => {
+      expect($form.withinOneEdit(answer, guess)).toBe(expected);
+    });
+  });
+
   describe('formatTime', () => {
     it('formats seconds to mm:ss format', () => {
       expect($form.formatTime(0)).toBe('00:00');

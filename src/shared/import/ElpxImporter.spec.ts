@@ -821,12 +821,14 @@ describe('ElpxImporter', () => {
                 answers: ['energía', 'Sol', 'efecto invernadero', 'azul'],
                 capitalization: true,
                 strict: true,
+                legacyCloze: { instantMarking: false, showScore: true },
             });
             expect(gaps.feedbackRight).toContain('Las palabras eran');
             expect(cloze.props).not.toHaveProperty('eXeIdeviceTextAfter');
 
             const [langGaps] = clozeLang.props.questionsData;
             expect(langGaps).toMatchObject({ answers: ['is', 'live', 'have'], capitalization: false, strict: false });
+            expect(langGaps.legacyCloze).toEqual({ instantMarking: true, showScore: true });
             expect(langGaps.feedbackWrong).toContain('The words were');
         });
     });

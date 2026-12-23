@@ -209,9 +209,9 @@ export abstract class BaseLegacyHandler implements IdeviceHandler {
      *
      * @param dict - Dictionary element
      * @param key - Key to find
-     * @returns Boolean value (false if not found)
+     * @returns Boolean value or the supplied default when absent
      */
-    findDictBoolValue(dict: Element, key: string): boolean {
+    findDictBoolValue(dict: Element, key: string, fallback = false): boolean {
         const children = this.getChildElements(dict);
         for (let i = 0; i < children.length; i++) {
             const child = children[i];
@@ -226,7 +226,7 @@ export abstract class BaseLegacyHandler implements IdeviceHandler {
                 }
             }
         }
-        return false;
+        return fallback;
     }
 
     /**

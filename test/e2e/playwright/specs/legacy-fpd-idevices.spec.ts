@@ -231,10 +231,19 @@ test.describe('Legacy ELP Import - eXe 2.9 FPD iDevices (issue #2930)', () => {
         await expect(cloze.getByText('Las palabras eran')).toHaveCount(0);
         await fillIn(cloze, ['Energía', 'sol', 'efecto invernadero', 'azul']);
         await expect(cloze.locator('.form-feedback-message.form-feedback-wrong')).toContainText('Las palabras eran');
+        await expect(cloze.locator('[id^="form-score-"]')).toContainText('2/4');
 
-        // Cloze that ignores case and accepts a small spelling slip.
+        // Even in loose mode, 2.9 required short words to match exactly.
         const clozeLang = page.locator('#node-content article.box').nth(2);
+        const secondGap = clozeLang.locator('input.fillInput').nth(1);
+        await secondGap.fill('liv');
+        await expect(secondGap).toHaveAttribute('aria-invalid', 'true');
         await fillIn(clozeLang, ['Is', 'liv', 'have']);
+        await expect(clozeLang.locator('.form-feedback-message.form-feedback-wrong')).toContainText('The words were');
+        await expect(clozeLang.locator('[id^="form-score-"]')).toContainText('2/3');
+        await clozeLang.locator('[id^="form-button-reset-"]').click();
+        await expect(secondGap).not.toHaveAttribute('aria-invalid');
+        await fillIn(clozeLang, ['Is', 'live', 'have']);
         await expect(clozeLang.locator('.form-feedback-message.form-feedback-correct')).toContainText('The words were');
     });
 

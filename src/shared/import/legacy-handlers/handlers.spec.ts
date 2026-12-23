@@ -1973,12 +1973,31 @@ describe('FillHandler', () => {
                 expect(questions[0]).toMatchObject({ capitalization: false, strict: false });
             });
 
-            it('should not store options the form iDevice does not read', () => {
-                const props = handler.extractProperties(cloze(flag('instantMarking', true)));
+            it('preserves instant marking and the score toggle per legacy question', () => {
+                const props = handler.extractProperties(cloze(flag('instantMarking', true) + flag('showScore', false)));
+                expect(props.questionsData).toMatchObject([
+                    { legacyCloze: { instantMarking: true, showScore: false } },
+                ]);
 
                 expect(props).not.toHaveProperty('ignoreCaps');
                 expect(props).not.toHaveProperty('strictMarking');
                 expect(props).not.toHaveProperty('instantMarking');
+            });
+
+            it('reads the options of the field that supplied the text', () => {
+                const dict = createDomElement(`<dictionary>
+                    <string role="key" value="_content"/><instance class="unused"><dictionary/></instance>
+                    <string role="key" value="_cloze"/><instance class="exe.engine.field.ClozeField"><dictionary>
+                    <string role="key" value="clozeText"/><unicode value="&lt;u&gt;|red|rouge|&lt;/u&gt;"/>
+                    ${flag('checkCaps', true)}
+                    </dictionary></instance></dictionary>`);
+                expect(handler.extractProperties(dict).questionsData).toMatchObject([
+                    {
+                        answers: ['|red|rouge|'],
+                        capitalization: true,
+                        legacyCloze: { instantMarking: false, showScore: true },
+                    },
+                ]);
             });
 
             it('should show the feedback only once the learner checks the answers', () => {

@@ -1849,6 +1849,7 @@ var $exeDevice = {
 
     createQuestionObject(containerId, questionType) {
         const question = $exeDevice.getCuestionDefault();
+        const previous = this.questionsForm[this.getQuestionIndexById(this.dataIdQuestionBeforeEdit)];
         question.activityType = questionType;
         const container = $exeDevice.ideviceBody.querySelector(
             `#${containerId}`
@@ -1924,6 +1925,12 @@ var $exeDevice = {
                 question.strict = container.querySelector(
                     `#${$exeDevice.checkStrictQualificationId}_${tinyTextareaId}`
                 ).checked;
+                if (previous?.legacyCloze) {
+                    question.legacyCloze = previous.legacyCloze;
+                    const template = document.createElement('template');
+                    template.innerHTML = question.baseText;
+                    question.answers = Array.from(template.content.querySelectorAll('u'), gap => gap.textContent.trim());
+                }
                 break;
         }
 
