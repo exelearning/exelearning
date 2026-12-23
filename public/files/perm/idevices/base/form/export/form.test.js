@@ -181,7 +181,7 @@ describe('form iDevice export', () => {
       expect(hide).toHaveBeenCalledWith(data.id);
       $form.setBehaviourButtonShowAnswers(data);
       document.getElementById('form-button-show-answers-legacy').click();
-      expect(color.value).toBe('Red');
+      expect(color.value).toBe('Red — Rouge');
       expect(verb.value).toBe('live');
       expect(verb.hasAttribute('aria-invalid')).toBe(false);
       $form.saveScormScore = vi.fn();
@@ -189,6 +189,28 @@ describe('form iDevice export', () => {
       expect(color.value).toBe('');
       expect(color.hasAttribute('aria-invalid')).toBe(false);
       expect(data.totalQuestions).toBe(0);
+    });
+
+    it.each([
+      ['|Sol|sol|', 'Sol — sol'],
+      [' |a|b|c| ', 'a — b — c'],
+      ['|Sol|', '|Sol|'],
+      ['|a||b|', '|a||b|'],
+      ['|', '|'],
+      ['Sol|sol', 'Sol|sol'],
+    ])('shows the eXe 2.9 solution of the legacy gap %s', (stored, shown) => {
+      expect($form.legacyClozeSolution(stored)).toBe(shown);
+    });
+
+    it('shows every alternative of a gap, as each format stores them', () => {
+      const data = render(
+        { activityType: 'fill', baseText: '<u>|Sol|sol|</u>', legacyCloze: { instantMarking: false } },
+        { activityType: 'fill', baseText: '<u>red|rouge</u>' },
+      );
+      $form.setBehaviourButtonShowAnswers(data);
+      document.getElementById('form-button-show-answers-legacy').click();
+
+      expect([...document.querySelectorAll('.fillInput')].map(input => input.value)).toEqual(['Sol — sol', 'red|rouge']);
     });
 
     it('checks strict and case-sensitive gaps only on submit, alongside a native form', () => {

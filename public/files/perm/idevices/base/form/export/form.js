@@ -1628,8 +1628,9 @@ var $form = {
         const $formPreview = $(`#form-questions-${data.id}`);
         const showFillInput = ($input) => {
             const index = $input.closest('.FormView_fill').attr('data-question-index');
-            const answers = this.fillAlternatives($input.next().text(), data.questionsData?.[index]);
-            $input.css('border-color', '').removeAttr('aria-invalid').val(answers[0] || '');
+            const answer = $input.next().text();
+            const solution = data.questionsData?.[index]?.legacyCloze ? this.legacyClozeSolution(answer) : answer;
+            $input.css('border-color', '').removeAttr('aria-invalid').val(solution);
         };
         const showTrueFalse = ($container) => {
             const answer = parseInt($container.data('answer'), 10);
@@ -1832,6 +1833,16 @@ var $form = {
             return answer ? [answer] : [];
         }
         return answer.split('|').map(word => word.trim()).filter(Boolean);
+    },
+
+    // What eXe 2.9 showed as the solution of a gap: every alternative of a
+    // wrapped list such as |Sun|sun|, joined by em dashes ("Sun — sun"), or
+    // the stored text when the list has a single or an empty alternative.
+    legacyClozeSolution(text) {
+        const answer = text.trim();
+        if (answer.length < 2 || !answer.startsWith('|') || !answer.endsWith('|')) return answer;
+        const alternatives = answer.slice(1, -1).split('|');
+        return alternatives.length > 1 && !alternatives.includes('') ? alternatives.join(' \u2014 ') : answer;
     },
 
     // eXe 2.9 compared both alignments, allowing a length-dependent

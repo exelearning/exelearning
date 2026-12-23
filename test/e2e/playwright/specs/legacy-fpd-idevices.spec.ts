@@ -373,6 +373,9 @@ test.describe('Legacy ELP Import - eXe 2.9 FPD iDevices (issue #2930)', () => {
         await cloze.locator('[id^="form-button-check-"]').click();
         await expect(cloze.locator('.form-feedback-wrong')).toBeVisible();
         await expect(cloze.locator('[id^="form-score-"]')).toContainText('3/4');
+        // As eXe 2.9 did, the solution of a gap lists every alternative.
+        await cloze.locator('[id^="form-button-show-answers-"]').click();
+        await expect(cloze.locator('.fillInput').nth(1)).toHaveValue('Sol — sol');
         const language = page.locator('#node-content .idevice_node.form').nth(1);
         await language.locator('.fillInput').nth(1).fill('liv');
         await expect(language.locator('.fillInput').nth(1)).toHaveAttribute('aria-invalid', 'true');
