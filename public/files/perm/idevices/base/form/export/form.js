@@ -461,7 +461,7 @@ var $form = {
         let hiddenLinks = '';
         const urlsArray = Array.from(mediaUrls).map((json) => JSON.parse(json));
         urlsArray.forEach((media, index) => {
-            hiddenLinks += `<a href="${media.url}" class="js-hidden form-media-${media.type}">${index}</a>`;
+            hiddenLinks += `<a href="${this.escapeHtmlAttr(media.url)}" class="js-hidden form-media-${media.type}">${index}</a>`;
         });
         // Combine full elements and hidden links
         const mediaHtml = `<div class="questionsMedia" style="display:none">${[...fullElements].join('')}${hiddenLinks}</div>`;

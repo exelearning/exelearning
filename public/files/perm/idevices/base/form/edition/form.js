@@ -1469,6 +1469,7 @@ var $exeDevice = {
             options.forEach((option, index) => {
                 option.id = `option_${index + 1}`;
                 if (option.nextElementSibling) {
+                    option.nextElementSibling.htmlFor = option.id;
                     option.nextElementSibling.innerHTML = `${_('Option')} ${index + 1}`;
                     if (option.nextElementSibling.nextElementSibling) {
                         option.nextElementSibling.nextElementSibling.id = `remove_option_${index + 1}`;
@@ -2747,9 +2748,9 @@ var $exeDevice = {
         }
 
         let questionTextarea = $exeDevice.ideviceBody.querySelector(
-            `TEXTAREA[id^=${$exeDevice.formPreviewId}`
+            `TEXTAREA[id^="${$exeDevice.formPreviewId}"]`
         );
-        questionTextarea.innerHTML = questionData.baseText.replace(
+        questionTextarea.value = questionData.baseText.replace(
             /<p>\s*(<br\s*\/?>)?\s*<\/p>/gi,
             ''
         );
@@ -2760,56 +2761,54 @@ var $exeDevice = {
             buttonAddOption.click();
         }
 
-        // Owned by the edition: the deferred fill must not write into the form
-        // of the iDevice that replaced this one.
-        this.$lifecycle.setTimeout(() => {
-            let optionTextareas = $exeDevice.ideviceBody.querySelectorAll(
-                'TEXTAREA.small-textarea'
-            );
-            if (
-                $exeDevice.ideviceBody.querySelector(`#option_1_container`) !==
-                null
-            ) {
-                $exeDevice.ideviceBody
-                    .querySelector(`#option_1_container`)
-                    .querySelector('INPUT').checked = false;
+        // Adding an option inserts its plain textarea synchronously. Populate
+        // it before a quick save or cancel can switch to a different question.
+        let optionTextareas = $exeDevice.ideviceBody.querySelectorAll(
+            'TEXTAREA.small-textarea'
+        );
+        if (
+            $exeDevice.ideviceBody.querySelector(`#option_1_container`) !==
+            null
+        ) {
+            $exeDevice.ideviceBody
+                .querySelector(`#option_1_container`)
+                .querySelector('INPUT').checked = false;
+        }
+
+        questionData.answers.forEach((answer, index) => {
+            const [isCorrect, text] = answer;
+
+            if (optionTextareas[index]) {
+                optionTextareas[index].value = text;
             }
 
-            questionData.answers.forEach((answer, index) => {
-                const [isCorrect, text] = answer;
-
-                if (optionTextareas[index]) {
-                    optionTextareas[index].value = text;
-                }
-
-                const optionInput = $exeDevice.ideviceBody.querySelector(
-                    `#option_${index + 1}_container INPUT`
-                );
-                if (optionInput) {
-                    optionInput.checked = isCorrect;
-                }
-            });
-            const suggestionInput = $exeDevice.ideviceBody.querySelector(
-                '[name="questionSuggestion"]'
+            const optionInput = $exeDevice.ideviceBody.querySelector(
+                `#option_${index + 1}_container INPUT`
             );
-            if (suggestionInput && questionData.suggestion) {
-                suggestionInput.value = questionData.suggestion;
+            if (optionInput) {
+                optionInput.checked = isCorrect;
             }
+        });
+        const suggestionInput = $exeDevice.ideviceBody.querySelector(
+            '[name="questionSuggestion"]'
+        );
+        if (suggestionInput && questionData.suggestion) {
+            suggestionInput.value = questionData.suggestion;
+        }
 
-            const feedbackRightInput = $exeDevice.ideviceBody.querySelector(
-                '[name="questionFeedbackRight"]'
-            );
-            if (feedbackRightInput && questionData.feedbackRight) {
-                feedbackRightInput.value = questionData.feedbackRight;
-            }
+        const feedbackRightInput = $exeDevice.ideviceBody.querySelector(
+            '[name="questionFeedbackRight"]'
+        );
+        if (feedbackRightInput && questionData.feedbackRight) {
+            feedbackRightInput.value = questionData.feedbackRight;
+        }
 
-            const feedbackWrongInput = $exeDevice.ideviceBody.querySelector(
-                '[name="questionFeedbackWrong"]'
-            );
-            if (feedbackWrongInput && questionData.feedbackWrong) {
-                feedbackWrongInput.value = questionData.feedbackWrong;
-            }
-        }, 100);
+        const feedbackWrongInput = $exeDevice.ideviceBody.querySelector(
+            '[name="questionFeedbackWrong"]'
+        );
+        if (feedbackWrongInput && questionData.feedbackWrong) {
+            feedbackWrongInput.value = questionData.feedbackWrong;
+        }
     },
 
     setDataFromFillQuestion(question) {

@@ -788,17 +788,7 @@ describe('form iDevice edition', () => {
           </div>
         `;
         const root = document.getElementById('body');
-        // `setDataFromSelectionQuestion` builds one attribute selector without
-        // its closing bracket (`TEXTAREA[id^=formPreview`), which every engine
-        // rejects. That defect is out of scope here — the shim keeps the
-        // selector usable so the teardown behaviour can be observed.
-        $exeDevice.ideviceBody = {
-          querySelector: (selector) =>
-            root.querySelector(
-              selector.includes('[') && !selector.includes(']') ? `${selector}]` : selector
-            ),
-          querySelectorAll: (selector) => root.querySelectorAll(selector),
-        };
+        $exeDevice.ideviceBody = root;
         $exeDevice.formPreviewId = 'formPreview';
         $exeDevice.questionsForm = [
           {
@@ -816,8 +806,7 @@ describe('form iDevice edition', () => {
         const question = buildSelectionForm();
 
         $exeDevice.setDataFromSelectionQuestion(question);
-        vi.advanceTimersByTime(100);
-
+        // A save immediately after opening the editor must already have the data.
         expect(document.querySelector('.small-textarea').value).toBe('Answer A');
       });
 
@@ -826,6 +815,7 @@ describe('form iDevice edition', () => {
 
         $exeDevice.setDataFromSelectionQuestion(question);
         $exeDevice.$lifecycle.destroy();
+        document.querySelector('.small-textarea').value = '';
         vi.advanceTimersByTime(500);
 
         expect(document.querySelector('.small-textarea').value).toBe('');
