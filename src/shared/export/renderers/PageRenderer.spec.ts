@@ -1138,6 +1138,39 @@ describe('PageRenderer', () => {
             );
         });
 
+        it('should load base.css right after Bootstrap, so that iDevices, libraries and themes override it', () => {
+            const pages = [
+                createTestPage({
+                    blocks: [
+                        {
+                            id: 'b1',
+                            name: 'Block',
+                            order: 0,
+                            components: [{ id: 'c1', type: 'text', order: 0, content: '<p>Hello</p>', properties: {} }],
+                        },
+                    ],
+                }),
+            ];
+            const options = { detectedLibraries: ['exe_effects'], addAccessibilityToolbar: true };
+            const theme = { themeFiles: ['style.css', 'style.js'] };
+            const pageOptions = { projectTitle: 'Test', basePath: '', allPages: pages, usedIdevices: ['text'] };
+
+            for (const html of [
+                renderer.renderSinglePage(pages, { ...options, usedIdevices: ['text'] }),
+                renderer.render(pages[0], { ...pageOptions, ...options, ...theme }),
+            ]) {
+                const sheets = Array.from(html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g), match => match[1]);
+                expect(sheets).toEqual([
+                    'libs/bootstrap/bootstrap.min.css',
+                    'content/css/base.css',
+                    'idevices/text/text.css',
+                    'libs/exe_effects/exe_effects.css',
+                    'libs/exe_atools/exe_atools.css',
+                    'theme/style.css',
+                ]);
+            }
+        });
+
         it('should match the multi-page stylesheet order for theme, libraries and base.css', () => {
             const pages = [createTestPage()];
             const options = { detectedLibraries: ['exe_effects'], addAccessibilityToolbar: true };

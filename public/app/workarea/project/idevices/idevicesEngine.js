@@ -2988,6 +2988,10 @@ export default class IdevicesEngine {
     /**
      * Import a style and inserting it in the page
      *
+     * The styles of the exported view go before those of the theme, as in the
+     * exported pages, so that the theme wins with rules of the same weight. The
+     * ones of the edition form go last: a theme must not restyle the form.
+     *
      * @param {*} path
      * @param {*} idevice
      * @param {*} status
@@ -3008,7 +3012,12 @@ export default class IdevicesEngine {
             (match, quote, path) => `url(${quote}${idevicePath}${path}${quote})`
         );
         style.innerHTML = cssText;
-        document.querySelector('head').append(style);
+        const themeStyle =
+            status == 'export'
+                ? document.querySelector('head .theme-style')
+                : null;
+        if (themeStyle) themeStyle.before(style);
+        else document.querySelector('head').append(style);
         return style;
     }
 

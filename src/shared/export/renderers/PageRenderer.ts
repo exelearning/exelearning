@@ -327,6 +327,10 @@ ${this.renderPassScoreEveryActivityMeta(passScoreEveryActivity)}${licenseUrl ? `
         // CSS AFTER scripts (legacy order)
         head += `<link rel="stylesheet" href="${basePath}libs/bootstrap/bootstrap.min.css">`;
 
+        // Base CSS: the minimum for the content to look right. It goes before the iDevices, the
+        // libraries and the theme, as in the editor, so that any of them can override it.
+        head += `\n<link rel="stylesheet" href="${basePath}content/css/base.css">`;
+
         // iDevice-specific scripts and CSS (script before CSS for each)
         const jsScripts = this.ideviceRenderer.getJsScripts(usedIdevices, basePath);
         const cssLinks = this.ideviceRenderer.getCssLinks(usedIdevices, basePath);
@@ -358,8 +362,6 @@ ${this.renderPassScoreEveryActivityMeta(passScoreEveryActivity)}${licenseUrl ? `
             head += `\n<script src="${basePath}libs/exe_atools/exe_atools.js"> </script>`;
             head += `<link rel="stylesheet" href="${basePath}libs/exe_atools/exe_atools.css">`;
         }
-        // Base CSS and theme
-        head += `\n<link rel="stylesheet" href="${basePath}content/css/base.css">`;
 
         // Theme files: include all JS first, then all CSS, in alphabetical order
         // If themeFiles is empty, fall back to legacy names for backwards compatibility
@@ -1374,8 +1376,8 @@ ${sectionContent}
             }
         }
 
-        // Stylesheet order must match the multi-page export (see buildHead): content-detected
-        // libraries and the accessibility toolbar first, then base.css, then the theme last.
+        // Stylesheet order must match the multi-page export: base.css right after Bootstrap, then the
+        // iDevices, the content-detected libraries and the accessibility toolbar, and the theme last.
         // exe_effects.css styles components with the same specificity the theme uses, so the
         // theme only wins the tie when its sheet comes last (#2282).
         const libraryIncludes = this.renderDetectedLibraries(effectiveDetectedLibraries, '');
@@ -1412,8 +1414,8 @@ ${this.renderFavicon('', faviconPath, faviconType)}
 <script src="libs/exe_export.js"> </script>
 ${options.printContext ? renderPrintContextScript(options.printContext) : ''}
 <script src="libs/bootstrap/bootstrap.bundle.min.js"> </script>
-<link rel="stylesheet" href="libs/bootstrap/bootstrap.min.css">${ideviceIncludes}${libraryIncludes}${atoolsIncludes}
-<link rel="stylesheet" href="content/css/base.css">
+<link rel="stylesheet" href="libs/bootstrap/bootstrap.min.css">
+<link rel="stylesheet" href="content/css/base.css">${ideviceIncludes}${libraryIncludes}${atoolsIncludes}
 ${themeIncludes}
 ${customStyles ? `<style>\n${customStyles}\n</style>` : ''}
 ${addMathJax ? `<script src="libs/exe_math/tex-mml-svg.js"> </script>` : ''}
