@@ -353,6 +353,48 @@ describe('crossword iDevice export', () => {
     });
   });
 
+  describe('plain words in definitions and the grid', () => {
+    afterEach(() => {
+      document.body.innerHTML = '';
+    });
+
+    it.each(['A<B', 'A&lt;B', 'WATER', '<img src=x onerror=alert(1)>'])(
+      'shows the literal word %s without interpreting its markup', word => {
+        $eXeCrucigrama.options[0] = { half: 0, msgs: { msgSolutionWord: 'Answer' } };
+        const html = $eXeCrucigrama.createDefinition({
+          word, definition: '<b>Definition</b>', url: '', audio: '',
+        }, 0, 0);
+        document.body.innerHTML = html;
+
+        const shown = document.querySelector('.CCGMP-WordDef');
+        expect(shown.textContent).toBe(word);
+        expect(shown.children.length).toBe(0);
+        expect(document.querySelector('.CCGMP-InputWordDef').value).toBe('_'.repeat(word.length));
+        expect(document.querySelector('b').textContent).toBe('Definition');
+      }
+    );
+
+    it('uses canonical characters for cell count and expected answers, including legacy plain words', () => {
+      const words = ['A<B', 'WATER'];
+      const options = {
+        boardSize: $eXeCrucigrama.boardSize,
+        half: 0,
+        wordsGame: words.map(word => ({ word })),
+        grid: [], mappedWords: [], occupiedRows: new Set(), occupiedColumns: new Set(),
+      };
+      $eXeCrucigrama.options[0] = options;
+      $eXeCrucigrama.generateLayout(0);
+
+      expect(options.wordsGame.map(item => item.word).sort()).toEqual([...words].sort());
+      for (let index = 0; index < options.wordsGame.length; index++) {
+        const cells = options.mappedWords[index];
+        const expected = options.wordsGame[index].word;
+        expect(cells).toHaveLength(expected.length);
+        expect(cells.map(({ row, col }) => options.grid[row][col].letter).join('')).toBe(expected);
+      }
+    });
+  });
+
   describe('generateLayout (crossing-maximising solver)', () => {
     function runLayout(words) {
       const mOptions = {

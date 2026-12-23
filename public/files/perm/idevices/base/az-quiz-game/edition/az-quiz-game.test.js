@@ -11,7 +11,6 @@
  * - placeImageWindows: Image dimension calculations (with mocked jQuery)
  * - rearrangeAlphabet: Alphabet rearrangement
  * - escapeHtml: HTML character escaping
- * - removeTags: HTML tag removal
  */
 /* eslint-disable no-undef */
 import { readFileSync } from 'fs';
@@ -488,28 +487,6 @@ describe('az-quiz-game iDevice', () => {
     });
   });
 
-  describe('removeTags', () => {
-    it('removes simple HTML tags', () => {
-      const result = $exeDevice.removeTags('<p>Hello</p>');
-      expect(result).toBe('Hello');
-    });
-
-    it('removes nested HTML tags', () => {
-      const result = $exeDevice.removeTags('<div><p><strong>Text</strong></p></div>');
-      expect(result).toBe('Text');
-    });
-
-    it('handles text without tags', () => {
-      const result = $exeDevice.removeTags('Plain text');
-      expect(result).toBe('Plain text');
-    });
-
-    it('handles empty string', () => {
-      const result = $exeDevice.removeTags('');
-      expect(result).toBe('');
-    });
-  });
-
   describe('i18n', () => {
     it('is defined', () => {
       expect($exeDevice.i18n).toBeUndefined(); // Note: i18n is defined in refreshTranslations
@@ -922,4 +899,302 @@ describe('az-quiz-game minimum score text', () => {
 
         expect(saveAndReadMsgs().msgPassScore).toBe('Nota mínima para superar la actividad: %s');
     });
+});
+
+
+describe('az-quiz-game save', () => {
+  // The real helpers, taken before other suites replace $exeDevicesEdition.
+  const realCommon = global.$exeDevicesEdition.iDevice.common;
+  let device;
+  let saved;
+
+  beforeEach(() => {
+    saved = {
+      $: global.$,
+      jQuery: global.jQuery,
+      document: global.document,
+      translate: global._,
+      edition: global.$exeDevicesEdition,
+      tinymce: global.tinymce,
+    };
+    global.$ = realEnvironment.$;
+    global.jQuery = realEnvironment.jQuery;
+    global.document = realEnvironment.document;
+    global._ = realEnvironment.translate;
+    global.tinymce = { editors: [{ getContent: () => '' }, { getContent: () => '' }] };
+    global.$exeDevicesEdition = {
+      iDevice: {
+        common: realCommon,
+        gamification: {
+          itinerary: { getValues: () => ({}), setValues: () => {} },
+          progressBar: { getValues: () => ({}), setValues: () => {} },
+          passScore: { getValues: () => ({}), setValues: () => {} },
+          scorm: { getValues: () => ({}), setValues: () => {} },
+        },
+      },
+    };
+    global.$exeDevice = undefined;
+    device = global.loadIdevice(join(__dirname, 'az-quiz-game.js'));
+    device.letters = 'A';
+    vi.spyOn(device, 'getIdeviceID').mockReturnValue('rosco-1');
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+    global.$ = saved.$;
+    global.jQuery = saved.jQuery;
+    global.document = saved.document;
+    global._ = saved.translate;
+    global.$exeDevicesEdition = saved.edition;
+    global.tinymce = saved.tinymce;
+  });
+
+  const form = (word, definition) => {
+    document.body.innerHTML = `
+      <input class="roscoWordEdition">
+      <input class="roscoDefinitionEdition">
+      <img class="roscoStartEdition" src="roscoStart.png">`;
+    document.querySelector('.roscoWordEdition').value = word;
+    document.querySelector('.roscoDefinitionEdition').value = definition;
+  };
+
+  it('writes what reading the definition leaves as text, since the game shows it as HTML', () => {
+    // A Moodle definition encoded twice reaches its field as a tag written as entities.
+    form('Apple', '&lt;img src="x" onerror="window.ran = true"&gt; A fruit');
+
+    const [word] = device.validateData().wordsGame;
+
+    expect(word.definition).toBe('&lt;img src="x" onerror="window.ran = true"> A fruit');
+    expect(word.word).toBe('Apple');
+  });
+
+  it('keeps the word as read, since the game compares it as text', () => {
+    form('A&lt;B', 'Less than');
+
+    const [word] = device.validateData().wordsGame;
+
+    expect(word.word).toBe('A<B');
+  });
+
+  it('keeps a "<" that opens no tag, typed or from a text file, in the word and the definition', () => {
+    form('a<b', String.raw`When is \(x<y\) true? Unless x<y`);
+
+    const [word] = device.validateData().wordsGame;
+
+    expect(word.word).toBe('a<b');
+    expect(word.definition).toBe(String.raw`When is \(x&lt;y\) true? Unless x&lt;y`);
+  });
+
+  it('keeps ordinary text, and the text of markup, as before', () => {
+    form('Apple', 'R&D: <b>a</b> fruit');
+
+    const [word] = device.validateData().wordsGame;
+
+    expect(word.definition).toBe('R&D: a fruit');
+  });
+
+  it.each([
+    ['A&lt;B', 'A<B'],
+    ['A&amp;lt;B', 'A&lt;B'],
+    ['AT&T', 'AT&T'],
+    ['Apple', 'Apple'],
+  ])('preserves the saved word %s through repeated edit/save cycles', (input, expected) => {
+    form(input, 'Definition');
+    let data = device.validateData();
+    expect(data.wordsGame[0].word).toBe(expected);
+
+    for (let edit = 0; edit < 2; edit++) {
+      device.updateFieldGame(data);
+      data = device.validateData();
+      expect(data.wordsGame[0].word).toBe(expected);
+      expect(document.querySelector('.roscoWordEdition').value).toBe(input);
+    }
+  });
+
+  describe('after a Moodle or glossary import', () => {
+    // happy-dom misreads CDATA; use Moodle's equivalent XML-escaped form here.
+    const xmlText = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+    beforeEach(() => {
+      document.body.innerHTML = `
+        <div class="roscoWordMutimediaEdition">
+          <h3 class="roscoLetterEdition">A</h3>
+          <input class="roscoWordEdition">
+          <input class="roscoDefinitionEdition">
+          <img class="roscoStartEdition" src="roscoStart.png">
+        </div>`;
+    });
+
+    it('saves the text of a Moodle answer and its question, which fill their fields as HTML source', () => {
+      device.importCuestionaryXML(`<quiz><question type="shortanswer">
+        <questiontext format="html"><text>${xmlText('Less &lt;b&gt; than')}</text></questiontext>
+        <answer fraction="100"><text>${xmlText('A&lt;B')}</text></answer>
+      </question></quiz>`);
+
+      expect(document.querySelector('.roscoWordEdition').value).toBe('A&lt;B');
+      const [word] = device.validateData().wordsGame;
+      expect(word.word).toBe('A<B');
+      expect(word.definition).toBe('Less &lt;b> than');
+    });
+
+    it.each([
+      ['a broken file', '<quiz><question></quiz>'],
+      ['a well-formed file that is neither a quiz nor a glossary', '<rss><channel/></rss>'],
+    ])('says the format is wrong for %s, without throwing', (_kind, xml) => {
+      const alert = vi.spyOn(eXe.app, 'alert').mockImplementation(() => {});
+
+      expect(() => device.importMoodle(xml)).not.toThrow();
+
+      expect(alert).toHaveBeenCalledWith('Sorry, wrong file format');
+      alert.mockRestore();
+    });
+
+    it('saves a Moodle answer with a "<" that opens no tag', () => {
+      device.importCuestionaryXML(`<quiz><question type="shortanswer">
+        <questiontext format="html"><text>Less than</text></questiontext>
+        <answer fraction="100"><text>${xmlText('a<b')}</text></answer>
+      </question></quiz>`);
+
+      expect(device.validateData().wordsGame[0].word).toBe('a<b');
+    });
+
+    it('saves the TeX of a Moodle question with the "<" of its formulas', () => {
+      device.importCuestionaryXML(`<quiz><question type="shortanswer">
+        <questiontext format="html"><text>${xmlText(String.raw`<p>When is \(x<y\) true?</p>`)}</text></questiontext>
+        <answer fraction="100"><text>APPLE</text></answer>
+      </question></quiz>`);
+
+      const [word] = device.validateData().wordsGame;
+      expect(word.word).toBe('APPLE');
+      expect(word.definition).toBe(String.raw`When is \(x&lt;y\) true?`);
+    });
+
+    it.each([
+      [String.raw`When is \(x<y\) true?`, String.raw`When is \(x&lt;y\) true?`],
+      [String.raw`<p>When is \(x&lt;y\land y>0\) true?</p>`, String.raw`When is \(x&lt;y\land y>0\) true?`],
+      ['<p>H<sub>2</sub>O &lt;b&gt;</p>', 'H2O &lt;b>'],
+    ])('saves the text of a glossary entry, the TeX of its definition kept: %s', (definition, expected) => {
+      device.importGlosary(`<GLOSSARY><INFO><ENTRIES><ENTRY>
+        <CONCEPT>${xmlText('A&lt;B')}</CONCEPT><DEFINITION>${xmlText(definition)}</DEFINITION>
+      </ENTRY></ENTRIES></INFO></GLOSSARY>`);
+
+      const [word] = device.validateData().wordsGame;
+      expect(word.word).toBe('A<B');
+      expect(word.definition).toBe(expected);
+    });
+
+    const quiz = answers => `<quiz>${answers.map(answer => `<question type="shortanswer">
+        <questiontext format="html"><text>Clue</text></questiontext>
+        <answer fraction="100"><text>${xmlText(answer)}</text></answer>
+      </question>`).join('')}</quiz>`;
+    const glossary = concepts => `<GLOSSARY><INFO><ENTRIES>${concepts.map(concept => `<ENTRY>
+        <CONCEPT>${xmlText(concept)}</CONCEPT><DEFINITION>Clue</DEFINITION>
+      </ENTRY>`).join('')}</ENTRIES></INFO></GLOSSARY>`;
+
+    it.each([
+      ['a Moodle answer', 'importCuestionaryXML', quiz],
+      ['a glossary concept', 'importGlosary', glossary],
+    ])('chooses the letter of %s from the text that saving reads back', (_kind, importer, xml) => {
+      // Consonants are offered first: the M of "&amp;", in the answer written
+      // for its field, is not in its text "A&lt;E".
+      device.letters = 'AELMT';
+      document.body.innerHTML = [...device.letters]
+        .map(letter => `<div class="roscoWordMutimediaEdition">
+          <h3 class="roscoLetterEdition">${letter}</h3>
+          <input class="roscoWordEdition">
+          <input class="roscoDefinitionEdition">
+          <img class="roscoStartEdition" src="roscoStart.png">
+        </div>`)
+        .join('');
+
+      device[importer](xml(['APPLE', 'LION', 'TIGER', 'A&amp;lt;E']));
+
+      const data = device.validateData();
+      expect(data && data.wordsGame.map(({ letter, word, type }) => `${letter} ${word} ${type}`)).toEqual([
+        'A APPLE 0',
+        'E A&lt;E 1',
+        'L LION 0',
+        'M  0',
+        'T TIGER 0',
+      ]);
+      expect(document.querySelectorAll('.roscoWordEdition')[1].value).toBe('A&amp;lt;E');
+    });
+
+    it('chooses the letter of a text file word from its text, not from how the line writes it', () => {
+      // "A&amp;E" is the word "A&E": its "contains" letter is the E, not the A of "amp".
+      device.letters = 'AELMT';
+      document.body.innerHTML = [...device.letters]
+        .map(letter => `<div class="roscoWordMutimediaEdition">
+          <h3 class="roscoLetterEdition">${letter}</h3>
+          <input class="roscoWordEdition">
+          <input class="roscoDefinitionEdition">
+          <img class="roscoStartEdition" src="roscoStart.png">
+        </div>`)
+        .join('');
+
+      device.importText('APPLE#Fruit\r\nLION#Animal\nTIGER#Animal\nA&amp;E#Letters#1');
+
+      const data = device.validateData();
+      expect(data && data.wordsGame.map(({ letter, word, type }) => `${letter} ${word} ${type}`)).toEqual([
+        'A APPLE 0',
+        'E A&E 1',
+        'L LION 0',
+        'M  0',
+        'T TIGER 0',
+      ]);
+      expect(document.querySelectorAll('.roscoWordEdition')[1].value).toBe('A&amp;E');
+      expect(document.querySelectorAll('.roscoDefinitionEdition')[0].value).toBe('Fruit');
+    });
+
+    it('writes a "#" of a definition as &num; in the text file and reads it back', () => {
+      device.letters = 'CF';
+      document.body.innerHTML = [...device.letters]
+        .map(letter => `<div class="roscoWordMutimediaEdition">
+          <h3 class="roscoLetterEdition">${letter}</h3>
+          <input class="roscoWordEdition">
+          <input class="roscoDefinitionEdition">
+          <img class="roscoStartEdition" src="roscoStart.png">
+        </div>`)
+        .join('');
+      const lines = device.getLinesQuestions([
+        { word: 'CSHARP', definition: String.raw`Uses C# and \(\#\)` },
+        { word: 'FSHARP', definition: 'F#' },
+      ]);
+
+      expect(lines).toEqual([String.raw`CSHARP#Uses C&num; and \(\&num;\)`, 'FSHARP#F&num;']);
+
+      device.importText(lines.join('\n'));
+
+      expect([...document.querySelectorAll('.roscoDefinitionEdition')].map(input => input.value)).toEqual([
+        String.raw`Uses C# and \(\#\)`,
+        'F#',
+      ]);
+    });
+
+    it.each([
+      [
+        'a Moodle question',
+        'importCuestionaryXML',
+        `<quiz><question type="shortanswer"><questiontext format="html"><text>Uses C# and F#</text></questiontext>
+          <answer fraction="100"><text>APPLE</text></answer></question></quiz>`,
+      ],
+      [
+        'a glossary definition',
+        'importGlosary',
+        `<GLOSSARY><INFO><ENTRIES><ENTRY><CONCEPT>APPLE</CONCEPT>
+          <DEFINITION>Uses C# and F#</DEFINITION></ENTRY></ENTRIES></INFO></GLOSSARY>`,
+      ],
+    ])('keeps the "#" of %s', (_kind, importer, xml) => {
+      document.body.innerHTML = `<div class="roscoWordMutimediaEdition">
+          <h3 class="roscoLetterEdition">A</h3>
+          <input class="roscoWordEdition">
+          <input class="roscoDefinitionEdition">
+          <img class="roscoStartEdition" src="roscoStart.png">
+        </div>`;
+
+      device[importer](xml);
+
+      expect(device.validateData().wordsGame[0].definition).toBe('Uses C# and F#');
+    });
+  });
 });

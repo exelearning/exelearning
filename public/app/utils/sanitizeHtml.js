@@ -84,6 +84,48 @@ export const COLLABORATIVE_HTML_CONFIG = {
     },
 };
 
+/**
+ * Elements no imported text keeps. Frames and plugins load another document,
+ * forms and their controls submit or take input, a dialog is laid over the page,
+ * and a <style> block or a stylesheet restyles the whole page, not the field the
+ * text goes in. The collaborative profile keeps some of them for an author's
+ * own content; imported text is not the author's.
+ */
+const IMPORTED_FORBIDDEN_TAGS = [
+    'iframe',
+    'frame',
+    'frameset',
+    'embed',
+    'object',
+    'style',
+    'link',
+    'form',
+    'input',
+    'button',
+    'select',
+    'option',
+    'optgroup',
+    'textarea',
+    'datalist',
+    'dialog',
+];
+
+/**
+ * DOMPurify configuration for HTML read from an imported file or Create with AI
+ * into an iDevice field: a Moodle question, a line of a text file. It keeps the
+ * formatting of the text and its links and images, but none of
+ * IMPORTED_FORBIDDEN_TAGS, and a script goes rather than becoming inert text.
+ * Nor does it keep a class: the classes of another platform mean nothing here,
+ * and the page's own (Bootstrap's position-fixed, for one) could lay an element
+ * over the whole page.
+ */
+export const IMPORTED_HTML_CONFIG = {
+    ADD_ATTR: ['target'],
+    FORBID_TAGS: IMPORTED_FORBIDDEN_TAGS,
+    FORBID_ATTR: ['class'],
+    ALLOWED_URI_REGEXP: COLLABORATIVE_HTML_CONFIG.ALLOWED_URI_REGEXP,
+};
+
 let fallbackWarningShown = false;
 
 /**
@@ -366,10 +408,66 @@ export function sanitizeCollaborativeHtml(html) {
     return decoded.innerHTML;
 }
 
+/**
+ * Sanitize HTML read from an imported file or Create with AI before it goes into
+ * an iDevice field, with IMPORTED_HTML_CONFIG. Without DOMPurify, the fallback
+ * strips active content and the forbidden elements are removed after it. Either
+ * way no element keeps a position that takes it out of the page flow (fixed,
+ * absolute or sticky): an invisible link could otherwise cover the whole page.
+ *
+ * @param {string} html - HTML from the imported file.
+ * @returns {string} Sanitized HTML safe for innerHTML assignment.
+ */
+export function sanitizeImportedHtml(html) {
+    if (html === null || html === undefined) return '';
+    const input = typeof html === 'string' ? html : String(html);
+    const output =
+        typeof window !== 'undefined' && window.DOMPurify && typeof window.DOMPurify.sanitize === 'function'
+            ? window.DOMPurify.sanitize(input, IMPORTED_HTML_CONFIG)
+            : fallbackSanitize(input);
+    return keepImportedInPlace(output);
+}
+
+/**
+ * Remove from sanitized imported HTML the elements and classes it may not keep
+ * (the fallback keeps them) and the positions that take an element out of the
+ * page flow. It is read in an inert document, so nothing loads, and written back
+ * only if something changed. The position is read through the element's style,
+ * as the browser reads it, so a CSS escape cannot hide it.
+ *
+ * @param {string} html - Sanitized HTML.
+ * @returns {string}
+ */
+function keepImportedInPlace(html) {
+    if (!/<[a-z]/i.test(html)) return html;
+    const body = parseInert(html);
+    // Without a DOM, the fallback has already escaped the whole fragment.
+    if (!body) return html;
+    let changed = false;
+    for (const element of Array.from(body.querySelectorAll(IMPORTED_FORBIDDEN_TAGS.join(',')))) {
+        element.remove();
+        changed = true;
+    }
+    for (const element of Array.from(body.querySelectorAll('[class]'))) {
+        element.removeAttribute('class');
+        changed = true;
+    }
+    for (const element of Array.from(body.querySelectorAll('[style]'))) {
+        const position = element.style ? element.style.getPropertyValue('position') : '';
+        if (!/^\s*(?:fixed|absolute|sticky)\s*$/i.test(position)) continue;
+        element.style.removeProperty('position');
+        if (!(element.getAttribute('style') || '').trim()) element.removeAttribute('style');
+        changed = true;
+    }
+    return changed ? body.innerHTML : html;
+}
+
 // Also expose globally for non-ES-module consumers (mirrors AvatarUtils).
 if (typeof window !== 'undefined') {
     window.SanitizeHtml = {
         sanitizeCollaborativeHtml,
+        sanitizeImportedHtml,
         COLLABORATIVE_HTML_CONFIG,
+        IMPORTED_HTML_CONFIG,
     };
 }

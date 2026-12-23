@@ -356,7 +356,7 @@ var $exeDevice = {
 
     updateQuestionsNumber: function () {
         let percentaje = parseInt(
-            $exeDevice.removeTags(
+            $exeDevicesEdition.iDevice.common.removeTags(
                 $('#elcePercentajeQuestionsValue').val()
             ),
             10
@@ -1417,6 +1417,12 @@ var $exeDevice = {
     },
 
     createForm: function () {
+        // There is no Import/Export tab (share.getTab), by design. A question
+        // carries a circuit written in circuitikz, too complex to write and
+        // read back reliably in a line of a text file, and a Moodle question
+        // has none. Create with AI is the only way in: insertAIQuestions
+        // compiles each circuit and drops one that cannot be drawn, which the
+        // file path (insertQuestions) would not. Its absence is not a defect.
         const path = $exeDevice.idevicePath,
             html = `
             <div id="electricalCircuitsIdeviceForm">
@@ -2036,7 +2042,7 @@ var $exeDevice = {
     },
 
     validateData: function () {
-        const clear = $exeDevice.removeTags,
+        const clear = $exeDevicesEdition.iDevice.common.removeTags,
             activityMode = $('input[name="slcactivitymode"]:checked').val() || 'test',
             instructions = $('#eXeGameInstructions').text(),
             instructionsExe = escape(
@@ -2171,10 +2177,6 @@ var $exeDevice = {
             id: id,
             globalTime: globalTime,
         };
-    },
-
-    removeTags: function (str) {
-        return $('<div></div>').html(str).text();
     },
 
     showTypeQuestion: function (type) {
@@ -2403,7 +2405,6 @@ var $exeDevice = {
                         !file.type ||
                         !(
                             file.type.match('text/plain') ||
-                            file.type.match('application/json') ||
                             file.type.match('application/xml') ||
                             file.type.match('text/xml')
                         )
@@ -2526,8 +2527,9 @@ var $exeDevice = {
 
 
     importMoodle(xmlString) {
-        const xmlDoc = $.parseXML(xmlString),
-            $xml = $(xmlDoc);
+        const xmlDoc = $exeDevicesEdition.iDevice.common.readImportedXml(xmlString);
+        if (!xmlDoc) return false;
+        const $xml = $(xmlDoc);
         if ($xml.find('GLOSSARY').length > 0) {
             $exeDevice.importGlosary(xmlString);
         } else if ($xml.find('quiz').length > 0) {
@@ -2538,54 +2540,27 @@ var $exeDevice = {
     },
 
     importGame: function (content, filetype) {
-        const game =
-            $exeDevices.iDevice.gamification.helpers.isJsonString(content);
-
-        if (content && content.includes('\u0000')) {
+        if (!content) {
+            $exeDevice.showMessage($exeDevice.msgs.msgESelectFile);
+        } else if (content.includes('\u0000')) {
             $exeDevice.showMessage(_('Sorry, wrong file format'));
-            return;
-        } else if (!game && content) {
-            if (filetype.match('text/plain')) {
-                $exeDevice.importText(content);
-            } else if (
-                filetype.match('application/xml') ||
-                filetype.match('text/xml')
-            ) {
-                $exeDevice.importMoodle(content);
-            } else {
-                eXe.app.alert(_('Sorry, wrong file format'));
-            }
-            return;
-        } else if (!game || typeof game.typeGame === 'undefined') {
-            $exeDevice.showMessage($exeDevice.msgs.msgESelectFile);
-            return;
-        } else if (game.typeGame === 'ElectricalCircuits' || game.typeGame === 'Selecciona') {
-            game.id = $exeDevice.getIdeviceID();
-            $exeDevice.active = 0;
-            $exeDevice.updateFieldGame(game);
-            const instructions = game.instructionsExe || game.instructions,
-                tAfter = game.textAfter || '',
-                textFeedBack = game.textFeedBack || '';
-            $exeDevice.setEditorContent('eXeGameInstructions', unescape(instructions));
-            $exeDevice.setEditorContent('eXeIdeviceTextAfter', unescape(tAfter));
-            $exeDevice.setEditorContent('elceFeedBackEditor', unescape(textFeedBack));
-        } else if (game.typeGame === 'QuExt') {
-            $exeDevice.selectsGame = $exeDevice.importQuExt(game);
-        } else if (game.typeGame === 'Rosco' || game.typeGame === 'Adivina') {
-            $exeDevice.selectsGame = $exeDevice.importRosco(game);
+        } else if (filetype.match('text/plain')) {
+            $exeDevice.importText(content);
+        } else if (
+            filetype.match('application/xml') ||
+            filetype.match('text/xml')
+        ) {
+            $exeDevice.importMoodle(content);
         } else {
-            $exeDevice.showMessage($exeDevice.msgs.msgESelectFile);
-            return;
+            eXe.app.alert(_('Sorry, wrong file format'));
         }
-
-        $exeDevice.active = 0;
-        $exeDevice.showQuestion($exeDevice.active);
-        $exeDevice.deleteEmptyQuestion();
-        $exeDevice.updateQuestionsNumber();
-        $exeDevice.updateSelectOrder();
     },
 
     importCuestionaryXML: function (xmlText) {
+        // The question and its options are shown as HTML: their text is
+        // written for it, so a tag written as entities shows as written, with
+        // the "<" of a formula kept.
+        const { removeTags, escapeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         const parser = new DOMParser(),
             xmlDoc = parser.parseFromString(xmlText, 'text/xml');
 
@@ -2625,11 +2600,11 @@ var $exeDevice = {
             if (typeSelect === 0) {
                 for (let j = 0; j < answers.length; j++) {
                     const answer = answers[j],
-                        answerHtml = $exeDevice.removeTags(
-                            $(answer).find('text').eq(0).text().trim()
+                        answerHtml = removeTags(
+                            protectImportedLatex($(answer).find('text').eq(0).text().trim())
                         ),
                         answerText = answerHtml.split('\n')[0].trim();
-                    options.push(answerText);
+                    options.push(escapeTags(answerText));
                     if (parseFloat($(answer).attr('fraction')) > 0) {
                         solution += String.fromCharCode(65 + j);
                     }
@@ -2652,7 +2627,7 @@ var $exeDevice = {
 
             questionsJson.push({
                 typeSelect,
-                question: $exeDevice.removeTags(questionText.trim()),
+                question: escapeTags(removeTags(protectImportedLatex(questionText.trim()))),
                 options,
                 solution,
                 solutionQuestion,
@@ -2712,13 +2687,14 @@ var $exeDevice = {
         }
 
         const questionsJson = [];
+        // The definition becomes the question, which the game shows as HTML:
+        // it keeps only its text, written for it. The concept is drawn letter
+        // by letter and stays as it is.
+        const { removeTags, escapeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         $entries.find('ENTRY').each(function () {
             const $this = $(this),
                 concept = $this.find('CONCEPT').text(),
-                definition = $this
-                    .find('DEFINITION')
-                    .text()
-                    .replace(/<[^>]*>/g, '');
+                definition = escapeTags(removeTags(protectImportedLatex($this.find('DEFINITION').text())));
             if (concept && definition) {
                 questionsJson.push({
                     solution: concept,
@@ -2760,6 +2736,10 @@ var $exeDevice = {
         const questions = [],
             sourceLines = [],
             invalidLines = [];
+        // The game shows the question and options as HTML: they are
+        // sanitized. The description is shown as text, the circuit through
+        // its sanitized SVG, and the word of a written answer letter by letter.
+        const { sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
 
         (lines || []).forEach((line) => {
             if (typeof line !== 'string' || line.trim().length === 0) {
@@ -2783,11 +2763,11 @@ var $exeDevice = {
                 p.description = $exeDevice.normalizeVisibleCircuitText(description);
                 p.tikzCode = $exeDevice.normalizeTikzCode(tikzCode);
                 p.solution = solutionChar;
-                p.quextion = $exeDevice.normalizeVisibleCircuitText(linarray[3]);
-                p.options[0] = $exeDevice.normalizeVisibleCircuitText(linarray[4]);
-                p.options[1] = $exeDevice.normalizeVisibleCircuitText(linarray[5]);
-                p.options[2] = $exeDevice.normalizeVisibleCircuitText(linarray[6]);
-                p.options[3] = $exeDevice.normalizeVisibleCircuitText(linarray[7]);
+                p.quextion = sanitizeImportedHtml($exeDevice.normalizeVisibleCircuitText(linarray[3]));
+                p.options[0] = sanitizeImportedHtml($exeDevice.normalizeVisibleCircuitText(linarray[4]));
+                p.options[1] = sanitizeImportedHtml($exeDevice.normalizeVisibleCircuitText(linarray[5]));
+                p.options[2] = sanitizeImportedHtml($exeDevice.normalizeVisibleCircuitText(linarray[6]));
+                p.options[3] = sanitizeImportedHtml($exeDevice.normalizeVisibleCircuitText(linarray[7]));
                 p.numberOptions = linarray.length - 4;
                 questions.push(p);
                 sourceLines.push(trimmed);
@@ -2795,7 +2775,7 @@ var $exeDevice = {
                 const linarray1 = trimmed.split('#');
                 p.typeSelect = 2;
                 p.solutionQuestion = linarray1[0];
-                p.quextion = linarray1[1];
+                p.quextion = sanitizeImportedHtml(linarray1[1]);
                 p.percentageShow = 35;
                 if (p.quextion && p.solutionQuestion) {
                     questions.push(p);
@@ -2919,33 +2899,6 @@ var $exeDevice = {
         $exeDevice.updateQuestionsNumber();
     },
 
-    importQuExt: function (data) {
-        data.questionsGame.forEach((cuestion) => {
-            const p = $exeDevice.getCuestionDefault();
-            p.typeSelect = 0;
-            p.time = cuestion.time;
-            p.numberOptions = cuestion.numberOptions;
-            p.quextion = cuestion.quextion;
-            p.options = [...cuestion.options];
-
-            let numOpt = 0;
-            for (let j = 0; j < p.options.length; j++) {
-                if (p.options[j].trim().length === 0) {
-                    p.numberOptions = numOpt;
-                    break;
-                }
-                numOpt++;
-            }
-
-            const solution = 'ABCD';
-            p.solution = solution.charAt(cuestion.solution);
-            p.solutionQuestion = '';
-            p.percentageShow = 35;
-            $exeDevice.selectsGame.push(p);
-        });
-        return $exeDevice.selectsGame;
-    },
-
     deleteEmptyQuestion: function () {
         if ($exeDevice.selectsGame.length > 1) {
             const quextion = $('#elceQuestion').val().trim(),
@@ -2978,35 +2931,6 @@ var $exeDevice = {
                 $exeDevice.removeQuestion();
             }
         }
-    },
-
-    importRosco: function (data) {
-        for (let i = 0; i < data.wordsGame.length; i++) {
-            const p = $exeDevice.getCuestionDefault();
-            const cuestion = data.wordsGame[i];
-            const msc = $exeDevice.msgs.msgContaint.replace(
-                '%1',
-                cuestion.letter
-            );
-            const mss = $exeDevice.msgs.msgStartWith.replace(
-                '%1',
-                cuestion.letter
-            );
-            const start = cuestion.type == 1 ? msc : mss;
-            p.typeSelect = 2;
-            p.time =
-                cuestion.time || $exeDevice.getIndexTime(data.timeQuestion);
-            p.numberOptions = 4;
-            p.quextion = start + ': ' + cuestion.definition;
-            p.options = ['', '', '', ''];
-            p.solution = '';
-            p.solutionQuestion = cuestion.word;
-            p.percentageShow = cuestion.percentageShow || data.percentageShow;
-            if (p.solutionQuestion.trim().length > 0) {
-                $exeDevice.selectsGame.push(p);
-            }
-        }
-        return $exeDevice.selectsGame;
     },
 
     getIndexTime: function (tm) {

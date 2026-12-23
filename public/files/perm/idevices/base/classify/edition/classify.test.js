@@ -617,3 +617,32 @@ describe('classify minimum score text', () => {
     expect(device.ci18n.msgPassScore).toBe('Minimum score needed to pass this activity: %s');
   });
 });
+
+describe('classify text import', () => {
+  const handler = '<img src="x" onerror="window.ran = true">';
+  let device;
+  let added;
+
+  beforeEach(() => {
+    global.$exeDevice = undefined;
+    device = global.loadIdevice(join(__dirname, 'classify.js'));
+    added = [];
+    vi.spyOn(device, 'showGroups').mockImplementation(() => {});
+    vi.spyOn(device, 'addWords').mockImplementation(words => added.push(...words));
+  });
+
+  afterEach(() => {
+    delete window.SanitizeHtml;
+  });
+
+  it('sanitizes the text of each card, from a file or from Create with AI', () => {
+    window.SanitizeHtml = { sanitizeImportedHtml: vi.fn(html => `sanitized:${html}`) };
+
+    device.insertWords([`0#H<sub>2</sub>O${handler}`, '1#R&D']);
+
+    expect(added.map(card => [card.group, card.eText])).toEqual([
+      [0, `sanitized:H<sub>2</sub>O${handler}`],
+      [1, 'R&D'],
+    ]);
+  });
+});

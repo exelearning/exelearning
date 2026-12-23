@@ -268,20 +268,6 @@ describe('trueorfalse iDevice', () => {
 
       expect($exeDevice.questionsGame).toHaveLength(1);
     });
-
-    it('normalizes questionsGame when importing a game file without questions', () => {
-      const helpers = $exeDevices.iDevice.gamification.helpers;
-      const originalIsJsonString = helpers.isJsonString;
-      helpers.isJsonString = () => savedGame();
-
-      try {
-        $exeDevice.importGame(JSON.stringify(savedGame()), 'application/json');
-      } finally {
-        helpers.isJsonString = originalIsJsonString;
-      }
-
-      expect($exeDevice.questionsGame).toEqual([]);
-    });
   });
   // Issue #2263: textButtonScorm had no c_() counterpart here, so nothing ever
   // translated the SCORM send button and the export's own default — Spanish —
@@ -453,6 +439,150 @@ describe('trueorfalse iDevice', () => {
             expect($exeDevice.validateData()).toMatchObject({ isTest: false, evaluation: false, evaluationID: '' });
         });
     });
+
+  /**
+   * The imported question, feedback and suggestion go to TinyMCE, where markup
+   * is live, so they are sanitized when they are imported.
+   */
+  describe('imported questions', () => {
+    const handler = '<img src="x" onerror="window.ran = true">';
+    // HTML escaped in the XML text, one of the two forms Moodle writes
+    // (happy-dom misreads the other one, CDATA).
+    const xmlText = html => html.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const moodleXml = (question, feedback) =>
+      '<?xml version="1.0" encoding="UTF-8"?><quiz><question type="truefalse">' +
+      `<questiontext format="html"><text>${xmlText(question)}</text></questiontext>` +
+      `<answer fraction="100"><text>true</text><feedback><text>${xmlText(feedback)}</text></feedback></answer>` +
+      '<answer fraction="0"><text>false</text></answer></question></quiz>';
+    let added;
+
+    beforeEach(() => {
+      added = [];
+      vi.spyOn($exeDevice, 'addQuestions').mockImplementation(questions => added.push(...questions));
+    });
+
+    afterEach(() => {
+      delete window.SanitizeHtml;
+      delete window.ran;
+    });
+
+    const markSanitized = () => {
+      window.SanitizeHtml = { sanitizeImportedHtml: vi.fn(html => `sanitized:${html}`) };
+    };
+
+    it('sanitizes the question and feedback of a Moodle question', () => {
+      markSanitized();
+
+      $exeDevice.importCuestionaryXML(moodleXml(`<p>Is it <b>true</b>?${handler}</p>`, `<p>Yes${handler}</p>`));
+
+      expect(added).toHaveLength(1);
+      expect(added[0].question).toBe(`sanitized:<p>Is it <b>true</b>?${handler}</p>`);
+      expect(added[0].feedback).toBe(`sanitized:<p>Yes${handler}</p>`);
+      expect(added[0].solution).toBe(1);
+    });
+
+    // Moodle always writes the "true" answer first: the one marked right says
+    // whether the statement is true.
+    const falseStatement = generalFeedback =>
+      '<?xml version="1.0" encoding="UTF-8"?><quiz><question type="truefalse">' +
+      '<questiontext format="html"><text>The Moon is a star.</text></questiontext>' +
+      (generalFeedback ? `<generalfeedback format="html"><text>${generalFeedback}</text></generalfeedback>` : '') +
+      '<answer fraction="0"><text>true</text><feedback><text>No.</text></feedback></answer>' +
+      '<answer fraction="100"><text>false</text><feedback><text>Right.</text></feedback></answer>' +
+      '</question></quiz>';
+
+    it('takes the solution from the answer marked right, and the general feedback', () => {
+      $exeDevice.importCuestionaryXML(falseStatement('It is a satellite.'));
+
+      expect(added).toEqual([
+        expect.objectContaining({ question: 'The Moon is a star.', solution: 0, feedback: 'It is a satellite.' }),
+      ]);
+    });
+
+    it('takes the feedback of the right answer when there is no general feedback', () => {
+      $exeDevice.importCuestionaryXML(falseStatement(''));
+
+      expect(added[0]).toMatchObject({ solution: 0, feedback: 'Right.' });
+    });
+
+    it('sanitizes every field of a text line, which also carries Create with AI output', () => {
+      markSanitized();
+
+      $exeDevice.insertQuestions([`Is it <b>true</b>?${handler}#1#A hint${handler}#Yes${handler}`]);
+
+      expect(added).toHaveLength(1);
+      expect(added[0].question).toBe(`sanitized:Is it <b>true</b>?${handler}`);
+      expect(added[0].suggestion).toBe(`sanitized:A hint${handler}`);
+      expect(added[0].feedback).toBe(`sanitized:Yes${handler}`);
+    });
+
+    it('keeps formatting and drops event handlers with the editor sanitizer', async () => {
+      const { sanitizeImportedHtml } = await import('../../../../../../app/utils/sanitizeHtml.js');
+      window.SanitizeHtml = { sanitizeImportedHtml };
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      $exeDevice.importCuestionaryXML(moodleXml(`<p>Is it <b>true</b>?${handler}</p>`, 'Yes'));
+
+      expect(added[0].question).toContain('<b>true</b>');
+      expect(added[0].question).not.toContain('onerror');
+      expect(window.ran).toBeUndefined();
+    });
+
+    it('keeps formula formatting and text contexts through the real sanitizer', async () => {
+      const { sanitizeImportedHtml } = await import('../../../../../../app/utils/sanitizeHtml.js');
+      window.SanitizeHtml = { sanitizeImportedHtml };
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const question = '<a href="/help" title="\\(">help</a> ' +
+        '\\[a+b=<BR><SPAN style=color:red onclick=alert(1)>c</SPAN>\\] ' +
+        '<code>\\(</code> starts; <code>\\)</code> ends. \\(x<y\\)';
+
+      $exeDevice.importCuestionaryXML(moodleXml(question, 'Yes'));
+
+      const template = document.createElement('template');
+      template.innerHTML = added[0].question;
+      expect(template.content.querySelector('a').textContent).toBe('help');
+      expect(template.content.querySelectorAll('br')).toHaveLength(1);
+      expect(template.content.querySelector('span').textContent).toBe('c');
+      expect(template.content.querySelector('[onclick]')).toBeNull();
+      expect([...template.content.querySelectorAll('code')].map(node => node.textContent)).toEqual(['\\(', '\\)']);
+      expect(template.content.textContent).toBe('help \\[a+b=c\\] \\( starts; \\) ends. \\(x<y\\)');
+    });
+
+    it('keeps only the text when the sanitizer is not available', () => {
+      $exeDevice.insertQuestions([`Is it <b>true</b>?${handler} &lt;p&gt;#1#hint#feedback`]);
+
+      expect(added[0].question).toBe('Is it true? &lt;p>');
+    });
+
+    it('writes the suggestion before the feedback, as the import and Create with AI read them', () => {
+      const questions = [
+        { question: 'The Moon is a star.', solution: false, suggestion: 'Think of the Sun.', feedback: 'It is a satellite.' },
+        { question: 'Water boils at 100 °C.', solution: true, suggestion: 'At sea level.', feedback: 'Right.' },
+      ];
+      const lines = $exeDevice.getLinesQuestions(questions);
+
+      expect(lines[0]).toBe('v-f#The Moon is a star.#0#Think of the Sun.#It is a satellite.');
+
+      $exeDevice.insertQuestions(lines);
+
+      expect(added.map(({ question, solution, suggestion, feedback }) => ({ question, solution, suggestion, feedback })))
+        .toEqual(questions);
+    });
+
+    it('writes a "#" of a text as &num; in the text file and reads it back', () => {
+      const questions = [
+        { question: String.raw`Is \(\#A = 3\)?`, solution: true, suggestion: 'Count the C# files.', feedback: 'Yes: #1.' },
+      ];
+      const lines = $exeDevice.getLinesQuestions(questions);
+
+      expect(lines).toEqual([String.raw`v-f#Is \(\&num;A = 3\)?#1#Count the C&num; files.#Yes: &num;1.`]);
+
+      $exeDevice.insertQuestions(lines);
+
+      expect(added.map(({ question, solution, suggestion, feedback }) => ({ question, solution, suggestion, feedback })))
+        .toEqual(questions);
+    });
+  });
 
   /**
    * Importing a question file is asynchronous, so the read can complete after

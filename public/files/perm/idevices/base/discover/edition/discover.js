@@ -442,7 +442,7 @@ var $exeDevice = {
 
     updateQuestionsNumber: function () {
         const percentInput = parseInt(
-            $exeDevice.removeTags($('#descubreEPercentajeQuestions').val())
+            $exeDevicesEdition.iDevice.common.removeTags($('#descubreEPercentajeQuestions').val())
         );
 
         if (isNaN(percentInput)) return;
@@ -1011,7 +1011,7 @@ var $exeDevice = {
     },
 
     validateData: function () {
-        const clear = $exeDevice.removeTags,
+        const clear = $exeDevicesEdition.iDevice.common.removeTags,
             instructions = tinyMCE.get('eXeGameInstructions').getContent(),
             textFeedBack = tinyMCE.get('descubreEFeedBackEditor').getContent(),
             textAfter = tinyMCE.get('eXeIdeviceTextAfter').getContent(),
@@ -1308,26 +1308,25 @@ var $exeDevice = {
         ) {
             $('#eXeGameExportImport .exe-field-instructions')
                 .eq(0)
-                .text(_('Supported formats') + ': json, txt');
+                .text(_('Supported formats') + ': txt, xml(Moodle)');
             $('#eXeGameExportImport').show();
-            $('#eXeGameImportGame').attr('accept', '.txt, .json, .xml');
+            $('#eXeGameImportGame').attr('accept', '.txt, .xml');
 
             $('#eXeGameImportGame').on('change', e => {
                 const file = e.target.files[0];
                 if (!file) {
-                    eXe.app.alert(_('Select a file') + ' (txt, json)');
+                    eXe.app.alert(_('Select a file') + ' (txt, xml)');
                     return;
                 }
                 if (
                     !file.type ||
                     !(
                         file.type.match('text/plain') ||
-                        file.type.match('application/json') ||
                         file.type.match('application/xml') ||
                         file.type.match('text/xml')
                     )
                 ) {
-                    eXe.app.alert(_('Select a file') + ' (txt, json)');
+                    eXe.app.alert(_('Select a file') + ' (txt, xml)');
                     return;
                 }
                 const reader = new FileReader();
@@ -1626,56 +1625,41 @@ var $exeDevice = {
     },
 
     importText: function (content) {
-        const lines = content.split('\n');
-        $exeDevice.insertCards(lines);
+        $exeDevice.insertCards(content.split('\n'));
     },
 
+    /**
+     * Questions from a text file or Create with AI. Each line is a question,
+     * the texts of its two to four cards: "text1#text2[#text3[#text4]]". A
+     * text is read as the export writes it (a "#" as &num;, a line break as
+     * &NewLine;), and the earlier, %-encoded text file export of flipcards is
+     * read too (see readCardTextFileField). The game shows each text as HTML:
+     * it is sanitized, keeping its formatting.
+     *
+     * @param {string[]} lines
+     */
     insertCards: function (lines) {
         const lineFormat = /^([^#]+)#([^#]+)(#([^#]+))?(#([^#]+))?$/,
-            questions = [],
-            types = [0, 0, 0];
-
-        lines.forEach(function (line) {
-            if (lineFormat.test(line)) {
-                const q = $exeDevice.getQuestionDefault();
-                let linarray = line.trim().split('#'),
-                    typeGame = linarray.length - 2;
-                types[typeGame]++;
-                for (let i = 0; i < q.data.length; i++) {
-                    if (i < linarray.length) {
-                        q.data[i].eText = linarray[i];
-                    }
-                }
-                questions.push(q);
-            }
-        });
-        let gameMode = 2;
-        if (types[0] > 0) {
-            gameMode = 0;
-        } else if (types[1] > 0) {
-            gameMode = 1;
-        }
-
-        if (types[gameMode] > 0) {
-            $("input[name='qtxgamemode'][value='" + gameMode + "']").prop(
-                'checked',
-                true
-            );
-            $('#descubreEDatosCarta-2').hide();
-            $('#descubreEDatosCarta-3').hide();
-            if (gameMode == 1) {
-                $('#descubreEDatosCarta-2').show();
-            } else if (gameMode == 2) {
-                $('#descubreEDatosCarta-2').show();
-                $('#descubreEDatosCarta-3').show();
-            }
-            $exeDevice.addCards(questions);
-        }
+            { sanitizeImportedHtml, readCardTextFileField } =
+                $exeDevicesEdition.iDevice.common;
+        $exeDevice.addCards(
+            lines
+                .filter((line) => lineFormat.test(line))
+                .map((line) =>
+                    line
+                        .trim()
+                        .split('#')
+                        .map((text) =>
+                            sanitizeImportedHtml(readCardTextFileField(text))
+                        )
+                )
+        );
     },
 
     importMoodle(xmlString) {
-        const xmlDoc = $.parseXML(xmlString),
-            $xml = $(xmlDoc);
+        const xmlDoc = $exeDevicesEdition.iDevice.common.readImportedXml(xmlString);
+        if (!xmlDoc) return false;
+        const $xml = $(xmlDoc);
         if ($xml.find('GLOSSARY').length > 0) {
             $exeDevice.importGlosary(xmlString);
         } else if ($xml.find('quiz').length > 0) {
@@ -1694,34 +1678,28 @@ var $exeDevice = {
         if ($xml.find('parsererror').length > 0 || $quiz.length === 0)
             return false;
 
-        const cardsJson = $quiz
-            .find('question')
-            .map((_, question) => {
-                const $question = $(question);
-                if ($question.attr('type') !== 'shortanswer') return null;
+        // A short answer question is a pair: its best answer and its text.
+        const questions = [];
+        $quiz.find('question').each(function () {
+            const $question = $(this);
+            if ($question.attr('type') !== 'shortanswer') return;
 
-                let eText = '',
-                    maxFraction = -1;
-                $question.find('answer').each((_, answer) => {
-                    const $answer = $(answer),
-                        answerText = $answer.find('text').eq(0).text(),
-                        currentFraction = parseInt($answer.attr('fraction'));
-
-                    if (currentFraction > maxFraction) {
-                        maxFraction = currentFraction;
-                        eText = answerText;
-                    }
-                });
-                const bktext = {
-                    eTextBk: $exeDevice.removeTags(
-                        $question.find('questiontext').first().text().trim()
-                    ),
-                    eText: $exeDevice.removeTags(eText),
-                };
-                return eText ? bktext : null;
-            })
-            .get();
-        $exeDevice.insertCards(cardsJson);
+            let answer = '',
+                maxFraction = -1;
+            $question.find('answer').each(function () {
+                const fraction = parseInt($(this).attr('fraction'));
+                if (fraction > maxFraction) {
+                    maxFraction = fraction;
+                    answer = $(this).find('text').eq(0).text();
+                }
+            });
+            questions.push(
+                [answer, $question.find('questiontext').first().text()].map(
+                    $exeDevice.readMoodleText
+                )
+            );
+        });
+        $exeDevice.addCards(questions);
     },
 
     importGlosary(xmlText) {
@@ -1733,35 +1711,83 @@ var $exeDevice = {
         if ($xml.find('parsererror').length > 0 || $entries.length === 0)
             return false;
 
-        const cardsJson = $entries
-            .find('ENTRY')
-            .map((_, entry) => {
-                const concept = $(entry).find('CONCEPT').text(),
-                    definition = $(entry)
-                        .find('DEFINITION')
-                        .text()
-                        .replace(/<[^>]*>/g, '');
-                return concept && definition
-                    ? { eText: concept, eTextBk: definition }
-                    : null;
-            })
-            .get();
-        $exeDevice.insertCards(cardsJson);
+        // An entry is a pair: its concept and its definition.
+        const questions = [];
+        $entries.find('ENTRY').each(function () {
+            questions.push([
+                $exeDevice.readMoodleText($(this).find('CONCEPT').text()),
+                $exeDevice.readMoodleText($(this).find('DEFINITION').text()),
+            ]);
+        });
+        $exeDevice.addCards(questions);
     },
 
-    addCards: function (cards) {
-        if (!cards || cards.length == 0) {
+    /**
+     * A text from Moodle, for a card: only its text is kept, written for the
+     * game, which shows a card's text as HTML, so that it shows as written.
+     * Its formulas keep their "<". The card's field is a single line, so line
+     * breaks become spaces.
+     *
+     * @param {string} html
+     * @returns {string}
+     */
+    readMoodleText: function (html) {
+        const { protectImportedLatex, removeTags, escapeTags } =
+            $exeDevicesEdition.iDevice.common;
+        const text = removeTags(protectImportedLatex(html));
+        return escapeTags(text.replace(/[\t ]*[\r\n]+[\t ]*/g, ' '));
+    },
+
+    /**
+     * Every import ends here, each question given as the texts of its cards.
+     * An empty text is no card, and a question needs two. The imported
+     * questions replace the game's, up to the 20 that adding them by hand
+     * allows. The game takes from each question as many cards as the one with
+     * the fewest has (pairs, trios or quartets).
+     *
+     * @param {string[][]} questions
+     */
+    addCards: function (questions) {
+        const all = questions
+            .map((texts) =>
+                texts.map((text) => text.trim()).filter((text) => text.length > 0)
+            )
+            .filter((texts) => texts.length >= 2);
+        if (all.length == 0) {
             eXe.app.alert(
                 _('Sorry, there are no questions for this type of activity.')
             );
             return;
         }
-        $exeDevice.wordsGame = cards;
+        const valid = all.slice(0, 20);
+        const size = Math.min(
+                $exeDevice.NUMMAXCARD,
+                ...valid.map((texts) => texts.length)
+            ),
+            gameMode = size - 2;
+        $exeDevice.wordsGame = valid.map((texts) => {
+            const q = $exeDevice.getQuestionDefault();
+            texts.slice(0, size).forEach((text, i) => {
+                q.data[i].eText = text;
+            });
+            return q;
+        });
+        $("input[name='qtxgamemode'][value='" + gameMode + "']").prop(
+            'checked',
+            true
+        );
+        $('#descubreEDatosCarta-2').toggle(gameMode >= 1);
+        $('#descubreEDatosCarta-3').toggle(gameMode == 2);
+        // A question copied or cut before is no longer in the game.
+        $exeDevice.typeEdit = -1;
+        $('#descubreEPaste').hide();
         $exeDevice.active = 0;
         $exeDevice.showQuestion($exeDevice.active);
-        $exeDevice.deleteEmptyQuestion();
+        $('#descubreENumQuestions').text($exeDevice.wordsGame.length);
         $exeDevice.updateQuestionsNumber();
-        //$('.exe-form-tabs li:first-child a').click();
+        if (all.length > valid.length) {
+            $exeDevice.showMessage($exeDevice.msgs.msgPairsMax);
+        }
     },
 
     loadImageCard: function () {
@@ -2088,26 +2114,16 @@ var $exeDevice = {
         $exeDevice.updateQuestionsNumber();
     },
 
-    exportGame: function () {
-        const dataGame = this.validateData();
-
-        if (!dataGame) return false;
-
-        const newBlob = new Blob([JSON.stringify(dataGame)], {
-            type: 'text/plain',
-        });
-        return $exeDevicesEdition.iDevice.gamification.share.downloadBlob(
-            newBlob,
-            _('Activity') + '-Descubre.json',
-            'descubreQEIdeviceForm'
-        );
-    },
-
     exportQuestions: function () {
+        // The question shown goes as it is in the form, as when saving.
+        if (!this.validateQuestion()) return false;
         const dataGame = this.validateData();
         if (!dataGame) return false;
 
-        const lines = this.getLinesQuestions(dataGame.wordsGame);
+        const lines = this.getLinesQuestions(
+            dataGame.wordsGame,
+            dataGame.gameMode
+        );
         const fileContent = lines.join('\n');
         const newBlob = new Blob([fileContent], { type: 'text/plain' });
         return $exeDevicesEdition.iDevice.gamification.share.downloadBlob(
@@ -2117,91 +2133,40 @@ var $exeDevice = {
         );
     },
 
-    getLinesQuestions: function (words) {
-        let lineswords = [];
-        for (let i = 0; i < words.length; i++) {
-            let word = `${words[i].word}#${words[i].definition}`;
-            lineswords.push(word);
-        }
-        return lineswords;
-    },
-
-    importText: function (content) {
-        const lines = content.split('\n'),
-            lineFormat = /^([^#]+)#([^#]+)(#([^#]+))?(#([^#]+))?$/,
-            questions = [];
-        types = [0, 0, 0];
-        lines.forEach(function (line) {
-            if (lineFormat.test(line)) {
-                const q = $exeDevice.getQuestionDefault();
-                let linarray = line.trim().split('#'),
-                    typeGame = linarray.length - 2;
-                types[typeGame]++;
-                for (let i = 0; i < q.data.length; i++) {
-                    if (i < linarray.length) {
-                        q.data[i].eText = linarray[i];
-                    }
-                }
-                questions.push(q);
-            }
-        });
-        let gameMode = 2;
-        if (types[0] > 0) {
-            gameMode = 0;
-        } else if (types[1] > 0) {
-            gameMode = 1;
-        }
-
-        if (types[gameMode] > 0) {
-            $("input[name='qtxgamemode'][value='" + gameMode + "']").prop(
-                'checked',
-                true
-            );
-            $('#descubreEDatosCarta-2').hide();
-            $('#descubreEDatosCarta-3').hide();
-            if (gameMode == 1) {
-                $('#descubreEDatosCarta-2').show();
-            } else if (gameMode == 2) {
-                $('#descubreEDatosCarta-2').show();
-                $('#descubreEDatosCarta-3').show();
-            }
-            return questions;
-        } else {
-            return false;
-        }
+    /**
+     * A line for each question, as the text file import reads it: the texts
+     * of the cards the game mode uses, joined by "#", each written by
+     * writeTextFileField. A question with a card that has no text, only an
+     * image or a sound, has no line: the line could not be read back.
+     *
+     * @param {Object[]} questions
+     * @param {number} gameMode 0 for pairs, 1 for trios, 2 for quartets.
+     * @returns {string[]}
+     */
+    getLinesQuestions: function (questions, gameMode) {
+        const { writeTextFileField } = $exeDevicesEdition.iDevice.common;
+        return questions
+            .map((q) =>
+                q.data
+                    .slice(0, gameMode + 2)
+                    .map((card) => String(card.eText || '').trim())
+            )
+            .filter((texts) => texts.every((text) => text.length > 0))
+            .map((texts) => texts.map(writeTextFileField).join('#'));
     },
 
     importGame(content, filetype) {
-        const game =
-            $exeDevices.iDevice.gamification.helpers.isJsonString(content);
-
         if (content && content.includes('\u0000')) {
             $exeDevice.showMessage(_('Sorry, wrong file format'));
-        } else if (!game && content) {
-            if (filetype.match('text/plain')) {
-                $exeDevice.importText(content);
-            } else if (
-                filetype.match('application/xml') ||
-                filetype.match('text/xml')
-            ) {
-                $exeDevice.importMoodle(content);
-            }
+        } else if (content && filetype.match('text/plain')) {
+            $exeDevice.importText(content);
+        } else if (
+            content &&
+            (filetype.match('application/xml') || filetype.match('text/xml'))
+        ) {
+            $exeDevice.importMoodle(content);
         } else {
             $exeDevice.showMessage($exeDevice.msgs.msgESelectFile);
-        }
-    },
-    deleteEmptyQuestion: function () {
-        const url = $('#descubreEURLImage-0').val().trim(),
-            audio = $('#descubreEURLAudio-0').val().trim(),
-            eText = $('#descubreEText-0').val().trim();
-        if ($exeDevice.wordsGame && $exeDevice.wordsGame.length > 1) {
-            if (
-                url.length < 3 &&
-                audio.length < 3 &&
-                eText.trim().length == 0
-            ) {
-                $exeDevice.removeQuestion();
-            }
         }
     },
 
@@ -2269,11 +2234,5 @@ var $exeDevice = {
             'z-index': 3,
         });
         $cursor.show();
-    },
-
-    removeTags: function (str) {
-        const wrapper = $('<div></div>');
-        wrapper.html(str);
-        return wrapper.text();
     },
 };
