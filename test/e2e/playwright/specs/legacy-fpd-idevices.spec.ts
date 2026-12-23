@@ -9,7 +9,6 @@ import {
     getPreviewFrame,
     gotoWorkarea,
     navigateInPreview,
-    navigateToPageByTitle,
     openElpFile,
     saveIdevice,
     waitForAppReady,
@@ -48,6 +47,8 @@ const blockTitles = (page: Page): Promise<string[]> =>
 /**
  * Opens the page titled `title` and waits for its content. A page that is
  * already selected is not clicked again: that click starts renaming it.
+ * Saving an iDevice redraws the page tree, so the entry is clicked through a
+ * locator, which is resolved again if the redraw replaces it mid-action.
  */
 const openPage = async (page: Page, title: string): Promise<void> => {
     const selectedTitle = await page.evaluate(
@@ -55,7 +56,10 @@ const openPage = async (page: Page, title: string): Promise<void> => {
             document.querySelector('.nav-element.selected:not([nav-id="root"]) > .nav-element-text')?.textContent ?? '',
     );
     if (selectedTitle.trim() !== title) {
-        await navigateToPageByTitle(page, title);
+        await page
+            .locator('.nav-element:not([nav-id="root"]) > .nav-element-text')
+            .filter({ has: page.getByText(title, { exact: true }) })
+            .click();
     }
     await expect(page.locator('#page-title-node-content')).toHaveText(title);
 };
