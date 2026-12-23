@@ -1494,7 +1494,9 @@ describe('TrueFalseHandler', () => {
             ])('should keep it when the author wrote its %s', (_field, fields, feedback, suggestion) => {
                 const questions = handler.extractProperties(emptyStatement(fields)).questionsGame;
 
-                expect(questions).toEqual([{ question: '', feedback, suggestion, solution: 0 }]);
+                expect(questions).toEqual([
+                    { question: '', legacyEmptyStatement: true, feedback, suggestion, solution: 0 },
+                ]);
             });
 
             it('should drop it when every field is empty', () => {

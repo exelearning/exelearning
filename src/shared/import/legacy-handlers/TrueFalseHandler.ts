@@ -22,6 +22,7 @@ interface TrueFalseQuestionGame {
     question: string;
     feedback: string;
     suggestion: string;
+    legacyEmptyStatement?: boolean;
     solution: number; // 1 for true, 0 for false
 }
 
@@ -160,6 +161,7 @@ export class TrueFalseHandler extends BaseLegacyHandler {
             if (questionText || feedback || suggestion) {
                 questionsGame.push({
                     question: questionText,
+                    ...(!questionText && { legacyEmptyStatement: true }),
                     feedback: feedback,
                     suggestion: suggestion,
                     solution: isCorrect ? 1 : 0,

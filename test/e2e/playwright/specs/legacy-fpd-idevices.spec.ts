@@ -1,7 +1,14 @@
 import { test, expect } from '../fixtures/auth.fixture';
 import type { Locator, Page } from '@playwright/test';
 import * as path from 'path';
-import { gotoWorkarea, navigateToPageByTitle, openElpFile, waitForAppReady } from '../helpers/workarea-helpers';
+import {
+    editIdevice,
+    gotoWorkarea,
+    navigateToPageByTitle,
+    openElpFile,
+    saveIdevice,
+    waitForAppReady,
+} from '../helpers/workarea-helpers';
 
 /**
  * Issue #2930: an eXe 2.9 package with FPD iDevices lost the questions of its
@@ -230,4 +237,35 @@ test.describe('Legacy ELP Import - eXe 2.9 FPD iDevices (issue #2930)', () => {
         await fillIn(clozeLang, ['Is', 'liv', 'have']);
         await expect(clozeLang.locator('.form-feedback-message.form-feedback-correct')).toContainText('The words were');
     });
+
+    for (const [file, count, title] of [
+        [FPD_ELP_FIXTURE, 2, 'Otros ejemplos'],
+        [FPD_ALL_ELP_FIXTURE, 6, 'Verdadero o falso y espacios en blanco'],
+    ] as const) {
+        test(`saves an imported empty statement in ${title}`, async ({ authenticatedPage: page, createProject }) => {
+            await gotoWorkarea(page, await createProject(page, 'FPD empty statement'));
+            await waitForAppReady(page);
+            await openElpFile(page, file, count);
+            await openPage(page, title);
+            const device = page.locator('#node-content .idevice_node.trueorfalse').first();
+            const id = (await device.getAttribute('id'))!;
+            const statements = () =>
+                page.evaluate(deviceId => {
+                    const doc = (window as any).eXeLearning.app.project._yjsBridge.getDocumentManager().getDoc();
+                    const component = doc
+                        .getArray('navigation')
+                        .toArray()
+                        .flatMap((node: any) => node.get('blocks').toArray())
+                        .map((block: any) => block.get('components').get(0))
+                        .find((item: any) => item.get('id') === deviceId || item.get('ideviceId') === deviceId);
+                    return JSON.parse(component.get('jsonProperties')).questionsGame;
+                }, id);
+            const before = await statements();
+            expect(before.at(-1)).toMatchObject({ question: '', legacyEmptyStatement: true });
+            await editIdevice(page, id);
+            await page.waitForFunction(() => (window as any).tinymce?.get('tofEQuestionEditor')?.initialized);
+            await saveIdevice(page, id);
+            await expect.poll(statements).toEqual(before);
+        });
+    }
 });

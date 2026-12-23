@@ -812,7 +812,7 @@ describe('ElpxImporter', () => {
 
             const statements = trueFalse.props.questionsGame;
             expect(statements.map((s: { solution: number }) => s.solution)).toEqual([1, 0, 1]);
-            expect(statements[2]).toMatchObject({ question: '' });
+            expect(statements[2]).toMatchObject({ question: '', legacyEmptyStatement: true });
             expect(statements[2].suggestion).toContain('[V/F · Pista 3]');
             expect(statements[2].feedback).toContain('[V/F · Retroalimentación 3]');
 

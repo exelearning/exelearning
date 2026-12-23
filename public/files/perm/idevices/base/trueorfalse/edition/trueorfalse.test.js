@@ -100,6 +100,40 @@ describe('trueorfalse iDevice', () => {
   });
 
   describe('questionsGame initialization', () => {
+    it('allows only imported blank statements with remaining content, until a prompt is written', () => {
+      document.body.innerHTML = `<textarea id="tofEQuestionEditor"></textarea>
+        <textarea id="tofEFeedBackEditor">Explanation</textarea>
+        <textarea id="tofESuggestionEditor"></textarea>
+        <input type="radio" name="tofAnswer" value="0" checked>`;
+      vi.spyOn($exeDevice, 'showMessage').mockImplementation(() => {});
+      $exeDevice.msgs = { msgWriteQuestion: 'Prompt missing', msgCorrect: 'Answer missing' };
+      $exeDevice.active = 0;
+      $exeDevice.questionsGame = [$exeDevice.getDefaultQuestion()];
+      try {
+        expect($exeDevice.validateQuestion()).toBe(false);
+        $exeDevice.questionsGame[0].legacyEmptyStatement = true;
+        expect($exeDevice.validateQuestion()).toBe(true);
+        expect($exeDevice.questionsGame[0]).toMatchObject({
+          legacyEmptyStatement: true, question: '', feedback: 'Explanation', solution: 0,
+        });
+        $exeDevice.questionsGame.push($exeDevice.getDefaultQuestion());
+        $exeDevice.deleteEmptyQuestion();
+        expect($exeDevice.questionsGame).toHaveLength(2);
+        $('#tofEFeedBackEditor').val('');
+        expect($exeDevice.validateQuestion()).toBe(false);
+        $('#tofESuggestionEditor').val('Hint');
+        expect($exeDevice.validateQuestion()).toBe(true);
+        $('#tofEQuestionEditor').val('Now filled');
+        expect($exeDevice.validateQuestion()).toBe(true);
+        expect($exeDevice.questionsGame[0]).not.toHaveProperty('legacyEmptyStatement');
+        $('#tofEQuestionEditor').val('');
+        expect($exeDevice.validateQuestion()).toBe(false);
+      } finally {
+        vi.restoreAllMocks();
+        document.body.innerHTML = '';
+      }
+    });
+
     it('starts with empty questions array', () => {
       expect($exeDevice.questionsGame).toEqual([]);
     });
@@ -433,6 +467,15 @@ describe('trueorfalse iDevice', () => {
             expect($('#tofEIsTest').is(':checked')).toBe(false);
             expect($('.exe-progress-report-wrapper')).toHaveLength(1);
             expect($('.exe-progress-report-wrapper').hasClass('d-none')).toBe(true);
+        });
+
+        it('keeps an imported blank statement when saving another question', () => {
+            $exeDevice.init(document.getElementById('editor'), {}, 'assets/');
+            const blank = { question: '', feedback: 'Explanation', suggestion: '', solution: 0, legacyEmptyStatement: true };
+            $exeDevice.questionsGame = [{ question: 'Prompt', solution: 1 }, blank];
+            expect($exeDevice.validateData().questionsGame[1]).toEqual(blank);
+            blank.legacyEmptyStatement = false;
+            expect($exeDevice.validateData()).toBe(false);
         });
 
         it('shows the report in test mode and preserves it through save and reopen', () => {
