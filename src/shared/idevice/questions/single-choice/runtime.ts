@@ -1,17 +1,9 @@
 import { escapeHtml, paragraphs } from '../../runtime/html';
+import type { ActiveQuestion, QuestionResult, QuestionRuntime, QuestionTexts } from '../runtime';
 import type { SingleChoiceQuestion } from './data';
 
-/** Texts the learner reads, already in the language of the content. */
-export interface ChoiceTexts {
-    right: string;
-    wrong: string;
-    hint: string;
-    /** Asks for an answer when there is none. */
-    choose: string;
-}
-
 /** Markup of one question. `actions` goes after the options. */
-export function renderChoice(question: SingleChoiceQuestion, texts: ChoiceTexts, actions = ''): string {
+export function renderChoice(question: SingleChoiceQuestion, texts: QuestionTexts, actions: string): string {
     const options = question.options
         .map(
             option => `<li><label class="exe-activity-option">
@@ -34,17 +26,15 @@ ${actions}
 </fieldset>`;
 }
 
-export type ChoiceResult = 'right' | 'wrong' | 'unanswered';
-
 /** Behaviour of one question already in the page. */
-export class ChoiceQuestion {
+export class ChoiceQuestion implements ActiveQuestion {
     private readonly result: HTMLElement;
     readonly inputs: HTMLInputElement[];
 
     constructor(
         readonly element: HTMLElement,
         readonly question: SingleChoiceQuestion,
-        private readonly texts: ChoiceTexts,
+        private readonly texts: QuestionTexts,
         instanceId: string,
     ) {
         this.result = element.querySelector<HTMLElement>('.exe-activity-result')!;
@@ -55,7 +45,7 @@ export class ChoiceQuestion {
     }
 
     /** Correct the answer, show the result and close the question. Without an answer, ask for one. */
-    check(): ChoiceResult {
+    check(): QuestionResult {
         const answer = this.inputs.find(input => input.checked)?.value;
         if (answer === undefined) {
             this.show('unanswered', this.texts.choose, '');
@@ -92,10 +82,16 @@ export class ChoiceQuestion {
         list.append(...shuffle([...list.children]));
     }
 
-    private show(result: ChoiceResult, title: string, feedback: string): void {
+    private show(result: QuestionResult, title: string, feedback: string): void {
         // Bootstrap alert, which every export carries; the class of the kit lets a style tell it apart.
         const alert = { right: 'alert-success', wrong: 'alert-danger', unanswered: 'alert-warning' }[result];
         this.result.className = `exe-activity-result exe-activity-text alert ${alert} exe-activity-alert is-${result}`;
         this.result.innerHTML = `<p><strong>${escapeHtml(title)}</strong></p>${paragraphs(feedback)}`;
     }
 }
+
+export const singleChoiceRuntime: QuestionRuntime<SingleChoiceQuestion> = {
+    type: 'single-choice',
+    render: renderChoice,
+    mount: (element, question, texts, instanceId) => new ChoiceQuestion(element, question, texts, instanceId),
+};

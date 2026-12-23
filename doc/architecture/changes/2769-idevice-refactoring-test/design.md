@@ -47,6 +47,10 @@ branch are what will confirm, adjust or discard them. Findings that support them
 - `form` cannot be reused as is (inline HTML, 3,351 + 2,004 lines). Its data can be converted later; ids do
   not need to match.
 
+- Types are registered in the kit (`questions/`): each one gives its data, its editor and its behaviour in the export,
+  in three lists so that the export carries no editor code. Every question stores its `type`; without one it is of the
+  first type. Every type has a statement in `text`.
+
 ### D2. Single-choice data model: superset of 2.9 Multichoice and `form`
 
 - Optional feedback per option (as in eXeLearning 2.9 `MultichoiceIdevice`).
@@ -63,6 +67,24 @@ branch are what will confirm, adjust or discard them. Findings that support them
   project is opened.
 - **Why:** the model must be able to grow (for example plain text → HTML options, which is lossless) without
   breaking saved projects. Going from rich to plain text would be lossy, so growth goes from simple to rich.
+- Older data always opens (chosen on 2026-12-23): an activity made with one version can be edited in every later one,
+  whatever they add. New fields have a default value that keeps the activity as it was, and `samples/` keeps data of
+  each published version, which a spec opens, saves and shows.
+- Later data does not have to (same date): there is no backward compatibility. When the stored version is later than
+  the one of the code, or a question is of an unknown type, the form is replaced by a notice that asks to update
+  eXeLearning. Nothing can be saved, so nothing is lost. The version goes up with any change that an earlier version
+  would lose when saving.
+  - In the page and in the export, the activity stays in its place, replaced by a notice. The export carries the markup
+    saved by the later version, so the notice is also put there when the activity starts (`renderBehaviour`).
+  - The text of that notice travels in the data (`defaultTexts.unsupported`), in the language of the content, because
+    the export cannot translate. English when it is missing.
+  - Known limit, accepted for this test: the exported page carries the markup of the later version until JavaScript
+    replaces it. Without JavaScript (many ePub readers) the notice is not seen. The exporter should write the notice
+    instead of that markup, without changing the data in the `.elpx`; it needs to know which data version each iDevice
+    admits. It changes the core, so it is done only if the proposal is approved, and before the first iDevice of the
+    kit is published: versions released without it cannot be corrected later.
+  - Discarded: a read-only view with the scripts inside the `.elpx`. It would run code from someone else's file in the
+    session of the user.
 - Reading is deterministic: the same stored data always gives the same result, because the export reads it twice
   (to draw the HTML and to start the activity) and the editor may read it again.
 - Ids. An item keeps one id for its whole life, whatever its position:
@@ -298,6 +320,30 @@ Usability study from the layout proposed in #2700 (review of 10 November 2026).
   `_()` or `c_()` in the kit or an iDevice does not take one literal string, or sits right next to `+` or inside
   `${}`; and the build stops if an export bundle calls them with a literal, since exported pages have neither:
   their texts come in the data. Joining two variables that hold translations is not detected.
+
+### D18. Plain text by default, a simple editor when the author asks for it
+
+Chosen on 2026-12-23, not yet implemented.
+
+- Statement and feedback are plain text in a textarea; the author can turn on a simple editor for each one. Hint and
+  options are plain text. Instructions use the full editor.
+- **Why:** a normal quiz needs no rich text. An editor everywhere makes the form heavy and lets in pasted formatting;
+  a textarea only would force authors to lose an image or a table to fix a typo in older content.
+- Older HTML, in any of these fields, is never lost without asking:
+  - Only paragraphs and line breaks: read as plain text, since nothing is lost.
+  - Anything else (bold, links, images, tables): the field opens with the editor.
+  - Going back to plain text is up to the author, with a notice of what is lost and Undo.
+- The format is stored, not guessed: a string is plain text and `{ format: 'html', value }` is HTML. In a question
+  about HTML, `<b>` may be the content itself. Data already stored as strings stays valid.
+- Two modes. Simple: bold, italic, subscript, superscript, link and perhaps lists. Full: the current one. HTML that
+  the simple mode does not admit opens in the full one.
+- One module of the kit starts, reads, writes and closes the editor, and no iDevice names TinyMCE. A common class is
+  not enough to replace the editor later: `exe-html-editor` is already started in one place (`common_edition.js`),
+  but most classic iDevices also call `tinymce` directly to read and write.
+- The form is redrawn when items are added or moved, which would break an open editor: fields need to release what
+  they use in the edition too, not only in the export.
+- Images in options: a field of its own with alternative text, rather than an editor. To be designed. Today the 2.9
+  import removes the HTML of the options, images included (`MultichoiceHandler.ts`).
 
 ### D12. First version: what is left out
 

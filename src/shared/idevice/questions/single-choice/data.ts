@@ -1,4 +1,5 @@
 import { asArray, asId, asString, isRecord, newId, withUniqueIds } from '../../data';
+import type { Question, QuestionData } from '../data';
 
 export interface ChoiceOption {
     id: string;
@@ -6,10 +7,8 @@ export interface ChoiceOption {
 }
 
 /** One question with one right option. Every text is plain text. */
-export interface SingleChoiceQuestion {
-    id: string;
+export interface SingleChoiceQuestion extends Question {
     type: 'single-choice';
-    text: string;
     options: ChoiceOption[];
     /** Id of the right option. Empty until the author marks one. */
     correctOptionId: string;
@@ -59,3 +58,17 @@ export function parseSingleChoice(raw: unknown): SingleChoiceQuestion {
         hint: asString(source.hint),
     };
 }
+
+/** Copy with ids of its own; the right option is still the right one. */
+export function duplicateSingleChoice(question: SingleChoiceQuestion): SingleChoiceQuestion {
+    const options = question.options.map(option => ({ ...option, id: newId() }));
+    const correct = question.options.findIndex(option => option.id === question.correctOptionId);
+    return { ...question, id: newId(), options, correctOptionId: options[correct]?.id ?? '' };
+}
+
+export const singleChoiceData: QuestionData<SingleChoiceQuestion> = {
+    type: 'single-choice',
+    create: createSingleChoice,
+    parse: parseSingleChoice,
+    duplicate: duplicateSingleChoice,
+};

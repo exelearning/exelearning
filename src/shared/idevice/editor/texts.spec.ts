@@ -35,6 +35,8 @@ describe('texts tab', () => {
             check: 'Check',
             score: 'Score: %1 / %2',
             msgYouScore: 'Your score',
+            unsupported:
+                'This activity was created with a later version of eXeLearning. Please update eXeLearning to view or edit it.',
         });
     });
 

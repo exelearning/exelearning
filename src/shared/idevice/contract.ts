@@ -20,7 +20,10 @@ export interface VersionedData {
 
 /** How an iDevice stores its data. */
 export interface DataContract<T extends VersionedData> {
-    /** Version written by the current code. */
+    /**
+     * Version written by the current code. Raise it with any change that an earlier version would lose when saving,
+     * such as a new field or type of question: that version then asks to update eXeLearning instead of opening it.
+     */
     version: T['version'];
     /** Data of a newly added iDevice. */
     create(): T;
@@ -31,6 +34,11 @@ export interface DataContract<T extends VersionedData> {
      * than the editor store it through `normalizeForStorage`.
      */
     parse(raw: Record<string, unknown>): T;
+    /**
+     * Whether the current code knows everything in data of the current version, such as its types of question. If not,
+     * it is treated as data from a later version (see `isUnsupported`).
+     */
+    supports?(raw: Record<string, unknown>): boolean;
     /** Upgrades by origin version: `upgrades[1]` turns version 1 data into version 2. */
     upgrades?: Record<number, (raw: Record<string, unknown>) => Record<string, unknown>>;
 }

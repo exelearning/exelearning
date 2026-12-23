@@ -168,4 +168,56 @@ test.describe('form-builder iDevice', () => {
         await saveIdevice(page, id);
         await expect(page.locator(NODE).first().locator('.exe-activity-check').first()).toHaveText('Verify');
     });
+
+    test('asks to update eXeLearning when the activity comes from a later version, and leaves it as it was', async ({
+        authenticatedPage: page,
+        createProject,
+    }) => {
+        const projectUuid = await createProject(page, 'Form builder later version');
+        await gotoWorkarea(page, projectUuid);
+        await waitForAppReady(page);
+
+        const id = 'idevice-later-version';
+        const notice = 'Made with a later version.';
+        const stored = JSON.stringify({ version: 99, ideviceId: id, defaultTexts: { unsupported: notice }, news: [1] });
+        await page.evaluate(
+            ({ id, stored }) => {
+                const bridge = (window as any).eXeLearning.app.project._yjsBridge;
+                const firstPage = bridge.documentManager.getNavigation().get(0).get('id');
+                const block = bridge.structureBinding.createBlock(firstPage, 'Later');
+                bridge.structureBinding.createComponent(firstPage, block, 'form-builder', {
+                    id,
+                    // What the later version drew when it was saved.
+                    htmlContent: '<div class="exe-activity exe-form-builder"><p>New kind of activity</p></div>',
+                    jsonProperties: stored,
+                });
+            },
+            { id, stored },
+        );
+        await selectFirstPage(page);
+        const node = page.locator(`.idevice_node[id="${id}"]`);
+        await expect(node.locator('.exe-form-builder')).toHaveText(notice);
+
+        // Nothing to edit nor to save; the author can only leave.
+        await editIdevice(page, id);
+        await expect(node.getByRole('alert')).toContainText('Please update eXeLearning to view or edit it.');
+        await node.locator('.btn-save-idevice').click();
+        await expect(node).toHaveAttribute('mode', 'edition');
+        await node.locator('.btn-undo-idevice').click();
+        const confirm = page.locator('.modal.show .confirm');
+        await confirm.click({ timeout: 3000 }).catch(() => {});
+        await expect(node).toHaveAttribute('mode', 'export');
+        await expect(node.locator('.exe-form-builder')).toHaveText(notice);
+
+        const kept = await page.evaluate(id => {
+            const bridge = (window as any).eXeLearning.app.project._yjsBridge;
+            const pages = bridge.documentManager.getNavigation().toJSON();
+            const components = pages.flatMap((item: any) => item.blocks.flatMap((block: any) => block.components));
+            return components.find((component: any) => component.id === id).jsonProperties;
+        }, id);
+        expect(JSON.parse(kept)).toMatchObject(JSON.parse(stored));
+
+        expect(await waitForPreviewContent(page)).toBe(true);
+        await expect(getPreviewFrame(page).locator('.exe-form-builder')).toHaveText(notice);
+    });
 });

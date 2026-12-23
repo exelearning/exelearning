@@ -301,7 +301,7 @@ describe('form-builder edition', () => {
         type(check, 'Go');
         expect(save()).toMatchObject({ texts: { check: 'Go' } });
         const saved = save();
-        expect(Object.keys(saved.defaultTexts)).toEqual([...TEXT_KEYS]);
+        expect(Object.keys(saved.defaultTexts)).toEqual([...TEXT_KEYS, 'unsupported']);
         expect(saved.defaultTexts).toMatchObject({ score: 'Score: %1 / %2', msgTypeGame: 'Form builder' });
     });
 

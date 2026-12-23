@@ -78,14 +78,28 @@ export const normalizeForStorage = <T extends VersionedData>(
     complete: (data: T) => T,
 ): T => complete(loadData(contract, raw));
 
+/** Version of stored data. Data without one is of the first. */
+const versionOf = (raw: Record<string, unknown>): number => (typeof raw.version === 'number' ? raw.version : 1);
+
+/**
+ * Whether stored data comes from a later version of eXeLearning, or holds something this one does not know. It is
+ * neither edited nor shown, a notice takes its place: reading it as current data would lose what is new in it.
+ */
+export function isUnsupported<T extends VersionedData>(contract: DataContract<T>, stored: unknown): boolean {
+    if (!isRecord(stored)) return false;
+    const version = versionOf(stored);
+    return version > contract.version || (version === contract.version && contract.supports?.(stored) === false);
+}
+
 /**
  * Read stored data: upgrade it step by step to the current version and normalize it.
- * Nothing stored yet gives the data of a new iDevice.
+ * Nothing stored yet gives the data of a new iDevice. Check `isUnsupported` first: such data cannot be read.
  */
 export function loadData<T extends VersionedData>(contract: DataContract<T>, stored: unknown): T {
     if (!isRecord(stored) || Object.keys(stored).length === 0) return contract.create();
+    if (isUnsupported(contract, stored)) throw new Error('The data comes from a later version of eXeLearning');
     let raw = stored;
-    for (let version = typeof raw.version === 'number' ? raw.version : 1; version < contract.version; version++) {
+    for (let version = versionOf(raw); version < contract.version; version++) {
         raw = contract.upgrades?.[version]?.(raw) ?? raw;
     }
     return contract.parse(raw);

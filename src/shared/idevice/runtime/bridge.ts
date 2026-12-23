@@ -1,5 +1,7 @@
 import type { DataContract, VersionedData } from '../contract';
-import { isRecord, loadData } from '../data';
+import { isRecord, isUnsupported, loadData } from '../data';
+import { unsupportedText } from '../texts';
+import { escapeHtml } from './html';
 
 export interface RuntimeDefinition<T extends VersionedData> {
     /** Class of the element that wraps one activity. */
@@ -18,11 +20,17 @@ export interface ClassicRuntime {
     init(): void;
 }
 
+/** In place of an activity from a later version. */
+const unsupportedNotice = (data: unknown): string =>
+    `<p class="alert alert-warning exe-activity-alert">${escapeHtml(unsupportedText(data))}</p>`;
+
 export function createRuntime<T extends VersionedData>(definition: RuntimeDefinition<T>): ClassicRuntime {
     return {
         renderView(data, _accessibility, template) {
             if (!isRecord(data) || Object.keys(data).length === 0) return false;
-            const activity = definition.render(loadData(definition.data, data));
+            const activity = isUnsupported(definition.data, data)
+                ? unsupportedNotice(data)
+                : definition.render(loadData(definition.data, data));
             const content = `<div class="exe-activity ${definition.className}">${activity}</div>`;
             // A function, because `$&` and the like are special in a replacement string.
             return (template || '{content}').replace('{content}', () => content);
@@ -35,6 +43,11 @@ export function createRuntime<T extends VersionedData>(definition: RuntimeDefini
                 ?.querySelector<HTMLElement>(`.exe-activity.${definition.className}`);
             if (!root || root.dataset.exeMounted) return;
             root.dataset.exeMounted = 'true';
+            // The export carries the markup saved by the later version, which this code cannot bring to life.
+            if (isUnsupported(definition.data, data)) {
+                root.innerHTML = unsupportedNotice(data);
+                return;
+            }
             definition.mount(root, loadData(definition.data, data), data.ideviceId);
         },
 

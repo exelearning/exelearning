@@ -17,6 +17,21 @@ export interface TextData<K extends string> {
     defaultTexts: TextValues<K>;
 }
 
+/**
+ * Key, in `defaultTexts`, of the notice that an earlier version of eXeLearning shows in place of the activity. Every
+ * version stores it, because the export of the earlier one can neither translate nor know the data. Never rename it.
+ */
+export const UNSUPPORTED_KEY = 'unsupported';
+
+/** That notice, from data that cannot be read. */
+export function unsupportedText(stored: unknown): string {
+    const texts = isRecord(stored) && isRecord(stored.defaultTexts) ? stored.defaultTexts : {};
+    return (
+        asString(texts[UNSUPPORTED_KEY]) ||
+        'This activity was created with a later version of eXeLearning. Please update eXeLearning to view or edit it.'
+    );
+}
+
 /** One string for each key: missing or wrong values are empty. */
 export function parseTextValues<K extends string>(keys: readonly K[], raw: unknown): TextValues<K> {
     const source = isRecord(raw) ? raw : {};

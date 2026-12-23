@@ -1,5 +1,6 @@
 import type { DataContract, VersionedData } from '../contract';
-import { loadData } from '../data';
+import { isUnsupported, loadData } from '../data';
+import { h } from './dom';
 import { EditionForm, type Section } from './form';
 
 export interface EditionDefinition<T extends VersionedData> {
@@ -22,10 +23,34 @@ export interface ClassicEdition {
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
+/** In place of the form, for data from a later version. */
+const unsupportedNotice = (): HTMLElement =>
+    h(
+        'div',
+        { class: 'exe-kit' },
+        h(
+            'div',
+            { class: 'alert alert-warning exe-kit-alert', role: 'alert' },
+            h(
+                'p',
+                {},
+                _(
+                    'This activity was created with a later version of eXeLearning. Please update eXeLearning to view or edit it.',
+                ),
+            ),
+        ),
+    );
+
 export function createEdition<T extends VersionedData>(definition: EditionDefinition<T>): ClassicEdition {
     let form: EditionForm<T> | null = null;
     return {
         init(element, previousData) {
+            // Without a form nothing can be saved, so the stored data stays as it is.
+            if (isUnsupported(definition.data, previousData)) {
+                form = null;
+                element.replaceChildren(unsupportedNotice());
+                return;
+            }
             // A copy: discarding the changes must leave the stored data as it was.
             const data = loadData(definition.data, previousData ? copy(previousData) : null);
             form = new EditionForm(element, data, definition.sections(), definition.initialSection);

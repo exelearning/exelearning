@@ -4,7 +4,8 @@ import { button, h, hiddenText } from '../../editor/dom';
 import { bindText, fieldError, helpFor, optionalFields, requiredMark, textField } from '../../editor/fields';
 import type { EditionForm } from '../../editor/form';
 import { icon } from '../../editor/icons';
-import { type ChoiceOption, createOption, MIN_OPTIONS, type SingleChoiceQuestion } from './data';
+import type { QuestionEditor } from '../editor';
+import { type ChoiceOption, createOption, MIN_OPTIONS, type SingleChoiceQuestion, singleChoiceData } from './data';
 
 const letter = (position: number): string => String.fromCharCode(65 + position);
 
@@ -157,3 +158,9 @@ export function renderSingleChoice<T>(form: EditionForm<T>, question: SingleChoi
         ),
     ];
 }
+
+export const singleChoiceEditor: QuestionEditor<SingleChoiceQuestion> = {
+    data: singleChoiceData,
+    render: renderSingleChoice,
+    validate: validateSingleChoice,
+};

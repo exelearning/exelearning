@@ -1,0 +1,65 @@
+import type { Question } from './data';
+
+/** Texts of a question the learner reads, already in the language of the content. */
+export interface QuestionTexts {
+    right: string;
+    wrong: string;
+    hint: string;
+    /** Asks for an answer when there is none. */
+    choose: string;
+}
+
+export type QuestionResult = 'right' | 'wrong' | 'unanswered';
+
+/** A question already in the page, whatever its type. */
+export interface ActiveQuestion {
+    readonly element: HTMLElement;
+    /** Correct the answer, show the result and close the question. Without an answer, ask for one. */
+    check(): QuestionResult;
+    reset(): void;
+    focusAnswer(): void;
+    focusResult(): void;
+    /** Only in types with options whose order does not matter. */
+    shuffleOptions?(shuffle: (elements: Element[]) => Element[]): void;
+}
+
+/** How one type of question is shown and answered in the export. */
+export interface QuestionRuntime<Q extends Question = Question> {
+    type: Q['type'];
+    /**
+     * Markup of the question, with every author text escaped, in an element with its id in `data-question`. `actions`
+     * is the markup of the buttons, and goes at the end.
+     */
+    render(question: Q, texts: QuestionTexts, actions: string): string;
+    /** Bring that markup to life. */
+    mount(element: HTMLElement, question: Q, texts: QuestionTexts, instanceId: string): ActiveQuestion;
+}
+
+function runtimeOf(types: readonly QuestionRuntime[], question: Question): QuestionRuntime {
+    const type = types.find(item => item.type === question.type);
+    if (!type) throw new Error(`This type of question cannot be shown: ${question.type}`);
+    return type;
+}
+
+/** Markup of a list of questions of any of the given types. */
+export const renderQuestions = (
+    types: readonly QuestionRuntime[],
+    questions: Question[],
+    texts: QuestionTexts,
+    actions: string,
+): string => questions.map(question => runtimeOf(types, question).render(question, texts, actions)).join('\n');
+
+/** Start the questions drawn by `renderQuestions` inside `list`. */
+export function mountQuestions(
+    types: readonly QuestionRuntime[],
+    list: Element,
+    questions: Question[],
+    texts: QuestionTexts,
+    instanceId: string,
+): ActiveQuestion[] {
+    const elements = [...list.querySelectorAll<HTMLElement>('[data-question]')];
+    return questions.flatMap(question => {
+        const element = elements.find(item => item.dataset.question === question.id);
+        return element ? [runtimeOf(types, question).mount(element, question, texts, instanceId)] : [];
+    });
+}

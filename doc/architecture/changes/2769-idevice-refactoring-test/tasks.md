@@ -18,8 +18,15 @@ findings in [research.md](research.md). Update this file as work lands.
 
 1. Review the adjusted version (D9–D11, D13, D14) in the application.
 2. Grading: wrap the existing shared SCORM code with types.
-3. Rich text for instructions; feedback per option (D2).
+3. Rich text (D18): full editor for instructions, simple and optional for statement and feedback; feedback per
+   option (D2).
 4. Verify HTML5, SCORM, ePub and static exports.
+
+## Required before publishing the first iDevice of the kit
+
+Only if the proposal is approved:
+
+- [ ] Exporter: write the notice for data of a later version in the page itself, instead of the stored markup (D3).
 
 ## Open questions
 

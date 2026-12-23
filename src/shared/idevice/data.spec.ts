@@ -7,6 +7,7 @@ import {
     asOneOf,
     asString,
     isRecord,
+    isUnsupported,
     loadData,
     newId,
     normalizeForStorage,
@@ -44,6 +45,22 @@ describe('loadData', () => {
 
     it('leaves current data as it is', () => {
         expect(loadData(contract, { version: 3, title: 'kept' }).title).toBe('kept');
+    });
+});
+
+describe('isUnsupported', () => {
+    it('finds data of a later version, which cannot be read', () => {
+        expect(isUnsupported(contract, { version: 4 })).toBe(true);
+        expect(() => loadData(contract, { version: 4 })).toThrow('later version');
+        for (const stored of [null, {}, { version: 1 }, { version: 3 }]) {
+            expect(isUnsupported(contract, stored)).toBe(false);
+        }
+    });
+
+    it('asks the contract only about data of the current version: older data is upgraded first', () => {
+        const strict = { ...contract, supports: () => false };
+        expect(isUnsupported(strict, { version: 3 })).toBe(true);
+        expect(isUnsupported(strict, { version: 2 })).toBe(false);
     });
 });
 

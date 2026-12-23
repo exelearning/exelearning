@@ -1,0 +1,22 @@
+{
+    "version": 1,
+    "instructions": "Read carefully",
+    "questions": [
+        {
+            "id": "k3x9a1bc",
+            "type": "single-choice",
+            "text": "Capital of Italy?",
+            "options": [{ "id": "o7f2c8de", "text": "Rome" }, { "id": "p1d4e6fa", "text": "Venice" }],
+            "correctOptionId": "o7f2c8de",
+            "feedbackRight": "Well done",
+            "feedbackWrong": "Look at the map",
+            "hint": "It has a Colosseum"
+        }
+    ],
+    "behaviour": { "feedback": "end", "retry": false, "shuffleQuestions": true, "shuffleOptions": true },
+    "texts": { "check": "Go" },
+    "isScorm": 2,
+    "textButtonScorm": "Send",
+    "weighted": 50,
+    "repeatActivity": true
+}

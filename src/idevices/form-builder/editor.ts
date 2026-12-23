@@ -3,15 +3,15 @@ import { checkboxField, selectField, textField } from '../../shared/idevice/edit
 import type { Section } from '../../shared/idevice/editor/form';
 import { completeGrading, gradingSection, gradingTextDefinitions } from '../../shared/idevice/editor/grading';
 import { group } from '../../shared/idevice/editor/group';
-import { itemList } from '../../shared/idevice/editor/itemList';
 import { defaultTexts, type TextDefinition, textsSection } from '../../shared/idevice/editor/texts';
-import { newId, normalizeForStorage } from '../../shared/idevice/data';
-import { format } from '../../shared/idevice/format';
-import { createSingleChoice, type SingleChoiceQuestion } from '../../shared/idevice/questions/single-choice/data';
-import { renderSingleChoice, validateSingleChoice } from '../../shared/idevice/questions/single-choice/editor';
+import { normalizeForStorage } from '../../shared/idevice/data';
+import { type QuestionEditors, questionList, validateQuestions } from '../../shared/idevice/questions/editor';
+import { singleChoiceEditor } from '../../shared/idevice/questions/single-choice/editor';
 import { type FormBuilderData, formBuilderData, type TextKey } from './data';
 
 type FormBuilderSection = Section<FormBuilderData>;
+
+const QUESTION_EDITORS: QuestionEditors = [singleChoiceEditor];
 
 /** Texts of the activity the learner reads. Each one can be changed in the Texts tab. */
 const activityTexts = (): TextDefinition<TextKey>[] => [
@@ -55,37 +55,11 @@ const instructions = (): FormBuilderSection => ({
     ],
 });
 
-/** Copy with ids of its own; the right option is still the right one. */
-const duplicateQuestion = (question: SingleChoiceQuestion): SingleChoiceQuestion => {
-    const options = question.options.map(option => ({ ...option, id: newId() }));
-    const correct = question.options.findIndex(option => option.id === question.correctOptionId);
-    return { ...question, id: newId(), options, correctOptionId: options[correct]?.id ?? '' };
-};
-
 const questions = (): FormBuilderSection => ({
     id: 'questions',
     title: _('Questions'),
-    render: form =>
-        itemList(form, {
-            items: form.data.questions,
-            path: 'questions',
-            itemName: position => format(_('Question %s'), position),
-            addLabel: _('Add question'),
-            create: createSingleChoice,
-            duplicate: duplicateQuestion,
-            summary: question => question.text,
-            renderItem: (question, path) => renderSingleChoice(form, question, path),
-            firstField: path => `${path}.text`,
-        }),
-    validate: data =>
-        data.questions.length
-            ? data.questions.flatMap((question, position) =>
-                  validateSingleChoice(question, `questions.${question.id}`).map(issue => ({
-                      ...issue,
-                      where: format(_('Question %s'), position + 1),
-                  })),
-              )
-            : [{ path: 'questions', message: _('Add at least one question.') }],
+    render: form => questionList(form, form.data.questions, 'questions', QUESTION_EDITORS),
+    validate: data => validateQuestions(data.questions, 'questions', QUESTION_EDITORS),
 });
 
 /**

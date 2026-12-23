@@ -33,23 +33,23 @@
       items.push(parseItem({}));
     return withUniqueIds(items, prefix);
   }
+  var versionOf = (raw) => typeof raw.version === "number" ? raw.version : 1;
+  function isUnsupported(contract, stored) {
+    if (!isRecord(stored))
+      return false;
+    const version = versionOf(stored);
+    return version > contract.version || version === contract.version && contract.supports?.(stored) === false;
+  }
   function loadData(contract, stored) {
     if (!isRecord(stored) || Object.keys(stored).length === 0)
       return contract.create();
+    if (isUnsupported(contract, stored))
+      throw new Error("The data comes from a later version of eXeLearning");
     let raw = stored;
-    for (let version = typeof raw.version === "number" ? raw.version : 1;version < contract.version; version++) {
+    for (let version = versionOf(raw);version < contract.version; version++) {
       raw = contract.upgrades?.[version]?.(raw) ?? raw;
     }
     return contract.parse(raw);
-  }
-
-  // src/shared/idevice/format.ts
-  function format(template, ...values) {
-    let next = 0;
-    return template.replace(/%(\d|s)/g, (match, which) => {
-      const position = which === "s" ? next++ : Number(which) - 1;
-      return position >= 0 && position < values.length ? String(values[position]) : match;
-    });
   }
 
   // src/shared/idevice/editor/icons.ts
@@ -144,6 +144,15 @@
         options.onClick();
     });
     return element;
+  }
+
+  // src/shared/idevice/format.ts
+  function format(template, ...values) {
+    let next = 0;
+    return template.replace(/%(\d|s)/g, (match, which) => {
+      const position = which === "s" ? next++ : Number(which) - 1;
+      return position >= 0 && position < values.length ? String(values[position]) : match;
+    });
   }
 
   // src/shared/idevice/editor/fields.ts
@@ -493,10 +502,16 @@
 
   // src/shared/idevice/editor/bridge.ts
   var copy = (value) => JSON.parse(JSON.stringify(value));
+  var unsupportedNotice = () => h("div", { class: "exe-kit" }, h("div", { class: "alert alert-warning exe-kit-alert", role: "alert" }, h("p", {}, _("This activity was created with a later version of eXeLearning. Please update eXeLearning to view or edit it."))));
   function createEdition(definition) {
     let form = null;
     return {
       init(element, previousData) {
+        if (isUnsupported(definition.data, previousData)) {
+          form = null;
+          element.replaceChildren(unsupportedNotice());
+          return;
+        }
         const data = loadData(definition.data, previousData ? copy(previousData) : null);
         form = new EditionForm(element, data, definition.sections(), definition.initialSection);
       },
@@ -515,6 +530,7 @@
   }
 
   // src/shared/idevice/texts.ts
+  var UNSUPPORTED_KEY = "unsupported";
   function parseTextValues(keys, raw) {
     const source = isRecord(raw) ? raw : {};
     return Object.fromEntries(keys.map((key) => [key, asString(source[key])]));
@@ -761,6 +777,39 @@
     ];
   };
 
+  // src/shared/idevice/editor/texts.ts
+  var defaultTexts = (definitions) => ({
+    ...Object.fromEntries(definitions.map((definition) => [definition.key, definition.default])),
+    [UNSUPPORTED_KEY]: c_("This activity was created with a later version of eXeLearning. Please update eXeLearning to view or edit it.")
+  });
+  function textGrid(form, target, definitions) {
+    return h("div", { class: "exe-kit-text-grid" }, ...definitions.map((item) => textField(form, {
+      target,
+      key: item.key,
+      path: `texts.${item.key}`,
+      label: item.label,
+      help: item.help,
+      helpBelow: true,
+      placeholder: item.default
+    })));
+  }
+  function textsSection(definitions, groups = () => []) {
+    return {
+      id: "texts",
+      title: _("Texts"),
+      secondary: true,
+      render: (form) => [
+        sectionIntro(_("Type your own texts or use the default ones:")),
+        textGrid(form, form.data.texts, definitions()),
+        ...groups().map((item) => group(form, {
+          id: `texts-${item.id}`,
+          title: item.title,
+          open: item.definitions.some((definition) => form.data.texts[definition.key]?.trim())
+        }, textGrid(form, form.data.texts, item.definitions)))
+      ]
+    };
+  }
+
   // src/shared/idevice/editor/itemList.ts
   var unfolded = new WeakMap;
   function itemList(form, options) {
@@ -944,35 +993,26 @@
     ];
   }
 
-  // src/shared/idevice/editor/texts.ts
-  var defaultTexts = (definitions) => Object.fromEntries(definitions.map((definition) => [definition.key, definition.default]));
-  function textGrid(form, target, definitions) {
-    return h("div", { class: "exe-kit-text-grid" }, ...definitions.map((item) => textField(form, {
-      target,
-      key: item.key,
-      path: `texts.${item.key}`,
-      label: item.label,
-      help: item.help,
-      helpBelow: true,
-      placeholder: item.default
-    })));
+  // src/shared/idevice/questions/editor.ts
+  function editorOf(editors, question) {
+    const editor = editors.find((item) => item.data.type === question.type);
+    if (!editor)
+      throw new Error(`No editor for this type of question: ${question.type}`);
+    return editor;
   }
-  function textsSection(definitions, groups = () => []) {
-    return {
-      id: "texts",
-      title: _("Texts"),
-      secondary: true,
-      render: (form) => [
-        sectionIntro(_("Type your own texts or use the default ones:")),
-        textGrid(form, form.data.texts, definitions()),
-        ...groups().map((item) => group(form, {
-          id: `texts-${item.id}`,
-          title: item.title,
-          open: item.definitions.some((definition) => form.data.texts[definition.key]?.trim())
-        }, textGrid(form, form.data.texts, item.definitions)))
-      ]
-    };
-  }
+  var questionName = (position) => format(_("Question %s"), position);
+  var questionList = (form, items, path, editors) => itemList(form, {
+    items,
+    path,
+    itemName: questionName,
+    addLabel: _("Add question"),
+    create: () => editors[0].data.create(),
+    duplicate: (question) => editorOf(editors, question).data.duplicate(question),
+    summary: (question) => question.text,
+    renderItem: (question, itemPath) => editorOf(editors, question).render(form, question, itemPath),
+    firstField: (itemPath) => `${itemPath}.text`
+  });
+  var validateQuestions = (questions, path, editors) => questions.length ? questions.flatMap((question, position) => editorOf(editors, question).validate(question, `${path}.${question.id}`).map((issue) => ({ ...issue, where: questionName(position + 1) }))) : [{ path, message: _("Add at least one question.") }];
 
   // src/shared/idevice/questions/single-choice/data.ts
   var MIN_OPTIONS = 2;
@@ -1006,6 +1046,17 @@
       hint: asString(source.hint)
     };
   }
+  function duplicateSingleChoice(question) {
+    const options = question.options.map((option) => ({ ...option, id: newId() }));
+    const correct = question.options.findIndex((option) => option.id === question.correctOptionId);
+    return { ...question, id: newId(), options, correctOptionId: options[correct]?.id ?? "" };
+  }
+  var singleChoiceData = {
+    type: "single-choice",
+    create: createSingleChoice,
+    parse: parseSingleChoice,
+    duplicate: duplicateSingleChoice
+  };
 
   // src/shared/idevice/questions/single-choice/editor.ts
   var letter = (position) => String.fromCharCode(65 + position);
@@ -1109,8 +1160,27 @@
       }, text("feedbackRight", _("Message shown when answer is correct")), text("feedbackWrong", _("Message shown when answer is wrong")), text("hint", _("Hint")))
     ];
   }
+  var singleChoiceEditor = {
+    data: singleChoiceData,
+    render: renderSingleChoice,
+    validate: validateSingleChoice
+  };
+
+  // src/shared/idevice/questions/data.ts
+  var findType = (types, raw) => {
+    const type = asString(raw.type);
+    return type ? types.find((item) => item.type === type) : types[0];
+  };
+  var knowsQuestions = (types, stored) => asArray(stored).filter(isRecord).every((raw) => findType(types, raw) !== undefined);
+  var questionParser = (types) => (raw) => {
+    const type = findType(types, raw);
+    if (!type)
+      throw new Error(`Unknown type of question: ${raw.type}`);
+    return type.parse(raw);
+  };
 
   // src/idevices/form-builder/data.ts
+  var QUESTION_TYPES = [singleChoiceData];
   var ACTIVITY_TEXT_KEYS = ["check", "right", "wrong", "retry", "hint", "choose", "score"];
   var TEXT_KEYS = [...ACTIVITY_TEXT_KEYS, ...GRADING_TEXT_KEYS];
   var parseTexts = (raw) => parseTextValues(TEXT_KEYS, raw);
@@ -1119,18 +1189,19 @@
     create: () => ({
       version: 1,
       instructions: "",
-      questions: [createSingleChoice()],
+      questions: [QUESTION_TYPES[0].create()],
       behaviour: { feedback: "each", retry: true, shuffleQuestions: false, shuffleOptions: false },
       texts: parseTexts(null),
       defaultTexts: parseTexts(null),
       ...createGrading()
     }),
+    supports: (raw) => knowsQuestions(QUESTION_TYPES, raw.questions),
     parse(raw) {
       const behaviour = isRecord(raw.behaviour) ? raw.behaviour : {};
       return {
         version: 1,
         instructions: asString(raw.instructions),
-        questions: parseList(raw.questions, parseSingleChoice, "q"),
+        questions: parseList(raw.questions, questionParser(QUESTION_TYPES), "q"),
         behaviour: {
           feedback: asOneOf(behaviour.feedback, ["each", "end"]),
           retry: asBoolean(behaviour.retry, true),
@@ -1145,6 +1216,7 @@
   };
 
   // src/idevices/form-builder/editor.ts
+  var QUESTION_EDITORS = [singleChoiceEditor];
   var activityTexts = () => [
     { key: "check", label: _("Button to check the answer"), default: c_("Check") },
     { key: "right", label: _("Correct answer"), default: c_("Correct") },
@@ -1180,29 +1252,11 @@
       })
     ]
   });
-  var duplicateQuestion = (question) => {
-    const options = question.options.map((option) => ({ ...option, id: newId() }));
-    const correct = question.options.findIndex((option) => option.id === question.correctOptionId);
-    return { ...question, id: newId(), options, correctOptionId: options[correct]?.id ?? "" };
-  };
   var questions = () => ({
     id: "questions",
     title: _("Questions"),
-    render: (form) => itemList(form, {
-      items: form.data.questions,
-      path: "questions",
-      itemName: (position) => format(_("Question %s"), position),
-      addLabel: _("Add question"),
-      create: createSingleChoice,
-      duplicate: duplicateQuestion,
-      summary: (question) => question.text,
-      renderItem: (question, path) => renderSingleChoice(form, question, path),
-      firstField: (path) => `${path}.text`
-    }),
-    validate: (data) => data.questions.length ? data.questions.flatMap((question, position) => validateSingleChoice(question, `questions.${question.id}`).map((issue) => ({
-      ...issue,
-      where: format(_("Question %s"), position + 1)
-    }))) : [{ path: "questions", message: _("Add at least one question.") }]
+    render: (form) => questionList(form, form.data.questions, "questions", QUESTION_EDITORS),
+    validate: (data) => validateQuestions(data.questions, "questions", QUESTION_EDITORS)
   });
   var settings = () => ({
     id: "settings",

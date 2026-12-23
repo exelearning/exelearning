@@ -1,4 +1,11 @@
-import { ChoiceQuestion, renderChoice } from '../../shared/idevice/questions/single-choice/runtime';
+import {
+    type ActiveQuestion,
+    mountQuestions,
+    type QuestionRuntime,
+    type QuestionTexts,
+    renderQuestions,
+} from '../../shared/idevice/questions/runtime';
+import { singleChoiceRuntime } from '../../shared/idevice/questions/single-choice/runtime';
 import { type ClassicRuntime, createRuntime } from '../../shared/idevice/runtime/bridge';
 import { ActivityGrading, type GradingPage } from '../../shared/idevice/runtime/grading';
 import { escapeHtml, paragraphs } from '../../shared/idevice/runtime/html';
@@ -9,7 +16,9 @@ import { type FormBuilderData, formBuilderData, textFor } from './data';
 const CHECK = 'exe-activity-check';
 const RETRY = 'exe-activity-retry';
 
-const choiceTexts = (data: FormBuilderData) => ({
+const QUESTION_RUNTIMES: readonly QuestionRuntime[] = [singleChoiceRuntime];
+
+const questionTexts = (data: FormBuilderData): QuestionTexts => ({
     right: textFor(data, 'right'),
     wrong: textFor(data, 'wrong'),
     hint: textFor(data, 'hint'),
@@ -32,7 +41,7 @@ function render(data: FormBuilderData): string {
     const instructions = paragraphs(data.instructions);
     return `${instructions ? `<div class="exe-activity-text exe-activity-instructions">${instructions}</div>` : ''}
 <div class="exe-activity-questions">
-${data.questions.map(question => renderChoice(question, choiceTexts(data), actions)).join('\n')}
+${renderQuestions(QUESTION_RUNTIMES, data.questions, questionTexts(data), actions)}
 </div>
 ${each ? '' : button(CHECK, 'check')}
 <p class="exe-activity-score" role="status" tabindex="-1"></p>`;
@@ -50,14 +59,8 @@ export function shuffled<T>(items: T[], random: () => number = Math.random): T[]
 function mount(root: HTMLElement, data: FormBuilderData, instanceId: string, page?: GradingPage): void {
     const list = root.querySelector('.exe-activity-questions')!;
     const score = root.querySelector<HTMLElement>('.exe-activity-score')!;
-    const results = new Map<ChoiceQuestion, 'right' | 'wrong'>();
-
-    const find = (id: string) =>
-        [...list.querySelectorAll<HTMLElement>('[data-question]')].find(element => element.dataset.question === id);
-    const questions = data.questions.flatMap(question => {
-        const element = find(question.id);
-        return element ? [new ChoiceQuestion(element, question, choiceTexts(data), instanceId)] : [];
-    });
+    const results = new Map<ActiveQuestion, 'right' | 'wrong'>();
+    const questions = mountQuestions(QUESTION_RUNTIMES, list, data.questions, questionTexts(data), instanceId);
 
     const grading = ActivityGrading.create({
         root,
@@ -78,7 +81,7 @@ function mount(root: HTMLElement, data: FormBuilderData, instanceId: string, pag
     };
     const checkAll = root.querySelector<HTMLButtonElement>(`:scope > .${CHECK}`);
 
-    const check = (question: ChoiceQuestion) => {
+    const check = (question: ActiveQuestion) => {
         const result = question.check();
         if (result === 'unanswered') return false;
         results.set(question, result);
@@ -90,7 +93,7 @@ function mount(root: HTMLElement, data: FormBuilderData, instanceId: string, pag
     };
 
     for (const question of questions) {
-        if (data.behaviour.shuffleOptions) question.shuffleOptions(shuffled);
+        if (data.behaviour.shuffleOptions) question.shuffleOptions?.(shuffled);
         const checkOne = question.element.querySelector<HTMLButtonElement>(`.${CHECK}`);
         const retry = question.element.querySelector<HTMLButtonElement>(`.${RETRY}`);
         if (checkOne) {

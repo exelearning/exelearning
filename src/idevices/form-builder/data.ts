@@ -1,13 +1,12 @@
 import type { DataContract } from '../../shared/idevice/contract';
 import { asBoolean, asOneOf, asString, isRecord, parseList } from '../../shared/idevice/data';
 import { createGrading, GRADING_TEXT_KEYS, type GradingData, parseGrading } from '../../shared/idevice/grading';
-import {
-    createSingleChoice,
-    parseSingleChoice,
-    type SingleChoiceQuestion,
-} from '../../shared/idevice/questions/single-choice/data';
-
+import { knowsQuestions, type Question, type QuestionTypes, questionParser } from '../../shared/idevice/questions/data';
+import { singleChoiceData } from '../../shared/idevice/questions/single-choice/data';
 import { parseTextValues, type TextData, type TextValues } from '../../shared/idevice/texts';
+
+/** Types of question. A new one goes here, in the editors (`editor.ts`) and in the export (`runtime.ts`). */
+const QUESTION_TYPES: QuestionTypes = [singleChoiceData];
 
 /** Texts of the activity itself. */
 export const ACTIVITY_TEXT_KEYS = ['check', 'right', 'wrong', 'retry', 'hint', 'choose', 'score'] as const;
@@ -20,7 +19,7 @@ export type Texts = TextValues<TextKey>;
 export interface FormBuilderData extends GradingData, TextData<TextKey> {
     version: 1;
     instructions: string;
-    questions: SingleChoiceQuestion[];
+    questions: Question[];
     behaviour: {
         /** `each`: every question has its own button. `end`: all of them are corrected at once. */
         feedback: 'each' | 'end';
@@ -38,19 +37,21 @@ export const formBuilderData: DataContract<FormBuilderData> = {
     create: () => ({
         version: 1,
         instructions: '',
-        questions: [createSingleChoice()],
+        questions: [QUESTION_TYPES[0].create()],
         behaviour: { feedback: 'each', retry: true, shuffleQuestions: false, shuffleOptions: false },
         texts: parseTexts(null),
         defaultTexts: parseTexts(null),
         ...createGrading(),
     }),
 
+    supports: raw => knowsQuestions(QUESTION_TYPES, raw.questions),
+
     parse(raw) {
         const behaviour = isRecord(raw.behaviour) ? raw.behaviour : {};
         return {
             version: 1,
             instructions: asString(raw.instructions),
-            questions: parseList(raw.questions, parseSingleChoice, 'q'),
+            questions: parseList(raw.questions, questionParser(QUESTION_TYPES), 'q'),
             behaviour: {
                 feedback: asOneOf(behaviour.feedback, ['each', 'end']),
                 retry: asBoolean(behaviour.retry, true),
