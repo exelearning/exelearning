@@ -207,7 +207,9 @@ export class MultichoiceHandler extends BaseLegacyHandler {
                     // truncated to "A".
                     const answerTextArea = this.findDictInstance(optDict, 'answerTextArea');
                     const optionRaw = answerTextArea ? this.extractTextAreaFieldRawContent(answerTextArea) : '';
-                    const optionText = this.stripHtmlTags(optionRaw);
+                    // Images go first, read as whole tags: stripHtmlTags would end one
+                    // at a ">" inside its alt and leave the rest of the tag as text.
+                    const optionText = this.stripHtmlTags(optionRaw.replace(IMG_TAG, ''));
 
                     // Get isCorrect flag
                     const isCorrect = this.findDictBoolValue(optDict, 'isCorrect');

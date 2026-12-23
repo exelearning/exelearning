@@ -1291,6 +1291,16 @@ describe('MultichoiceHandler', () => {
                 expect(answer[3]).toEqual(images);
             });
 
+            it.each([
+                ['a ">" inside an alt', '<p>Before <img alt="a > b" src="gt.png"> after</p>', 'Before after'],
+                ['a ">" inside a quoted value of an image alone', '<p><img src="x.png" alt=\'1 > 0\'></p>', ''],
+                ['an image written as text', '<p>a &lt;img alt="x"&gt;</p>', 'a <img alt="x">'],
+            ])('keeps no part of an image tag in the option text with %s', (_case, html, text) => {
+                handler.canHandle('MultichoiceIdevice');
+                const [answer] = firstQuestion(question('', [option(asXmlValue(html), true)])).answers as unknown[][];
+                expect(answer[1]).toBe(text);
+            });
+
             it('should leave both feedbacks out when no option has one', () => {
                 handler.canHandle('MultichoiceIdevice');
                 const result = firstQuestion(question('', [option('Wind', true), option('Coal', false)]));
