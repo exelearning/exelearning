@@ -141,6 +141,54 @@ describe('LegacyXmlParser', () => {
             const result = parser.getLocalizedIdeviceTitle('Unknown Title', 'es');
             expect(result).toBeNull();
         });
+
+        it.each([
+            ['Cloze Activity', 'Rellenar huecos'],
+            ['DropDown Activity', 'Actividad desplegable'],
+            ['SCORM Quiz', 'Cuestionario SCORM'],
+            ['Image Gallery', 'Galería de imágenes'],
+            ['Wiki Article', 'Artículo de la wikipedia'],
+        ])('translates the classic default title %s as the Spanish catalogue of eXe 2.9 did', (stored, shown) => {
+            expect(parser.getLocalizedIdeviceTitle(stored, 'es')).toBe(shown);
+        });
+
+        it('knows the default title of every classic iDevice of eXe 2.9', () => {
+            // The ids their constructors pass to Idevice.__init__ (exe/engine/*idevice.py)
+            const classicTitles = [
+                'Java Applet',
+                'Attachment',
+                'Case Study',
+                'Click In Order Game',
+                'Cloze Activity',
+                'External Web Site',
+                'File Attachments',
+                'Flash Movie',
+                'Flash with Text',
+                'Free Text',
+                'Image Gallery',
+                'Hangman Game',
+                'Image Magnifier',
+                'Image with Text',
+                'DropDown Activity',
+                'Maths',
+                'Memory Match Game',
+                'Multi-choice',
+                'MP3',
+                'Multi-select',
+                'Note',
+                'Place The Objects',
+                'SCORM Quiz',
+                'Reflection',
+                'RSS',
+                'Sort Items',
+                'True-False Question',
+                'Wiki Article',
+            ];
+
+            const missing = classicTitles.filter(id => !Object.hasOwn(LegacyXmlParser.IDEVICE_TITLE_TRANSLATIONS, id));
+
+            expect(missing).toEqual([]);
+        });
     });
 
     describe('preprocessLegacyXml', () => {
@@ -2484,6 +2532,23 @@ ${textArea('300', '<p>body</p>')}
 
             expect(block.idevices[0].title).toBe(shown);
             expect(block.name).toBe(shown);
+        });
+
+        it('shows the default title of a classic iDevice in the package language', () => {
+            const block = firstBlock(
+                singlePage(
+                    `<instance class="exe.engine.clozeidevice.ClozeIdevice" reference="30">
+<dictionary>
+<string role="key" value="_title"/>
+<unicode value="Cloze Activity"/>
+</dictionary>
+</instance>`,
+                    spanish,
+                ),
+            );
+
+            expect(block.idevices[0].title).toBe('Rellenar huecos');
+            expect(block.name).toBe('Rellenar huecos');
         });
 
         it('uses the catalogue of the package language, not always the Spanish one', () => {
