@@ -2,6 +2,7 @@ import type { DataContract, VersionedData } from '../contract';
 import { isRecord, isUnsupported, loadData } from '../data';
 import { unsupportedText } from '../texts';
 import { escapeHtml } from './html';
+import { signalWhileInPage } from './lifetime';
 
 export interface RuntimeDefinition<T extends VersionedData> {
     /** Class of the element that wraps one activity. */
@@ -9,8 +10,12 @@ export interface RuntimeDefinition<T extends VersionedData> {
     data: DataContract<T>;
     /** Markup of the activity, with every author text escaped. */
     render(data: T): string;
-    /** Bring the rendered markup to life. Called once for each activity on the page. */
-    mount(root: HTMLElement, data: T, instanceId: string): void;
+    /**
+     * Bring the rendered markup to life. Called once for each activity on the page. `signal` aborts when the activity
+     * leaves the page: release with it whatever is started outside its elements (listeners on the document, timers,
+     * players).
+     */
+    mount(root: HTMLElement, data: T, instanceId: string, signal: AbortSignal): void;
 }
 
 /** What `ideviceNode.js` and `exe_export.js` expect of the export object of a JSON iDevice. */
@@ -48,7 +53,7 @@ export function createRuntime<T extends VersionedData>(definition: RuntimeDefini
                 root.innerHTML = unsupportedNotice(data);
                 return;
             }
-            definition.mount(root, loadData(definition.data, data), data.ideviceId);
+            definition.mount(root, loadData(definition.data, data), data.ideviceId, signalWhileInPage(root));
         },
 
         init() {},

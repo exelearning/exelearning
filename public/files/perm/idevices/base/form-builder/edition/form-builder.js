@@ -276,6 +276,7 @@
     data;
     touched = new Set;
     events = new AbortController;
+    drawn = new AbortController;
     root = h("div", { class: "exe-kit" });
     summary = h("div", { class: "alert alert-danger exe-kit-alert", hidden: true });
     notice = h("div", { class: "alert alert-info exe-kit-alert", hidden: true });
@@ -309,13 +310,19 @@
       this.render();
     }
     destroy() {
+      this.drawn.abort();
       this.events.abort();
+    }
+    get signal() {
+      return this.drawn.signal;
     }
     fieldId(path) {
       return `exe-kit-${path.replace(/[^\w-]/g, "-")}`;
     }
     render() {
       const focused = document.activeElement?.id;
+      this.drawn.abort();
+      this.drawn = new AbortController;
       const section = this.sections.find((item) => item.id === this.active) ?? this.sections[0];
       if (this.panel.hasAttribute("role"))
         this.panel.setAttribute("aria-labelledby", this.tabId(section.id));
@@ -507,8 +514,9 @@
     let form = null;
     return {
       init(element, previousData) {
+        form?.destroy();
+        form = null;
         if (isUnsupported(definition.data, previousData)) {
-          form = null;
           element.replaceChildren(unsupportedNotice());
           return;
         }
@@ -925,6 +933,7 @@
       }, { signal: events.signal });
       handle.addEventListener("pointerup", () => finish(true), { signal: events.signal });
       handle.addEventListener("pointercancel", () => finish(false), { signal: events.signal });
+      form.signal.addEventListener("abort", () => finish(false), { signal: events.signal });
       document.addEventListener("keydown", (key) => {
         if (key.key === "Escape")
           finish(false);

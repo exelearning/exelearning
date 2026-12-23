@@ -22,7 +22,10 @@ const editor = (type: string): QuestionEditor => ({
 const runtime = (type: string): QuestionRuntime => ({
     type,
     render: (question, _texts, actions) => `<div data-question="${question.id}">${type}${actions}</div>`,
-    mount: element => ({ element }) as ActiveQuestion,
+    mount: (element, _question, _texts, _instanceId, signal) => {
+        signal.addEventListener('abort', () => element.remove());
+        return { element } as ActiveQuestion;
+    },
 });
 
 const types = [data('one'), data('two')] as const;
@@ -79,8 +82,11 @@ describe('types of question', () => {
         document.body.innerHTML = renderQuestions(runtimes, stored(), texts, '!');
         expect(document.body.textContent).toBe('two!\none!');
         const missing = { id: 'not drawn', type: 'one', text: '' };
-        const active = mountQuestions(runtimes, document.body, [...stored(), missing], texts, 'x');
+        const page = new AbortController();
+        const active = mountQuestions(runtimes, document.body, [...stored(), missing], texts, 'x', page.signal);
         expect(active.map(question => question.element.dataset.question)).toEqual(['a', 'b']);
+        page.abort();
+        expect(document.querySelector('[data-question]')).toBeNull();
         expect(() => renderQuestions(runtimes, [{ ...missing, type: 'three' }], texts, '')).toThrow('three');
     });
 });

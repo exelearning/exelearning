@@ -139,6 +139,7 @@ export function itemList<T, I extends { id: string }>(form: EditionForm<T>, opti
         );
         handle.addEventListener('pointerup', () => finish(true), { signal: events.signal });
         handle.addEventListener('pointercancel', () => finish(false), { signal: events.signal });
+        form.signal.addEventListener('abort', () => finish(false), { signal: events.signal });
         document.addEventListener(
             'keydown',
             key => {

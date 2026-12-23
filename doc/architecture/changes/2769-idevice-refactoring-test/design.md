@@ -345,6 +345,18 @@ Chosen on 2026-12-23, not yet implemented.
 - Images in options: a field of its own with alternative text, rather than an editor. To be designed. Today the 2.9
   import removes the HTML of the options, images included (`MultichoiceHandler.ts`).
 
+### D19. What is started is released with a signal
+
+- The kit gives an `AbortSignal` to whatever may start something outside its own elements: a listener on the document,
+  a timer, a player, a text editor. `addEventListener` takes it as it is; the rest is released in its `abort` event.
+  Who writes an iDevice needs no list of things to close, nor a method to call.
+- Edition: `form.signal` aborts just before the section is redrawn (adding or moving an item, changing tab) and when the
+  form closes. The elements are still in the page, so a text editor can write its content first.
+- Export: `mount` receives a signal that aborts when the activity leaves the page. The application does not tell the
+  export when that happens, so the kit watches the document (`runtime/lifetime.ts`) until then.
+  Moving an activity within the page does not close it. An exported page is released whole by the browser.
+- **Why:** a single, standard mechanism, and no change in the core.
+
 ### D12. First version: what is left out
 
 - Not yet: rich text, and the feedback per option of D2. Instructions are plain text. Grading is in (D16), not yet

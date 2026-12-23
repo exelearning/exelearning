@@ -56,11 +56,17 @@ export function shuffled<T>(items: T[], random: () => number = Math.random): T[]
     return result;
 }
 
-function mount(root: HTMLElement, data: FormBuilderData, instanceId: string, page?: GradingPage): void {
+function mount(
+    root: HTMLElement,
+    data: FormBuilderData,
+    instanceId: string,
+    signal: AbortSignal,
+    page?: GradingPage,
+): void {
     const list = root.querySelector('.exe-activity-questions')!;
     const score = root.querySelector<HTMLElement>('.exe-activity-score')!;
     const results = new Map<ActiveQuestion, 'right' | 'wrong'>();
-    const questions = mountQuestions(QUESTION_RUNTIMES, list, data.questions, questionTexts(data), instanceId);
+    const questions = mountQuestions(QUESTION_RUNTIMES, list, data.questions, questionTexts(data), instanceId, signal);
 
     const grading = ActivityGrading.create({
         root,
@@ -136,5 +142,5 @@ export const formBuilderRuntime = (page?: GradingPage): ClassicRuntime =>
         className: 'exe-form-builder',
         data: formBuilderData,
         render,
-        mount: (root, data, instanceId) => mount(root, data, instanceId, page),
+        mount: (root, data, instanceId, signal) => mount(root, data, instanceId, signal, page),
     });

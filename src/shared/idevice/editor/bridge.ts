@@ -45,9 +45,10 @@ export function createEdition<T extends VersionedData>(definition: EditionDefini
     let form: EditionForm<T> | null = null;
     return {
         init(element, previousData) {
+            form?.destroy();
+            form = null;
             // Without a form nothing can be saved, so the stored data stays as it is.
             if (isUnsupported(definition.data, previousData)) {
-                form = null;
                 element.replaceChildren(unsupportedNotice());
                 return;
             }

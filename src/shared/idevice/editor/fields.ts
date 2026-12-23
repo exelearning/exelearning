@@ -4,7 +4,7 @@ import type { EditionForm } from './form';
 import { icon } from './icons';
 
 /** What a field needs of its form, whatever the data of the iDevice. */
-export type FieldForm = Pick<EditionForm<unknown>, 'fieldId' | 'touch' | 'refresh' | 'render'>;
+export type FieldForm = Pick<EditionForm<unknown>, 'fieldId' | 'touch' | 'refresh' | 'render' | 'signal'>;
 
 interface FieldOptions {
     path: string;

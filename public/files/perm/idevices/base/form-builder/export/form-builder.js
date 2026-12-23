@@ -9,11 +9,11 @@
   }
   var renderQuestions = (types, questions, texts, actions) => questions.map((question) => runtimeOf(types, question).render(question, texts, actions)).join(`
 `);
-  function mountQuestions(types, list, questions, texts, instanceId) {
+  function mountQuestions(types, list, questions, texts, instanceId, signal) {
     const elements = [...list.querySelectorAll("[data-question]")];
     return questions.flatMap((question) => {
       const element = elements.find((item) => item.dataset.question === question.id);
-      return element ? [runtimeOf(types, question).mount(element, question, texts, instanceId)] : [];
+      return element ? [runtimeOf(types, question).mount(element, question, texts, instanceId, signal)] : [];
     });
   }
 
@@ -163,6 +163,19 @@ ${actions}
   }
   var textOf = (data, key) => data.texts[key]?.trim() || data.defaultTexts[key] || key;
 
+  // src/shared/idevice/runtime/lifetime.ts
+  function signalWhileInPage(root) {
+    const controller = new AbortController;
+    const observer = new MutationObserver(() => {
+      if (root.isConnected)
+        return;
+      observer.disconnect();
+      controller.abort();
+    });
+    observer.observe(document, { childList: true, subtree: true });
+    return controller.signal;
+  }
+
   // src/shared/idevice/runtime/bridge.ts
   var unsupportedNotice = (data) => `<p class="alert alert-warning exe-activity-alert">${escapeHtml(unsupportedText(data))}</p>`;
   function createRuntime(definition) {
@@ -185,7 +198,7 @@ ${actions}
           root.innerHTML = unsupportedNotice(data);
           return;
         }
-        definition.mount(root, loadData(definition.data, data), data.ideviceId);
+        definition.mount(root, loadData(definition.data, data), data.ideviceId, signalWhileInPage(root));
       },
       init() {}
     };
@@ -480,11 +493,11 @@ ${each ? "" : button(CHECK, "check")}
     }
     return result;
   }
-  function mount(root, data, instanceId, page) {
+  function mount(root, data, instanceId, signal, page) {
     const list = root.querySelector(".exe-activity-questions");
     const score = root.querySelector(".exe-activity-score");
     const results = new Map;
-    const questions = mountQuestions(QUESTION_RUNTIMES, list, data.questions, questionTexts(data), instanceId);
+    const questions = mountQuestions(QUESTION_RUNTIMES, list, data.questions, questionTexts(data), instanceId, signal);
     const grading = ActivityGrading.create({
       root,
       data,
@@ -563,7 +576,7 @@ ${each ? "" : button(CHECK, "check")}
     className: "exe-form-builder",
     data: formBuilderData,
     render,
-    mount: (root, data, instanceId) => mount(root, data, instanceId, page)
+    mount: (root, data, instanceId, signal) => mount(root, data, instanceId, signal, page)
   });
 
   // src/idevices/form-builder/export.entry.ts

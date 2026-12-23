@@ -1,7 +1,18 @@
 /** Browser globals for the specs of the kit. Not part of any bundle. */
 import { Window } from 'happy-dom';
 
-const NAMES = ['window', 'document', 'Node', 'HTMLElement', 'Event', 'KeyboardEvent', 'FocusEvent', '_', 'c_'] as const;
+const NAMES = [
+    'window',
+    'document',
+    'Node',
+    'HTMLElement',
+    'Event',
+    'KeyboardEvent',
+    'FocusEvent',
+    'MutationObserver',
+    '_',
+    'c_',
+] as const;
 
 /** Install a clean document. Returns the function that puts the previous globals back. */
 export function installDom(): () => void {

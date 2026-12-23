@@ -262,6 +262,12 @@ describe('form-builder edition', () => {
             pointer('pointerdown', 0, 50);
             pointer('pointercancel', 0, 250);
             expect(order()).toEqual(['q1', 'q2']);
+
+            // Closing the editor halfway leaves nothing listening on the document.
+            pointer('pointerdown', 0, 50);
+            const dragged = query('.is-dragged');
+            edition.destroyEdition();
+            expect(dragged.classList.contains('is-dragged')).toBe(false);
         });
     });
 

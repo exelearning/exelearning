@@ -34,6 +34,7 @@ interface SectionIssue extends Issue {
 export class EditionForm<T> {
     private readonly touched = new Set<string>();
     private readonly events = new AbortController();
+    private drawn = new AbortController();
     private readonly root = h('div', { class: 'exe-kit' });
     // Bootstrap alerts, told apart from the others by a class of the kit.
     private readonly summary = h('div', { class: 'alert alert-danger exe-kit-alert', hidden: true });
@@ -77,7 +78,17 @@ export class EditionForm<T> {
     }
 
     destroy(): void {
+        this.drawn.abort();
         this.events.abort();
+    }
+
+    /**
+     * Aborted when what is in view is about to be redrawn or the form closes. Whatever a field starts outside its own
+     * elements (a listener on the document, a timer, a player, a text editor) is released with it. Take it while
+     * drawing: each time the section is drawn there is a new one. The elements are still in the page when it aborts.
+     */
+    get signal(): AbortSignal {
+        return this.drawn.signal;
     }
 
     /** Id of the control bound to a path. */
@@ -88,6 +99,8 @@ export class EditionForm<T> {
     /** Rebuild the section in view. Needed when fields appear, disappear or move; typing does not need it. */
     render(): void {
         const focused = document.activeElement?.id;
+        this.drawn.abort();
+        this.drawn = new AbortController();
         const section = this.sections.find(item => item.id === this.active) ?? this.sections[0];
         if (this.panel.hasAttribute('role')) this.panel.setAttribute('aria-labelledby', this.tabId(section.id));
         this.panel.replaceChildren(...section.render(this));

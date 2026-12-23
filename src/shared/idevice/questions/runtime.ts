@@ -31,8 +31,14 @@ export interface QuestionRuntime<Q extends Question = Question> {
      * is the markup of the buttons, and goes at the end.
      */
     render(question: Q, texts: QuestionTexts, actions: string): string;
-    /** Bring that markup to life. */
-    mount(element: HTMLElement, question: Q, texts: QuestionTexts, instanceId: string): ActiveQuestion;
+    /** Bring that markup to life. `signal` aborts when the activity leaves the page (see `RuntimeDefinition.mount`). */
+    mount(
+        element: HTMLElement,
+        question: Q,
+        texts: QuestionTexts,
+        instanceId: string,
+        signal: AbortSignal,
+    ): ActiveQuestion;
 }
 
 function runtimeOf(types: readonly QuestionRuntime[], question: Question): QuestionRuntime {
@@ -56,10 +62,11 @@ export function mountQuestions(
     questions: Question[],
     texts: QuestionTexts,
     instanceId: string,
+    signal: AbortSignal,
 ): ActiveQuestion[] {
     const elements = [...list.querySelectorAll<HTMLElement>('[data-question]')];
     return questions.flatMap(question => {
         const element = elements.find(item => item.dataset.question === question.id);
-        return element ? [runtimeOf(types, question).mount(element, question, texts, instanceId)] : [];
+        return element ? [runtimeOf(types, question).mount(element, question, texts, instanceId, signal)] : [];
     });
 }
