@@ -165,6 +165,9 @@ test.describe('Legacy ELP Import - eXe 2.9 FPD iDevices (issue #2930)', () => {
 
         // Single choice: eXe 2.9 kept the feedback in the right option.
         const singleChoice = blockTitled(page, 'Autoevaluación Elección múltiple');
+        await expect(singleChoice.locator('[id^="form-button-check-"]')).toHaveValue('Comprobar');
+        await expect(singleChoice.locator('[id^="form-button-reset-"]')).toHaveValue('Reiniciar');
+        await expect(singleChoice.locator('[id^="form-button-show-answers-"]')).toHaveValue('Mostrar respuestas');
         await expect(singleChoice.locator('.form-feedback-message')).toHaveCount(0);
         await singleChoice.locator('input[type="radio"]').first().check();
         await singleChoice.locator('[id^="form-button-check-"]').click();

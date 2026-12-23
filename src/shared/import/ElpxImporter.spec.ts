@@ -795,6 +795,13 @@ describe('ElpxImporter', () => {
             expect(choice1.feedbackRight).toContain('[P1 · Retroalimentación 3]');
             expect(choice1.feedbackWrong).toContain('<strong>[P1 · Opción 1] Oxígeno</strong>');
             expect(choice2.feedbackRight).toContain('asset://fpd-eleccion-multiple-azul.png');
+            for (const block of [singleChoice, multipleChoice, cloze, clozeLang]) {
+                expect(block.props.msgs).toMatchObject({
+                    msgCheck: 'Comprobar',
+                    msgReset: 'Reiniciar',
+                    msgShowAnswers: 'Mostrar respuestas',
+                });
+            }
 
             const [selection1, selection2] = multipleChoice.props.questionsData;
             expect(correct(selection1)).toEqual([false, true, false, true]);

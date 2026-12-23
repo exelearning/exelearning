@@ -25,6 +25,7 @@ import type { IdeviceHandlerContext } from './legacy-handlers';
 import { stripLegacyExeTextWrapper } from './legacyExeTextWrapper';
 import { resolveFieldInstances } from './resolveFieldInstances';
 import { legacyLanguage } from './legacyLanguage';
+import { getFormMessages } from './legacy-handlers/formMessages';
 
 /**
  * Metadata extracted from legacy Python pickle format
@@ -1714,6 +1715,11 @@ export class LegacyXmlParser {
                 // This is important for GameHandler which normalizes game types
                 // Call AFTER extractProperties since handler may detect type during extraction
                 const handlerType = handler.getTargetType();
+                // Native 2.x activities have no stored interface strings. Use
+                // the content language even before the author opens the editor.
+                if (handlerType === 'form' && handlerProps?.questionsData && !handlerProps.msgs && !rawIdeviceDir) {
+                    handlerProps.msgs = getFormMessages(this.projectLanguage);
+                }
                 if (handlerType && handlerType !== 'text' && handlerType !== idevice.type) {
                     this.logger.log(`[LegacyXmlParser] Handler updated type: ${idevice.type} -> ${handlerType}`);
                     idevice.type = handlerType;
