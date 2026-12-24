@@ -214,11 +214,20 @@ export class ElpxImporter {
     // =========================================================================
 
     /**
-     * Get all elements by tag name (compatible with @xmldom/xmldom)
+     * Get the elements by tag name that are not inside another one of them, so that what each of
+     * them holds is read once. No project has two elements with the same name inside each other.
      */
     private getElements(parent: Document | Element, tagName: string): Element[] {
-        const elements = parent.getElementsByTagName(tagName);
-        return Array.from(elements) as Element[];
+        const elements: Element[] = [];
+        const pending: (Node | null)[] = [parent.firstChild];
+        while (pending.length > 0) {
+            const node = pending.pop();
+            if (!node) continue;
+            pending.push(node.nextSibling);
+            if (node.nodeName === tagName) elements.push(node as Element);
+            else pending.push(node.firstChild);
+        }
+        return elements;
     }
 
     /**
@@ -567,12 +576,17 @@ export class ElpxImporter {
             }
         }
 
-        // Filter to only root-level pages
+        // Separate the root-level pages from those of each parent
         const rootNavStructures: Element[] = [];
+        const childNavStructures = new Map<string, Element[]>();
         for (const navNode of odeNavStructures) {
             const navParentId = this.getParentPageId(navNode);
             if (!navParentId || navParentId === '' || navParentId === 'null') {
                 rootNavStructures.push(navNode);
+            } else if (childNavStructures.has(navParentId)) {
+                childNavStructures.get(navParentId)?.push(navNode);
+            } else {
+                childNavStructures.set(navParentId, [navNode]);
             }
         }
 
@@ -627,7 +641,7 @@ export class ElpxImporter {
         this.buildFlatPageList(
             rootNavStructures,
             zip,
-            odeNavStructures,
+            childNavStructures,
             pageStructures,
             parentId,
             orderOffset,
@@ -679,6 +693,7 @@ export class ElpxImporter {
 
                 // Create Y types and add to document inside the transaction
                 this.logger.log('[ElpxImporter] Creating', pageStructures.length, 'page structures...');
+                const pageYMaps: Y.Map<unknown>[] = [];
                 for (let i = 0; i < pageStructures.length; i++) {
                     const pageData = pageStructures[i];
                     this.logger.log(
@@ -687,10 +702,12 @@ export class ElpxImporter {
 
                     const pageYMap = this.createPageYMap(pageData, stats);
                     if (pageYMap) {
-                        navigation.push([pageYMap]);
+                        pageYMaps.push(pageYMap);
                         stats.pages++;
                     }
                 }
+                // All at once: one by one, each goes through those before it
+                navigation.push(pageYMaps);
                 this.logger.log('[ElpxImporter] All pages created');
             }, this.ydoc.clientID);
             this.logger.log('[ElpxImporter] Transaction completed successfully');
@@ -797,6 +814,7 @@ export class ElpxImporter {
 
                 // Create Y types and add to document inside the transaction
                 this.logger.log('[ElpxImporter] Creating', pageStructures.length, 'page structures...');
+                const pageYMaps: Y.Map<unknown>[] = [];
                 for (let i = 0; i < pageStructures.length; i++) {
                     const pageData = pageStructures[i];
                     this.logger.log(
@@ -805,10 +823,12 @@ export class ElpxImporter {
 
                     const pageYMap = this.createPageYMap(pageData, stats);
                     if (pageYMap) {
-                        navigation.push([pageYMap]);
+                        pageYMaps.push(pageYMap);
                         stats.pages++;
                     }
                 }
+                // All at once: one by one, each goes through those before it
+                navigation.push(pageYMaps);
                 this.logger.log('[ElpxImporter] All legacy pages created');
             }, this.ydoc.clientID);
             this.logger.log('[ElpxImporter] Legacy transaction completed successfully');
@@ -1137,7 +1157,8 @@ export class ElpxImporter {
     }
 
     private getElementsByClass(parent: Document | Element, className: string): Element[] {
-        return this.getElements(parent, '*').filter(element => this.elementHasClass(element, className));
+        const elements = Array.from(parent.getElementsByTagName('*'));
+        return elements.filter(element => this.elementHasClass(element, className));
     }
 
     private elementHasClass(element: Element, className: string): boolean {
@@ -1317,7 +1338,7 @@ export class ElpxImporter {
     private buildFlatPageList(
         navNodes: Element[],
         zip: Record<string, Uint8Array>,
-        allNavStructures: Element[],
+        childNavStructures: Map<string, Element[]>,
         flatList: PageData[],
         parentId: string | null,
         orderOffset: number,
@@ -1349,14 +1370,9 @@ export class ElpxImporter {
                 flatList.push(pageData);
                 siblingOrder++;
 
-                // Find child pages using ORIGINAL XML ID
-                const childNavNodes: Element[] = [];
-                for (const childNav of allNavStructures) {
-                    const childXmlParentId = this.getParentPageId(childNav);
-                    if (childXmlParentId === originalPageId) {
-                        childNavNodes.push(childNav);
-                    }
-                }
+                // Find child pages using ORIGINAL XML ID, and take them out: another page can have the same one
+                const childNavNodes = childNavStructures.get(originalPageId ?? '') ?? [];
+                childNavStructures.delete(originalPageId ?? '');
 
                 // Sort children by order and recursively add them
                 childNavNodes.sort((a, b) => this.getNavOrder(a) - this.getNavOrder(b));
@@ -1364,7 +1380,7 @@ export class ElpxImporter {
                     this.buildFlatPageList(
                         childNavNodes,
                         zip,
-                        allNavStructures,
+                        childNavStructures,
                         flatList,
                         newPageId,
                         0,

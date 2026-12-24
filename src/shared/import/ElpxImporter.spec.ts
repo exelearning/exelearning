@@ -1149,6 +1149,126 @@ describe('ElpxImporter', () => {
         });
     });
 
+    describe('structure that a project repeats', () => {
+        const page = (name: string, ids: string, inner = '') =>
+            `<odeNavStructure>${ids}<pageName>${name}</pageName>${inner}</odeNavStructure>`;
+        const ids = (id: string, parent: string) =>
+            `<odePageId>${id}</odePageId><odeParentPageId>${parent}</odeParentPageId>`;
+
+        /** Import some pages and list what the project holds: page > block > activity. */
+        const importPages = async (pages: string) => {
+            const ydoc = new Y.Doc();
+            await new ElpxImporter(ydoc, null, silentLogger).importFromZipContents({
+                'content.xml': new TextEncoder().encode(`<ode><odeNavStructures>${pages}</odeNavStructures></ode>`),
+            });
+            return ydoc
+                .getArray<Y.Map<any>>('navigation')
+                .map(nav => [
+                    nav.get('pageName'),
+                    ...nav
+                        .get('blocks')
+                        .map((block: Y.Map<any>) => [
+                            block.get('blockName'),
+                            ...block.get('components').map((component: Y.Map<any>) => component.get('ideviceId')),
+                        ]),
+                ]);
+        };
+
+        it('adds each page once when several have the same id', async () => {
+            const pages = [
+                page('A', ids('a', '')),
+                page('B1', ids('b', 'a')),
+                page('B2', ids('b', 'a')),
+                page('C1', ids('c', 'b')),
+                page('C2', ids('c', 'b')),
+            ];
+
+            expect(await importPages(pages.join(''))).toEqual([['A'], ['B1'], ['C1'], ['C2'], ['B2']]);
+        });
+
+        it('adds the first pages once when another one is called like their parent', async () => {
+            expect(await importPages(page('A', ids('null', 'null')) + page('B', ids('b', 'null')))).toEqual([
+                ['A'],
+                ['B'],
+            ]);
+        });
+
+        it('keeps the pages under their parents, in order, when the project already has their ids', async () => {
+            const order = (value: number) => `<odeNavStructureOrder>${value}</odeNavStructureOrder>`;
+            const pages = [
+                page('C2', ids('c2', 'b'), order(2)),
+                page('C1', ids('c1', 'b'), order(1)),
+                page('B', ids('b', 'a')),
+                page('A', ids('a', '')),
+            ];
+            const content = new TextEncoder().encode(
+                `<ode><odeNavStructures>${pages.join('')}</odeNavStructures></ode>`,
+            );
+            const ydoc = new Y.Doc();
+            for (const clearExisting of [true, false]) {
+                const importer = new ElpxImporter(ydoc, null, silentLogger);
+                await importer.importFromZipContents({ 'content.xml': content }, { clearExisting });
+            }
+
+            const found = ydoc.getArray<Y.Map<any>>('navigation').toJSON();
+            const parent = (item: any) => found.findIndex((other: any) => other.id === item.parentId);
+            expect(found.map((item: any) => [item.pageName, parent(item)])).toEqual([
+                ['A', -1],
+                ['B', 0],
+                ['C1', 1],
+                ['C2', 1],
+                ['A', -1],
+                ['B', 4],
+                ['C1', 5],
+                ['C2', 5],
+            ]);
+        });
+
+        it('reads a property once, and not the ones inside it', async () => {
+            const property = (key: string, inner = '') =>
+                `<odeProperty><key>${key}</key><value>${key}</value>${inner}</odeProperty>`;
+            const properties = property('pp_title', property('pp_author')) + property('pp_description');
+            const ydoc = new Y.Doc();
+            await new ElpxImporter(ydoc, null, silentLogger).importFromZipContents({
+                'content.xml': new TextEncoder().encode(`<ode><odeProperties>${properties}</odeProperties></ode>`),
+            });
+
+            const metadata = ydoc.getMap('metadata');
+            expect(metadata.get('title')).toBe('pp_title');
+            expect(metadata.get('description')).toBe('pp_description');
+            expect(metadata.get('author')).toBe('');
+        });
+
+        it('adds a page without an id', async () => {
+            expect(await importPages(page('A', '') + page('B', ids('b', '')))).toEqual([['A'], ['B']]);
+        });
+
+        it.each([
+            ['odePagStructures', 'odeComponents'],
+            ['other', 'other'],
+        ])('reads what is inside another page, block or activity once, in %s and %s', async (blocks, components) => {
+            const activity = (id: string, inner = '') =>
+                `<odeComponent><odeIdeviceId>${id}</odeIdeviceId>${inner}</odeComponent>`;
+            const block = (name: string, inner: string) =>
+                `<odePagStructure><blockName>${name}</blockName><${components}>${inner}</${components}></odePagStructure>`;
+            const inner = page('Inner', ids('inner', ''), block('Inner', activity('inner')));
+            const first = block(
+                '1',
+                activity('1', activity('inside') + block('Inside', activity('inside'))) + activity('2'),
+            );
+            const outer = page(
+                'Outer',
+                ids('outer', ''),
+                `<${blocks}>${first}${block('2', activity('3') + inner)}</${blocks}>`,
+            );
+
+            expect(await importPages(outer + page('Next', ids('next', '')))).toEqual([
+                ['Outer', ['1', '1', '2'], ['2', '3', 'inner']],
+                ['Next'],
+            ]);
+        });
+    });
+
     describe('preflight inspection and runtime policy', () => {
         const minimalContentXml = '<?xml version="1.0" encoding="UTF-8"?><odeProperties></odeProperties>';
 
