@@ -412,6 +412,27 @@ describe('EmbeddingBridge', () => {
             expect(window.eXeLearning.projectId).toBe('test-uuid-1234');
         });
 
+        it('should tell the host that a refused file was not opened', async () => {
+            window.eXeLearning.projectId = 'previous';
+            mockApp.project.importElpDirectly.mockResolvedValue({ cancelled: true, error: 'zip-limit' });
+
+            await messageHandler({
+                origin: 'https://parent.com',
+                data: {
+                    type: 'OPEN_FILE',
+                    data: { bytes: new ArrayBuffer(8), filename: 'test.elpx' },
+                    requestId: 'req-open',
+                },
+            });
+
+            expect(window.parent.postMessage).toHaveBeenLastCalledWith(
+                { type: 'OPEN_FILE_ERROR', requestId: 'req-open', error: 'zip-limit' },
+                'https://parent.com'
+            );
+            expect(mockApp.project.refreshAfterDirectImport).not.toHaveBeenCalled();
+            expect(window.eXeLearning.projectId).toBe('previous');
+        });
+
         it('should refresh UI after direct import when available', async () => {
             const bytes = new ArrayBuffer(8);
 

@@ -18,6 +18,7 @@
  */
 
 import { applyHideUI } from './ui-visibility.js';
+import { isImportCancelled } from '../workarea/interface/importResult.js';
 
 // Use global AppLogger for debug-controlled logging
 const getLogger = () => window.AppLogger || console;
@@ -262,23 +263,25 @@ export default class EmbeddingBridge {
         const filename = data.filename || 'project.elpx';
         const file = new File([data.bytes], filename, { type: 'application/zip' });
 
-        // Generate project UUID
-        const uuid = crypto.randomUUID();
-        window.eXeLearning.projectId = uuid;
-
         // Import the file using the current ProjectManager API, with legacy fallbacks.
         const project = this.app.project;
+        let result;
         if (project && typeof project.importElpDirectly === 'function') {
-            await project.importElpDirectly(file, { clearExisting: true });
+            result = await project.importElpDirectly(file, { clearExisting: true });
         } else if (project && typeof project.importFromElpxViaYjs === 'function') {
-            await project.importFromElpxViaYjs(file, { clearExisting: true });
+            result = await project.importFromElpxViaYjs(file, { clearExisting: true });
         } else if (project && typeof project.importElpxFile === 'function') {
-            await project.importElpxFile(file);
+            result = await project.importElpxFile(file);
         } else if (project?._yjsBridge?.importer) {
-            await project._yjsBridge.importer.importFromFile(file, { clearExisting: true });
+            result = await project._yjsBridge.importer.importFromFile(file, { clearExisting: true });
         } else {
             throw new Error('Project import not available');
         }
+        if (isImportCancelled(result)) throw new Error(result.error || 'Import cancelled');
+
+        // Generate project UUID
+        const uuid = crypto.randomUUID();
+        window.eXeLearning.projectId = uuid;
 
         // OPEN_FILE runs outside the standard "open file" modal flow, so refresh UI explicitly.
         if (project && typeof project.refreshAfterDirectImport === 'function') {

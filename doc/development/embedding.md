@@ -204,6 +204,10 @@ iframe.contentWindow.postMessage({
 }
 ```
 
+`OPEN_FILE_ERROR` has the reason in `error`. It is `zip-limit` when the file is
+over the import limits: the editor has already shown a message and keeps the
+project that was open.
+
 #### `REQUEST_SAVE` (parent -> editor)
 
 Request the current project as `.elpx` bytes.
