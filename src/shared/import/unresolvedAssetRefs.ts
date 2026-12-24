@@ -42,19 +42,20 @@ const UNRESOLVED_REF = /(\\?["'])?\{\{context_path\}\}\/([^"'<>\\]+)/g;
 export function collectUnresolvedAssetRefs(text: string): string[] {
     if (!text || typeof text !== 'string') return [];
 
-    const paths: string[] = [];
+    const paths = new Set<string>();
     for (const match of text.matchAll(UNRESOLVED_REF)) {
         const quoted = Boolean(match[1]);
         const captured = match[2] ?? '';
         const path = (quoted ? captured : captured.split(/\s/, 1)[0]).trim();
-        if (path && !paths.includes(path)) paths.push(path);
+        if (path) paths.add(path);
     }
-    return paths;
+    return [...paths];
 }
 
 /**
  * Record an activity's unresolved references into a report, merging into the
- * entry that activity already owns. Nothing is added when the text is clean.
+ * last entry when that activity owns it: the texts of an activity are read one
+ * after the other. Nothing is added when the text is clean.
  *
  * @param report - accumulated report, mutated in place
  * @param componentId - id of the activity the text belongs to
@@ -70,13 +71,7 @@ export function addUnresolvedAssetRefs(
     const paths = collectUnresolvedAssetRefs(text);
     if (paths.length === 0) return;
 
-    let entry = report.find(item => item.componentId === componentId);
-    if (!entry) {
-        entry = { componentId, ideviceType, paths: [] };
-        report.push(entry);
-    }
-
-    for (const path of paths) {
-        if (!entry.paths.includes(path)) entry.paths.push(path);
-    }
+    const entry = report.at(-1);
+    if (entry?.componentId === componentId) entry.paths = [...new Set([...entry.paths, ...paths])];
+    else report.push({ componentId, ideviceType, paths });
 }

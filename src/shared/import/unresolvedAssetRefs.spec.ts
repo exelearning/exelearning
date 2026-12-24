@@ -97,6 +97,29 @@ describe('addUnresolvedAssetRefs', () => {
         expect(report).toEqual([{ componentId: 'c1', ideviceType: 'classify', paths: ['rabbit.svg'] }]);
     });
 
+    it('takes a time that grows with the number of references', () => {
+        const report: Parameters<typeof addUnresolvedAssetRefs>[0] = [];
+        const paths = Array.from({ length: 50_000 }, (_, i) => `${i}.png`);
+        const text = `{{context_path}}/${paths.join('"{{context_path}}/')}`;
+        const start = performance.now();
+
+        addUnresolvedAssetRefs(report, 'c1', 'text', text);
+        addUnresolvedAssetRefs(report, 'c1', 'text', text);
+
+        expect(report).toEqual([{ componentId: 'c1', ideviceType: 'text', paths }]);
+        expect(performance.now() - start).toBeLessThan(1000);
+    });
+
+    it('takes a time that grows with the number of activities', () => {
+        const report: Parameters<typeof addUnresolvedAssetRefs>[0] = [];
+        const start = performance.now();
+
+        for (let i = 0; i < 40_000; i++) addUnresolvedAssetRefs(report, `c${i}`, 'text', '{{context_path}}/a.png');
+
+        expect(report).toHaveLength(40_000);
+        expect(performance.now() - start).toBeLessThan(1000);
+    });
+
     it('keeps separate activities apart', () => {
         const report: Parameters<typeof addUnresolvedAssetRefs>[0] = [];
 
