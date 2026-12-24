@@ -786,7 +786,6 @@ describe('form iDevice edition', () => {
             <p id="msgNoQuestions"></p>
           </div>`;
         $exeDevice.ideviceBody = document.getElementById('body');
-        $exeDevice.saveInEditionQuestion = vi.fn();
         $exeDevice.disableArrowUpDown = vi.fn();
         $exeDevice.behaviourButtonAddSelectionQuestion('addSelection', 'beforeend');
         document.getElementById('addSelection').click();
@@ -801,6 +800,105 @@ describe('form iDevice edition', () => {
         expect(body.querySelectorAll('input[id^=option_]')).toHaveLength(1);
         expect(body.querySelector('#option_1').nextElementSibling.textContent.trim()).toBe('Option 1');
         expect([...body.querySelectorAll('textarea.small-textarea')].map(t => t.value)).toEqual(['Second']);
+      });
+    });
+
+    describe('a single-choice question without a right answer', () => {
+      // A new question whose only option marked right has been removed.
+      function openQuestionWithoutRightAnswer() {
+        document.body.innerHTML = `
+          <div id="body">
+            <div><span id="menuToggle"></span><div><button id="addSelection"></button></div></div>
+            <ul id="formPreview"></ul>
+            <p id="msgNoQuestions"></p>
+          </div>`;
+        $exeDevice.ideviceBody = document.getElementById('body');
+        $exeDevice.formPreviewId = 'formPreview';
+        $exeDevice.questionsForm = [];
+        $exeDevice.dataIdQuestionBeforeEdit = '';
+        $exeDevice.disableArrowUpDown = vi.fn();
+        vi.spyOn($exeDevice, 'getEditorTinyMCEValue').mockReturnValue('Which one is a planet?');
+        vi.spyOn(eXe.app, 'alert').mockImplementation(() => {});
+        $exeDevice.behaviourButtonAddSelectionQuestion('addSelection', 'beforeend');
+        const body = $exeDevice.ideviceBody;
+        body.querySelector('#addSelection').click();
+        body.querySelector('#formPreview_buttonAddOption').click();
+        body.querySelectorAll('textarea.small-textarea')[1].value = 'Mars';
+        body.querySelector('#remove_option_1').click();
+        return body;
+      }
+
+      it('is not saved, and the author is told why', () => {
+        const body = openQuestionWithoutRightAnswer();
+
+        body.querySelector('#saveQuestion').click();
+
+        expect(eXe.app.alert).toHaveBeenCalledWith('Please choose the right answer.');
+        expect($exeDevice.questionsForm).toEqual([]);
+        expect(body.querySelector('#formPreviewTextareaContainer')).not.toBeNull();
+      });
+
+      it('stays open instead of another question, and stops the iDevice from saving', () => {
+        const body = openQuestionWithoutRightAnswer();
+
+        body.querySelector('#addSelection').click();
+        expect(body.querySelectorAll('#formPreviewTextareaContainer')).toHaveLength(1);
+        expect($exeDevice.save()).toBe(false);
+        expect(eXe.app.alert).toHaveBeenCalledTimes(2);
+        expect($exeDevice.questionsForm).toEqual([]);
+      });
+
+      it('is saved once an option is marked right', () => {
+        const body = openQuestionWithoutRightAnswer();
+
+        body.querySelector('#option_1').checked = true;
+
+        expect($exeDevice.saveInEditionQuestion()).toBe(true);
+        expect(eXe.app.alert).not.toHaveBeenCalled();
+        expect($exeDevice.questionsForm).toHaveLength(1);
+        expect($exeDevice.questionsForm[0].answers).toEqual([[true, 'Mars']]);
+        expect(body.querySelector('#formPreviewTextareaContainer')).toBeNull();
+      });
+
+      it('is allowed in a multiple-choice question, where a blank answer can be the right one', () => {
+        const body = openQuestionWithoutRightAnswer();
+
+        body.querySelector('#buttonRadioCheckboxToggle').setAttribute('selection-type', 'multiple');
+
+        expect($exeDevice.missingRightAnswer()).toBe(false);
+      });
+
+      it.each([
+        ['true/false', 'behaviourButtonAddTrueFalseQuestion', 'createTrueFalseQuestion'],
+        ['choice', 'behaviourButtonAddSelectionQuestion', 'createSelectionQuestion'],
+        ['fill', 'behaviourButtonAddFillQuestion', 'createFillQuestion'],
+        ['dropdown', 'behaviourButtonAddDropdownQuestion', 'createDropdownQuestion'],
+      ])('keeps a new %s question from replacing it', (_type, behaviour, create) => {
+        document.body.innerHTML = '<div id="body"><button id="add"></button><ul id="formPreview"></ul></div>';
+        $exeDevice.ideviceBody = document.getElementById('body');
+        vi.spyOn($exeDevice, 'saveInEditionQuestion').mockReturnValue(false);
+        const createQuestion = vi.spyOn($exeDevice, create);
+        $exeDevice[behaviour]('add', 'beforeend');
+
+        document.getElementById('add').click();
+
+        expect(createQuestion).not.toHaveBeenCalled();
+        expect(document.getElementById('formPreview').children).toHaveLength(0);
+      });
+
+      it('keeps another question from being opened for editing', () => {
+        document.body.innerHTML = '<div id="body"><ul id="formPreview"><li activity-type="true-false" data-id="q2"><a class="edit"></a></li></ul></div>';
+        $exeDevice.ideviceBody = document.getElementById('body');
+        $exeDevice.dataIdQuestionBeforeEdit = '';
+        vi.spyOn($exeDevice, 'saveInEditionQuestion').mockReturnValue(false);
+        $exeDevice.behaviourButtonEditQuestionInFormView(document.querySelector('.edit'));
+        const edit = document.querySelector('.edit');
+
+        edit.click();
+
+        expect(edit.classList.contains('editing-in-progress')).toBe(false);
+        expect($exeDevice.dataIdQuestionBeforeEdit).toBe('');
+        expect(document.querySelector('#formPreview li').style.display).toBe('');
       });
     });
 

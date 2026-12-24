@@ -449,6 +449,14 @@ test.describe('Form iDevice', () => {
             await expect(page.locator('#formPreviewTextareaContainer input[id^="option_"]')).toHaveCount(1);
             await expect(optionTexts).toHaveCount(1);
             await expect(optionTexts.first()).toHaveValue('Mars');
+            // The option marked right is gone, so the question cannot be saved yet.
+            await page.locator('#saveQuestion').click();
+            const alert = page.locator('#modalAlert[data-open="true"]');
+            await expect(alert).toContainText('Please choose the right answer.');
+            await alert.locator('.modal-footer button').click();
+            await expect(alert).toHaveCount(0);
+            await expect(optionTexts.first()).toHaveValue('Mars');
+            await page.locator('#formPreviewTextareaContainer #option_1').check();
             await page.locator('#saveQuestion').click();
             const savedQuestion = page.locator('#formPreview .FormView_question').first();
             await expect(savedQuestion).toContainText('Mars');

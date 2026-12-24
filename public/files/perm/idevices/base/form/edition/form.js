@@ -356,7 +356,7 @@ var $exeDevice = {
     },
 
     save: function () {
-        $exeDevice.saveInEditionQuestion();
+        if (!$exeDevice.saveInEditionQuestion()) return false;
         let scorm = $exeDevicesEdition.iDevice.gamification.scorm.getValues();
         this.isScorm = scorm.isScorm;
         this.textButtonScorm = scorm.textButtonScorm;
@@ -1243,7 +1243,7 @@ var $exeDevice = {
         $exeDevice.ideviceBody
             .querySelector(`#${selectorId}`)
             .addEventListener('click', function () {
-                $exeDevice.saveInEditionQuestion();
+                if (!$exeDevice.saveInEditionQuestion()) return;
                 const trueFalseQuestion = $exeDevice.createTrueFalseQuestion();
                 const formPreview = $exeDevice.ideviceBody.querySelector(
                     `#${$exeDevice.formPreviewId}`
@@ -1298,7 +1298,7 @@ var $exeDevice = {
         $exeDevice.ideviceBody
             .querySelector(`#${selectorId}`)
             .addEventListener('click', function () {
-                $exeDevice.saveInEditionQuestion();
+                if (!$exeDevice.saveInEditionQuestion()) return;
                 const selectionQuestion = $exeDevice.createSelectionQuestion();
                 const formPreview = $exeDevice.ideviceBody.querySelector(
                     `#${$exeDevice.formPreviewId}`
@@ -1492,7 +1492,7 @@ var $exeDevice = {
     behaviourButtonAddFillQuestion(selectorId, relativePosition) {
         const button = $exeDevice.ideviceBody.querySelector(`#${selectorId}`);
         button.addEventListener('click', function () {
-            $exeDevice.saveInEditionQuestion();
+            if (!$exeDevice.saveInEditionQuestion()) return;
             const fillQuestion = $exeDevice.createFillQuestion();
             const formPreview = $exeDevice.ideviceBody.querySelector(
                 `#${$exeDevice.formPreviewId}`
@@ -1584,7 +1584,7 @@ var $exeDevice = {
         $exeDevice.ideviceBody
             .querySelector(`#${selectorId}`)
             .addEventListener('click', function () {
-                $exeDevice.saveInEditionQuestion();
+                if (!$exeDevice.saveInEditionQuestion()) return;
                 let dropdownQuestion = $exeDevice.createDropdownQuestion();
                 let formPreview = $exeDevice.ideviceBody.querySelector(
                     `#${$exeDevice.formPreviewId}`
@@ -1759,6 +1759,10 @@ var $exeDevice = {
         $exeDevice.ideviceBody
             .querySelector('#saveQuestionContainer')
             .addEventListener('click', () => {
+                if ($exeDevice.missingRightAnswer()) {
+                    eXe.app.alert(_('Please choose the right answer.'));
+                    return;
+                }
                 const isEditing = $exeDevice.dataIdQuestionBeforeEdit !== '';
                 if (isEditing) {
                     const questionId = $exeDevice.dataIdQuestionBeforeEdit;
@@ -1811,15 +1815,36 @@ var $exeDevice = {
         });
     },
 
+    /**
+     * Saves the question open in the editor, if there is one.
+     *
+     * @returns {boolean} false when that question cannot be saved yet, so the
+     *   caller must neither close it nor open another one.
+     */
     saveInEditionQuestion() {
         const inEditionTextarea = $exeDevice.ideviceBody.querySelector(
             '#formPreview textarea'
         );
-        if (inEditionTextarea) {
-            inEditionTextarea.parentElement
-                .querySelector('#saveQuestion')
-                .click();
-        }
+        if (!inEditionTextarea) return true;
+        // The save button refuses it and tells the author why.
+        const canSave = !$exeDevice.missingRightAnswer();
+        inEditionTextarea.parentElement.querySelector('#saveQuestion').click();
+        return canSave;
+    },
+
+    /**
+     * A single-choice question with no option marked right would give full
+     * marks to a learner who leaves it blank. A multiple-choice question may
+     * have none: leaving every box blank is then its answer.
+     */
+    missingRightAnswer() {
+        const toggle = $exeDevice.ideviceBody.querySelector(
+            '#buttonRadioCheckboxToggle'
+        );
+        return (
+            toggle?.getAttribute('selection-type') === 'single' &&
+            !$exeDevice.ideviceBody.querySelector('INPUT[id^=option_]:checked')
+        );
     },
     manageHideQuestion(action = 'show') {
         const hideQuestion = $exeDevice.getQuestionElementById(
@@ -2428,7 +2453,10 @@ var $exeDevice = {
             }
 
             newElement.classList.add('editing-in-progress');
-            $exeDevice.saveInEditionQuestion();
+            if (!$exeDevice.saveInEditionQuestion()) {
+                newElement.classList.remove('editing-in-progress');
+                return;
+            }
             let question = newElement.closest('LI');
             if (!question) {
                 newElement.classList.remove('editing-in-progress');
