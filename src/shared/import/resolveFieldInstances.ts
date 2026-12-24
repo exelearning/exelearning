@@ -27,7 +27,7 @@
  * @param resolveReference - Resolver mapping a `<reference key="N">` key to its
  *   originating `<instance>` (typically backed by the parser's instance-by-reference
  *   map). When omitted, or when a key does not resolve, that reference is skipped.
- * @returns Field <instance> elements in document order
+ * @returns Field <instance> elements in document order, each of them once
  */
 export function resolveFieldInstances(
     listEl: Element,
@@ -49,5 +49,5 @@ export function resolveFieldInstances(
         }
     }
 
-    return result;
+    return [...new Set(result)];
 }

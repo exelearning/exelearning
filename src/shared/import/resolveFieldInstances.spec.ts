@@ -72,6 +72,22 @@ describe('resolveFieldInstances', () => {
         expect(result.map(el => el.getAttribute('reference'))).toEqual(['20', '10', '30']);
     });
 
+    it('returns once a field that the list repeats', () => {
+        const root = parse(`<root>
+            <instance class="exe.engine.field.TextAreaField" reference="10"/>
+            <list>
+                <instance class="exe.engine.field.TextAreaField" reference="20"/>
+                <reference key="10"/>
+                <reference key="20"/>
+                <reference key="10"/>
+            </list>
+        </root>`);
+        const list = root.getElementsByTagName('list')[0] as unknown as Element;
+
+        const result = resolveFieldInstances(list, referenceResolver(root));
+        expect(result.map(el => el.getAttribute('reference'))).toEqual(['20', '10']);
+    });
+
     it('skips <reference> children when no resolver is supplied', () => {
         const list = parse(`<list>
             <reference key="33"/>

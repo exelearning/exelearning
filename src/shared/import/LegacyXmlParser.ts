@@ -18,7 +18,14 @@
  */
 
 import { DOMParser } from '@xmldom/xmldom';
-import { DEFAULT_ZIP_LIMITS, assertWithinNodeLimit, exceedsNodeLimit, limitParser } from './importPolicy';
+import {
+    DEFAULT_ZIP_LIMITS,
+    PART_WEIGHT,
+    assertWithinNodeLimit,
+    exceedsNodeLimit,
+    limitParser,
+    nodeCountError,
+} from './importPolicy';
 import type { Logger } from './interfaces';
 import { defaultLogger, FEEDBACK_TRANSLATIONS } from './interfaces';
 import { LegacyHandlerRegistry } from './legacy-handlers';
@@ -102,6 +109,9 @@ export interface LegacyParseResult {
     pages: LegacyPage[];
 }
 
+/** The longest path of a page in real projects has 919 characters. */
+const MAX_PATH_LENGTH = 2000;
+
 /**
  * LegacyXmlParser class
  * Parses legacy .elp files (contentv3.xml) and converts to modern format
@@ -117,6 +127,8 @@ export class LegacyXmlParser {
      */
     private instanceByReferenceMap: Map<string, Element> = new Map();
     private projectLanguage: string = '';
+    private activitiesLength = 0;
+    private elementsRead = 0;
     private logger: Logger;
     private maxNodes: number;
 
@@ -418,6 +430,8 @@ export class LegacyXmlParser {
 
         // Preprocess XML to fix encoding issues from eXe 2.x
         this.xmlContent = this.preprocessLegacyXml(xmlContent);
+        this.activitiesLength = 0;
+        this.elementsRead = 0;
         // The importer has counted the original text, but decoding its escapes can add tags
         assertWithinNodeLimit('Project content', this.xmlContent, 'text/xml', this.maxNodes);
 
@@ -453,6 +467,10 @@ export class LegacyXmlParser {
 
         // Build page hierarchy
         const pages = this.buildPageHierarchy(nodes);
+
+        // Real projects have at least 177 tags for each page or activity, but a reference is enough to repeat one
+        const parts = pages.reduce((total, page) => total + 1 + page.blocks.length, 0);
+        if (parts * PART_WEIGHT > this.maxNodes) throw nodeCountError('Project content', this.maxNodes);
 
         // Convert internal links (exe-node: path-based to ID-based)
         const fullPathMap = this.buildFullPathMap(pages);
@@ -532,7 +550,18 @@ export class LegacyXmlParser {
      * `[0]`-on-empty-array behavior so callers' missing-reference handling is unchanged.
      */
     private getInstanceByReference(refKey: string): Element | undefined {
-        return this.instanceByReferenceMap.get(refKey);
+        const instance = this.instanceByReferenceMap.get(refKey);
+        if (instance) this.countElements(instance);
+        return instance;
+    }
+
+    /**
+     * Count what an activity or a field holds before reading it. A project can read the same several times, because of
+     * its references and because a page can be inside an activity of another one. Real ones read up to 580,000 elements.
+     */
+    private countElements(instance: Element): void {
+        this.elementsRead += this.getElementsByTagName(instance, '*').length;
+        if (this.elementsRead > 20 * this.maxNodes) throw nodeCountError('Project content', this.maxNodes);
     }
 
     /**
@@ -982,15 +1011,18 @@ export class LegacyXmlParser {
         // Second pass: build full paths
         for (const page of pages) {
             const pathParts = [page.title];
+            let length = page.title.length;
             let currentParentId = page.parent_id;
 
-            while (currentParentId && pageIdMap.has(currentParentId)) {
+            while (currentParentId && pageIdMap.has(currentParentId) && length <= MAX_PATH_LENGTH) {
                 const parent = pageIdMap.get(currentParentId)!;
-                pathParts.unshift(parent.name);
+                pathParts.push(parent.name);
+                length += parent.name.length + 1;
                 currentParentId = parent.parent_id;
             }
+            if (length > MAX_PATH_LENGTH) continue;
 
-            const fullPath = pathParts.join(':');
+            const fullPath = pathParts.reverse().join(':');
             fullPathMap.set(fullPath, page.id);
 
             try {
@@ -1011,7 +1043,7 @@ export class LegacyXmlParser {
 
             for (const promoted of promotedChildren) {
                 const pathWithRoot = `${rootTitle}:${promoted.title}`;
-                if (!fullPathMap.has(pathWithRoot)) {
+                if (pathWithRoot.length <= MAX_PATH_LENGTH && !fullPathMap.has(pathWithRoot)) {
                     fullPathMap.set(pathWithRoot, promoted.id);
                     this.logger.log(`[LegacyXmlParser] Added root-prefixed path: ${pathWithRoot}`);
                 }
@@ -1279,6 +1311,7 @@ export class LegacyXmlParser {
 
         for (const child of directChildren) {
             if (child.tagName === 'instance') {
+                this.countElements(child);
                 instancesToProcess.push(child);
             } else if (child.tagName === 'reference') {
                 const refKey = child.getAttribute('key');
@@ -1613,6 +1646,13 @@ export class LegacyXmlParser {
             }
 
             idevices.push(idevice);
+
+            // References can repeat an activity or a field. In real projects, all the activities
+            // together take less than the document.
+            this.activitiesLength += JSON.stringify(idevice).length;
+            if (this.activitiesLength > 10 * this.xmlContent.length + 1_000_000) {
+                throw nodeCountError('Project content', this.maxNodes);
+            }
         }
 
         this.logger.log(`[LegacyXmlParser] Extracted ${idevices.length} iDevices with titles`);
@@ -1707,7 +1747,7 @@ export class LegacyXmlParser {
         const stringsMap: Record<string, string> = {};
         if (!stringsEl) return stringsMap;
 
-        const items = this.getElementsByTagName(stringsEl, 'li');
+        const items = Array.from(stringsEl.childNodes).filter(node => node.nodeName === 'li') as Element[];
         for (const item of items) {
             const key = (item.getAttribute('class') || '').trim();
             const value = (item.textContent || '').trim();
@@ -1762,6 +1802,9 @@ export class LegacyXmlParser {
             bodyRows = firstHeaderRow ? allRows.filter(row => row !== firstHeaderRow) : allRows;
         }
 
+        // The text of a row that is inside another one would be written for both
+        if (bodyRows.some(row => this.getElementsByTagName(row, 'tr').length > 0)) return null;
+
         for (const row of bodyRows) {
             const cells = Array.from(row.childNodes).filter(n => n.nodeType === 1) as Element[];
             if (cells.length < 2) continue;
@@ -1808,6 +1851,10 @@ export class LegacyXmlParser {
             }
             for (let i = 0; i < maxCols; i++) scores.push('');
         }
+
+        // Each row is written with all the columns. Real tables have a cell in almost all of them.
+        const cells = descriptions.reduce((total, row) => total + row.length, 0);
+        if (scores.length * descriptions.length > Math.max(1000, 10 * cells)) return null;
 
         const rubricData: Record<string, unknown> = {
             title,
