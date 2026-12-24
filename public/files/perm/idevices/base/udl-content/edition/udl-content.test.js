@@ -196,9 +196,51 @@ describe('udl-content iDevice edition form', () => {
         const block = openEdition(savedBlock({ ...contents, header }));
 
         expect(block.find("input[type='text']").val()).toBe('Read "more" | Show <code>');
+        const heading = block.find('.udlContentFormBlockHeader > h2');
+        expect(heading.text()).toBe('Block 1 — Read "more" | Show <code>');
+        expect(heading.find('code')).toHaveLength(0);
         const explanation = block.find('.udlContentFormBlockButtonTxtExplanation span');
         expect(explanation.eq(0).text()).toBe('Read "more" ');
         expect(explanation.eq(1).text()).toBe(' Show <code>');
+    });
+
+    it('updates only the edited heading on input, including paste and clearing', () => {
+        const block = $exeDevice.defaultContent[0];
+        $exeDevice.jsonToForm([{ ...block, btnTxt: 'Objectives' }, { ...block, btnTxt: '  ' }]);
+        const headings = $('.udlContentFormBlockHeader > h2');
+        const field = document.getElementById('udlContentFormBlockButtonTxt-1');
+        const counter = headings.eq(1).find('.udlContentFormBlockCounter')[0];
+        expect(headings.eq(0).text()).toBe('Block 1 — Objectives');
+        expect(headings.eq(1).text()).toBe('Block 2');
+
+        field.focus();
+        field.value = '  Read~ | <b>Tips</b> & "ideas"  ';
+        field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
+        expect(document.activeElement).toBe(field);
+        expect(field.value).not.toContain('~');
+        expect(headings.eq(1).text()).toBe('Block 2 — Read | <b>Tips</b> & "ideas"');
+        expect(headings.eq(1).find('b')).toHaveLength(0);
+        expect(headings.eq(0).text()).toBe('Block 1 — Objectives');
+
+        for (const value of ['   ', '']) {
+            $(field).val(value).trigger('input');
+            expect(headings.eq(1).text()).toBe('Block 2');
+        }
+        expect(headings.eq(1).find('.udlContentFormBlockCounter')[0]).toBe(counter);
+    });
+
+    it('binds the button text handler once and preserves other input listeners', () => {
+        openEdition('');
+        const field = $('#udlContentFormBlockButtonTxt-0');
+        const onInput = vi.fn();
+        field.on('input.other', onInput);
+        $exeDevice.addBlockFormIds();
+        const options = vi.spyOn($exeDevice, 'toggleBtnOptions');
+        field.val('Activity').trigger('input');
+        expect(onInput).toHaveBeenCalledTimes(1);
+        expect(options).toHaveBeenCalledTimes(1);
+        expect($('.udlContentFormBlockHeader > h2').text()).toBe('Block 1 — Activity');
+        options.mockRestore();
     });
 
     it('keeps the form intact when the content holds a real TEXTAREA', () => {
