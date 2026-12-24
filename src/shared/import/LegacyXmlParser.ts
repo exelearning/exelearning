@@ -18,6 +18,7 @@
  */
 
 import { DOMParser } from '@xmldom/xmldom';
+import { DEFAULT_ZIP_LIMITS, assertWithinNodeLimit, exceedsNodeLimit, limitParser } from './importPolicy';
 import type { Logger } from './interfaces';
 import { defaultLogger, FEEDBACK_TRANSLATIONS } from './interfaces';
 import { LegacyHandlerRegistry } from './legacy-handlers';
@@ -117,6 +118,7 @@ export class LegacyXmlParser {
     private instanceByReferenceMap: Map<string, Element> = new Map();
     private projectLanguage: string = '';
     private logger: Logger;
+    private maxNodes: number;
 
     /**
      * LEGACY ICON TO THEME ICON MAPPING CONVENTION
@@ -319,8 +321,9 @@ export class LegacyXmlParser {
         },
     };
 
-    constructor(logger: Logger = defaultLogger) {
+    constructor(logger: Logger = defaultLogger, maxNodes: number = DEFAULT_ZIP_LIMITS.maxNodes) {
         this.logger = logger;
+        this.maxNodes = maxNodes;
     }
 
     /**
@@ -415,10 +418,12 @@ export class LegacyXmlParser {
 
         // Preprocess XML to fix encoding issues from eXe 2.x
         this.xmlContent = this.preprocessLegacyXml(xmlContent);
+        // The importer has counted the original text, but decoding its escapes can add tags
+        assertWithinNodeLimit('Project content', this.xmlContent, 'text/xml', this.maxNodes);
 
         // Parse XML using @xmldom/xmldom (works in both Node.js and browser)
         // @xmldom/xmldom >=0.9 throws ParseError directly for fatal errors (e.g. unclosed tags)
-        const parser = new DOMParser();
+        const parser = limitParser(new DOMParser());
         try {
             this.xmlDoc = parser.parseFromString(this.xmlContent, 'text/xml') as unknown as Document;
         } catch (e) {
@@ -1622,12 +1627,18 @@ export class LegacyXmlParser {
         if (!htmlView) return '';
 
         const normalizedLegacyClasses = htmlView.replace(/exe-rubric([^s])/g, 'exe-rubrics$1');
+        if (exceedsNodeLimit(normalizedLegacyClasses, 'text/html', this.maxNodes)) return normalizedLegacyClasses;
 
-        const parser = new DOMParser();
-        const htmlDoc = parser.parseFromString(
-            `<div>${normalizedLegacyClasses}</div>`,
-            'text/html',
-        ) as unknown as Document;
+        let htmlDoc: Document;
+        try {
+            const parser = limitParser(new DOMParser());
+            htmlDoc = parser.parseFromString(
+                `<div>${normalizedLegacyClasses}</div>`,
+                'text/html',
+            ) as unknown as Document;
+        } catch {
+            return normalizedLegacyClasses;
+        }
         const root = htmlDoc.documentElement;
         if (!root) return normalizedLegacyClasses;
 
@@ -1996,11 +2007,11 @@ export class LegacyXmlParser {
      * Extract PBL Task metadata from HTML content
      */
     private extractPblTaskMetadata(htmlView: string): Record<string, unknown> | null {
-        if (!htmlView) return null;
+        if (!htmlView || exceedsNodeLimit(htmlView, 'text/html', this.maxNodes)) return null;
 
         try {
             // Parse HTML using @xmldom/xmldom (environment agnostic)
-            const parser = new DOMParser();
+            const parser = limitParser(new DOMParser());
             const htmlDoc = parser.parseFromString(`<div>${htmlView}</div>`, 'text/html') as unknown as Document;
             const tempDiv = htmlDoc.documentElement;
 

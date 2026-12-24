@@ -58,6 +58,9 @@ import {
     entrySizeError,
     totalSizeError,
     entryCountError,
+    exceedsNodeLimit,
+    assertWithinNodeLimit,
+    limitParser,
 } from './importPolicy';
 import type { ZipDecompressionLimits, ArchiveInspection, ArchiveEntryInfo } from './importPolicy';
 import { safeUnzipSync } from '../../utils/safe-unzip';
@@ -369,9 +372,10 @@ export class ElpxImporter {
         }
 
         const contentXml = new TextDecoder().decode(contentFile);
+        assertWithinNodeLimit('Project content', contentXml, 'text/xml', this.zipLimits.maxNodes);
 
         // Parse XML
-        const parser = new DOMParser();
+        const parser = limitParser(new DOMParser());
         const xmlDoc = parser.parseFromString(contentXml, 'text/xml');
 
         // Check for parsing errors
@@ -385,12 +389,15 @@ export class ElpxImporter {
         if (rootElement === 'instance' || rootElement === 'dictionary') {
             this.logger.log('[ElpxImporter] Legacy Python pickle format detected');
             // Use LegacyXmlParser to parse and import
-            const legacyParser = new LegacyXmlParser(this.logger);
+            const legacyParser = new LegacyXmlParser(this.logger, this.zipLimits.maxNodes);
             const parsedData = legacyParser.parse(contentXml);
+            await options.beforeImport?.();
             const stats = await this.importLegacyStructure(parsedData, workingZip, { clearExisting, parentId });
             // Note: detailed stats already logged in importLegacyStructure
             return stats;
         }
+
+        await options.beforeImport?.();
 
         // Extract and import structure (modern format)
         const stats = await this.importStructure(xmlDoc as unknown as Document, workingZip, {
@@ -468,9 +475,10 @@ export class ElpxImporter {
         }
 
         const contentXml = new TextDecoder().decode(contentFile);
+        assertWithinNodeLimit('Project content', contentXml, 'text/xml', this.zipLimits.maxNodes);
 
         // Parse XML
-        const parser = new DOMParser();
+        const parser = limitParser(new DOMParser());
         const xmlDoc = parser.parseFromString(contentXml, 'text/xml');
 
         // Check for parsing errors
@@ -484,12 +492,15 @@ export class ElpxImporter {
         if (rootElement === 'instance' || rootElement === 'dictionary') {
             this.logger.log('[ElpxImporter] Legacy Python pickle format detected');
             // Use LegacyXmlParser to parse and import
-            const legacyParser = new LegacyXmlParser(this.logger);
+            const legacyParser = new LegacyXmlParser(this.logger, this.zipLimits.maxNodes);
             const parsedData = legacyParser.parse(contentXml);
+            await options.beforeImport?.();
             const stats = await this.importLegacyStructure(parsedData, zipContents, { clearExisting, parentId });
             // Note: detailed stats already logged in importLegacyStructure
             return stats;
         }
+
+        await options.beforeImport?.();
 
         // Extract and import structure (modern format)
         const stats = await this.importStructure(xmlDoc as unknown as Document, zipContents, {
@@ -1077,9 +1088,16 @@ export class ElpxImporter {
 
     private extractScrambledListProperties(htmlView: string): Record<string, unknown> | null {
         if (!htmlView?.includes('exe-sortableList')) return null;
+        if (exceedsNodeLimit(htmlView, 'text/html', this.zipLimits.maxNodes)) return null;
 
-        const doc = new DOMParser().parseFromString(`<div>${htmlView}</div>`, 'text/html');
-        const activity = this.getFirstElementByClass(doc as unknown as Document, 'exe-sortableList');
+        let doc: Document;
+        try {
+            const parser = limitParser(new DOMParser());
+            doc = parser.parseFromString(`<div>${htmlView}</div>`, 'text/html') as unknown as Document;
+        } catch {
+            return null;
+        }
+        const activity = this.getFirstElementByClass(doc, 'exe-sortableList');
         if (!activity) return null;
 
         const optionsList =

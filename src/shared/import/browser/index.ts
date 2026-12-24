@@ -159,10 +159,6 @@ export type ImportFromFileOptions = ElpxImportOptions & {
     /** Confirmation callback for a controlled large import (desktop only).
      * Returning false cancels the import before any mutation. */
     onConfirmLargeEntry?: (info: LargeEntryConfirmInfo) => Promise<boolean> | boolean;
-    /** Hook run once the preflight gate passes but before inflation/mutation
-     * (e.g. clearing the previous project's assets). Never runs on rejection or
-     * cancellation, guaranteeing the current project is left unchanged. */
-    beforeImport?: () => Promise<void> | void;
 };
 
 /**
@@ -270,16 +266,14 @@ class BrowserElpxImporter {
             }
         }
 
-        // Post-gate hook (e.g. clear previous project assets). Runs only when the
-        // import is actually going to proceed, so a cancelled/rejected import
-        // leaves the current project untouched.
-        if (typeof options.beforeImport === 'function') {
-            await options.beforeImport();
-        }
-
         // Build a fresh importer with the resolved limits and import.
         const importer = this.buildImporter(limits);
-        return importer.importFromBuffer(buffer, { clearExisting, parentId, onProgress: onProgress ?? undefined });
+        return importer.importFromBuffer(buffer, {
+            clearExisting,
+            parentId,
+            onProgress: onProgress ?? undefined,
+            beforeImport: options.beforeImport,
+        });
     }
 }
 

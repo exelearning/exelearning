@@ -2586,6 +2586,23 @@ ${textArea('31', '<p>teacher note</p>')}
             );
         });
 
+        it('leaves the task HTML as it is when it is over the node limit', () => {
+            parser = new LegacyXmlParser({ log: () => {}, warn: () => {}, error: () => {} }, 100);
+            const html = `<div class="pbl-task-description">${'<br/>'.repeat(100)}</div>`;
+            const dev = firstIdevice(singlePage(freeText('30', html, 'Task')));
+
+            expect(dev.htmlView).toContain('<div class="pbl-task-description"><br');
+            expect(dev.properties).not.toHaveProperty('textFeedbackInput');
+        });
+
+        it('limits the parser of the task HTML', () => {
+            const nested = '<a xmlns:n="u">'.repeat(300) + '</a>'.repeat(300);
+            const html = `<div class="pbl-task-description">${nested}</div>`;
+            const dev = firstIdevice(singlePage(freeText('30', html, 'Task')));
+
+            expect(dev.properties).not.toHaveProperty('textFeedbackInput');
+        });
+
         it('rebuilds only the description when there is no duration, participants or feedback', () => {
             const dev = firstIdevice(
                 singlePage(freeText('30', '<div class="pbl-task-description"><p>Only</p></div>', 'Task')),
@@ -2904,6 +2921,25 @@ ${textArea('31', '<p>What do you think?</p>')}
 
         it('keeps the legacy markup (with renamed classes) when there is no rubric table', () => {
             const dev = rubric(`<table><tr><td>x</td><td>y</td></tr></table>${strings}`);
+
+            expect(dev.type).toBe('rubric');
+            expect(dev.htmlView).toContain('exe-rubrics-strings');
+            expect(dev.htmlView).not.toContain('exe-rubrics-DataGame');
+        });
+
+        it('keeps the legacy markup when it is over the node limit', () => {
+            parser = new LegacyXmlParser({ log: () => {}, warn: () => {}, error: () => {} }, 100);
+            const table = '<table class="exe-table"><tr><th>C1</th><td>D1</td></tr></table>';
+            const dev = rubric(table + strings + '<br/>'.repeat(100));
+
+            expect(dev.type).toBe('rubric');
+            expect(dev.htmlView).toContain('exe-rubrics-strings');
+            expect(dev.htmlView).not.toContain('exe-rubrics-DataGame');
+        });
+
+        it('keeps the legacy markup when the parser refuses it', () => {
+            const table = '<table class="exe-table"><tr><th>C1</th><td>D1</td></tr></table>';
+            const dev = rubric(table + strings + '<a xmlns:n="u">'.repeat(300) + '</a>'.repeat(300));
 
             expect(dev.type).toBe('rubric');
             expect(dev.htmlView).toContain('exe-rubrics-strings');

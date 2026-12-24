@@ -11,6 +11,7 @@
 
 const YjsProjectBridge = require('./YjsProjectBridge');
 const { JSDOM } = require('jsdom');
+import { exceedsNodeLimit } from '../../../src/shared/import/importPolicy';
 
 // Mock YjsDocumentManager
 class MockYjsDocumentManager {
@@ -8724,6 +8725,30 @@ describe('YjsProjectBridge', () => {
         expect(result.cancelled).toBe(true);
         const body = alertShow.mock.calls[0][0].body;
         expect(body).toContain('huge.mp4');
+      });
+
+      it('only says that the project was not imported when its document is over the node limit', async () => {
+        const { alertShow } = installModals();
+        captureImportOptions({}, () => {
+          const e = new Error('too many');
+          e.name = 'ZipLimitError';
+          e.details = { kind: 'node-count', archiveLabel: 'Project content', actualValue: 500001, limitValue: 500000 };
+          return Promise.reject(e);
+        });
+        const result = await bridge.importFromElpx(new Blob(['x']));
+        expect(result.cancelled).toBe(true);
+        expect(alertShow).toHaveBeenCalledTimes(1);
+        expect(alertShow.mock.calls[0][0]).toMatchObject({
+          title: 'File too large to open',
+          body: '<p>The project was not imported.</p>',
+        });
+      });
+
+      it('counts the nodes of a document that holds a very long value', () => {
+        // Here and not in its own spec: what a regular expression can hold depends on the engine
+        const text = `<a b="\u20ac${'x'.repeat(10_000_000)}">${'x'.repeat(10_000_000)}</a>`;
+        expect(exceedsNodeLimit(text, 'text/xml', 3)).toBe(false);
+        expect(exceedsNodeLimit(text, 'text/html', 3)).toBe(false);
       });
 
       it('silently returns cancelled on ImportCancelledError without an error dialog', async () => {

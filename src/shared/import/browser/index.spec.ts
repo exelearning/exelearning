@@ -72,6 +72,26 @@ describe('BrowserElpxImporter runtime policy', () => {
         ydoc.destroy();
     });
 
+    it.each([
+        ['over the node limit', '<ode><a/><a/></ode>', 'ZipLimitError'],
+        ['that cannot be read', '<ode><open></ode>', 'ParseError'],
+    ])('rejects a document %s without running beforeImport', async (_name, xml, name) => {
+        const { strToU8, zipSync } = await import('fflate');
+        const file = makeFile(zipSync({ 'content.xml': strToU8(xml) }));
+        const { manager, ydoc } = makeManager();
+        const importer = createBrowserImporter(manager, null);
+
+        let beforeImportRan = false;
+        const beforeImport = () => {
+            beforeImportRan = true;
+        };
+        const options = { beforeImport, zipLimits: { maxNodes: 3 } };
+        await expect(importer.importFromFile(file, options)).rejects.toMatchObject({ name });
+
+        expect(beforeImportRan).toBe(false);
+        ydoc.destroy();
+    });
+
     it('asks for confirmation for an entry in the controlled range, then imports on accept', async () => {
         const zip = await buildElpx(2 * MiB);
         const { manager, ydoc } = makeManager();

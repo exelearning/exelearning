@@ -32,8 +32,9 @@ const MiB = 1024 * 1024;
 
 /**
  * Decompression safety limits (ZIP-bomb / resource-exhaustion protection).
- * All three caps are enforced against the sizes declared in the ZIP central
- * directory before any entry is inflated.
+ * The first three caps are enforced against the sizes declared in the ZIP
+ * central directory before any entry is inflated, and the last one against the
+ * text of each document before it is parsed.
  */
 export interface ZipDecompressionLimits {
     /** Maximum total uncompressed bytes across all entries. */
@@ -42,6 +43,8 @@ export interface ZipDecompressionLimits {
     maxEntryBytes: number;
     /** Maximum number of entries in the archive. */
     maxEntries: number;
+    /** Maximum number of tags and attributes in a document of the archive. */
+    maxNodes: number;
 }
 
 /**
@@ -53,6 +56,7 @@ export const CONSERVATIVE_ZIP_LIMITS: ZipDecompressionLimits = {
     maxTotalBytes: 500 * MiB, // 500 MiB cumulative
     maxEntryBytes: 200 * MiB, // 200 MiB per entry
     maxEntries: 10000, // entry-count cap
+    maxNodes: 500_000, // the largest real project within the caps above has 235,000
 };
 
 /**
@@ -74,6 +78,7 @@ export const DESKTOP_ZIP_LIMITS: ZipDecompressionLimits = {
     maxTotalBytes: 2048 * MiB, // 2 GiB cumulative
     maxEntryBytes: 1024 * MiB, // 1 GiB per entry
     maxEntries: 10000, // entry-count cap (same as conservative)
+    maxNodes: 3_000_000, // the largest real project within the caps above has 1,110,000
 };
 
 /**
@@ -97,12 +102,12 @@ export function getZipLimitsForRuntime(runtime: ImportRuntime): ZipDecompression
 /**
  * Validate a fully-specified limits object at one boundary. Rejects values that
  * would disable or corrupt the ZIP-bomb protection: non-finite, non-positive,
- * non-integer entry counts, and inconsistent caps (an entry cap larger than the
+ * non-integer counts, and inconsistent caps (an entry cap larger than the
  * total cap can never be reached). Returns the same object when valid so it can
  * be used inline.
  */
 export function validateZipLimits(limits: ZipDecompressionLimits): ZipDecompressionLimits {
-    const { maxTotalBytes, maxEntryBytes, maxEntries } = limits ?? ({} as ZipDecompressionLimits);
+    const { maxTotalBytes, maxEntryBytes, maxEntries, maxNodes } = limits ?? ({} as ZipDecompressionLimits);
 
     const isPositiveFinite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0;
 
@@ -115,6 +120,9 @@ export function validateZipLimits(limits: ZipDecompressionLimits): ZipDecompress
     if (!isPositiveFinite(maxEntries) || !Number.isInteger(maxEntries)) {
         throw new TypeError(`Invalid maxEntries: expected a positive integer, got ${String(maxEntries)}.`);
     }
+    if (!isPositiveFinite(maxNodes) || !Number.isInteger(maxNodes)) {
+        throw new TypeError(`Invalid maxNodes: expected a positive integer, got ${String(maxNodes)}.`);
+    }
     if (maxEntryBytes > maxTotalBytes) {
         throw new RangeError(
             `Invalid limits: maxEntryBytes (${maxEntryBytes}) cannot exceed maxTotalBytes (${maxTotalBytes}).`,
@@ -124,8 +132,95 @@ export function validateZipLimits(limits: ZipDecompressionLimits): ZipDecompress
     return limits;
 }
 
+/**
+ * What the parser takes as space between names, with the line breaks that it normalizes first.
+ * Not `\s`: two of its characters can be part of a name.
+ */
+const SPACE = String.raw`\0-\x20\x80\x85\u2028\u2029`;
+const NAME = `[^${SPACE}<>"'=]+`;
+
+/** A tag, or an attribute with its value, and the text after the tag. Or a quote that starts no value. */
+const HTML_NODE = `(?:<${NAME}|${NAME}(?:[${SPACE}]*=[${SPACE}]*(?:"[^<"]*"|'[^<']*'))?)(?:[${SPACE}]*/?>[^<]*)?|["']`;
+
+/** The same, or a whole comment, instruction, CDATA section, end tag or doctype that only names a file. */
+const XML_NODE = String.raw`(?:<!--[^]*?(?:-->|$)|<\?[^]*?(?:\?>|$)|<!\[CDATA\[[^]*?(?:\]\]>|$)|</[^>]*>?|<!DOCTYPE[^<>"']*(?:"[^<>"]*"\s*){0,2}>)[^<]*|${HTML_NODE}`;
+
+/** Elements that count more the longer a page is, because the parser looks for their end in all the rest. */
+const RAW_TEXT = /^<(?:script|style|textarea|title)\b/i;
+
+/** A page, a block or an activity, which count more because a project keeps much more for each than for a tag. */
+const PART = /^<ode(?:NavStructure|PagStructure|Component)\b/;
+export const PART_WEIGHT = 25;
+
+/**
+ * Whether the parser would build more than `limit` nodes from a text. It may count too many but
+ * never too few, also when the text is not well formed: after a quote that starts no value, or in
+ * any other doctype, it is no longer known what is inside a value or a comment, so every word
+ * counts. Ten entities count as one node.
+ */
+export function exceedsNodeLimit(text: string, mimeType: 'text/xml' | 'text/html', limit: number): boolean {
+    const html = mimeType === 'text/html';
+    let nodes = new RegExp(html ? HTML_NODE : XML_NODE, 'g');
+    let match: RegExpExecArray | null;
+    let entities = 0;
+    for (let at = text.indexOf('&'); at >= 0; at = text.indexOf('&', at + 1)) entities++;
+    let count = Math.floor(entities / 10);
+    while (count <= limit && (match = nodes.exec(text))) {
+        count += html && RAW_TEXT.test(match[0]) ? 1 + Math.floor(text.length / 30_000) : 1;
+        if (PART.test(match[0])) count += PART_WEIGHT - 1;
+        if (match[0] === '"' || match[0] === "'" || (!html && match[0] === '<!DOCTYPE')) {
+            const { lastIndex } = nodes;
+            nodes = new RegExp(`<?${NAME}`, 'g');
+            nodes.lastIndex = lastIndex;
+        }
+    }
+    return count > limit;
+}
+
+/** Real documents have up to three namespaces inside each other, and five tags that cannot be read. */
+const MAX_SLOW_MARKUP = 100;
+
+/** Problems of a document that are reported. A project can have millions of them, and each is a line in the log. */
+const MAX_REPORTS = 100;
+
+/**
+ * Make an `@xmldom/xmldom` parser refuse two things that take it longer the more there are of them:
+ * namespaces declared inside each other, because it goes through all of them for every name, and
+ * tags that it cannot read, because it goes back and reads them as text. This is done in the object
+ * that builds its tree because only the parser knows what is a tag in a page.
+ */
+export function limitParser<T>(parser: T): T {
+    interface TreeBuilder {
+        reportError(level: string, message: string): void;
+        fatalError(message: string): never;
+    }
+    const target = parser as { domHandler: new (...args: unknown[]) => TreeBuilder };
+    target.domHandler = class extends target.domHandler {
+        private namespaces = 0;
+        private unread = 0;
+        private reports = 0;
+
+        startPrefixMapping(): void {
+            if (++this.namespaces > MAX_SLOW_MARKUP) this.fatalError('Too many nested namespaces');
+        }
+
+        endPrefixMapping(): void {
+            this.namespaces--;
+        }
+
+        reportError(level: string, message: string): void {
+            // A `<` here is a tag in a value without quotes, which is read again if the outer tag fails
+            if (/<|^element parse error/.test(message) && ++this.unread > MAX_SLOW_MARKUP) {
+                this.fatalError('Too many tags that cannot be read');
+            }
+            if (++this.reports <= MAX_REPORTS || level === 'fatalError') super.reportError(level, message);
+        }
+    };
+    return parser;
+}
+
 /** The kind of decompression cap a {@link ZipLimitError} refers to. */
-export type ZipLimitKind = 'entry-size' | 'total-size' | 'entry-count';
+export type ZipLimitKind = 'entry-size' | 'total-size' | 'entry-count' | 'node-count';
 
 /**
  * Structured description of a limit violation so UI code can render an
@@ -180,6 +275,26 @@ export function entryCountError(label: string, actual: number, limit: number): Z
         actualValue: actual,
         limitValue: limit,
     });
+}
+
+/** Build the canonical node-count {@link ZipLimitError}. */
+export function nodeCountError(label: string, limit: number): ZipLimitError {
+    return new ZipLimitError(`${label} exceeds the maximum allowed number of tags and attributes (${limit}).`, {
+        kind: 'node-count',
+        archiveLabel: label,
+        actualValue: limit + 1,
+        limitValue: limit,
+    });
+}
+
+/** Throw the canonical node-count error when a text {@link exceedsNodeLimit}. */
+export function assertWithinNodeLimit(
+    label: string,
+    text: string,
+    mimeType: 'text/xml' | 'text/html',
+    limit: number = DEFAULT_ZIP_LIMITS.maxNodes,
+): void {
+    if (exceedsNodeLimit(text, mimeType, limit)) throw nodeCountError(label, limit);
 }
 
 /** A single archive entry's declared metadata (name + uncompressed size). */

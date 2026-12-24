@@ -4,6 +4,7 @@
 
 import { describe, it, expect, beforeEach } from 'bun:test';
 import { DOMParser as XmldomDOMParser } from '@xmldom/xmldom';
+import { DEFAULT_ZIP_LIMITS } from '../../import/importPolicy';
 import { Epub3Exporter } from './Epub3Exporter';
 import { zipSync, unzipSync, strToU8 } from 'fflate';
 import type {
@@ -1346,6 +1347,29 @@ describe('htmlToXhtml conversion (H11 corruption fixes)', () => {
         resources = new MockResourceProvider();
         assets = new MockAssetProvider();
         zip = new MockZipProvider();
+    });
+
+    it('refuses a page over the node limit', async () => {
+        const result = await buildExporter('<br>'.repeat(DEFAULT_ZIP_LIMITS.maxNodes)).export();
+
+        expect(result.success).toBe(false);
+        expect(result.error).toBe('EPUB page exceeds the maximum allowed number of tags and attributes (500000).');
+    });
+
+    it('writes as text the signs that are not a tag, without the parser', async () => {
+        const script = '<script>if (1 < 2) go();</script>';
+        const result = await buildExporter(`${script}<p>${'a < b <3 <br>'.repeat(60)}</p>`).export();
+
+        expect(result.success).toBe(true);
+        expect(zip.files.get('EPUB/index.xhtml')).toContain('a &lt; b &lt;3 <br /></p>');
+        expect(zip.files.get('EPUB/index.xhtml')).toContain(script);
+    });
+
+    it('converts without the parser a page with too many nested namespaces', async () => {
+        const result = await buildExporter(`${'<a xmlns:n="u">'.repeat(300)}<br>${'</a>'.repeat(300)}`).export();
+
+        expect(result.success).toBe(true);
+        expect(zip.files.get('EPUB/index.xhtml')).toContain('<br />');
     });
 
     it('(a) leaves external .html links unchanged', async () => {

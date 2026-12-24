@@ -110,6 +110,10 @@ export interface ElpxImportOptions {
     parentId?: string | null;
     /** Progress callback */
     onProgress?: (progress: ImportProgress) => void;
+    /** Hook run once the document has been read but before any mutation (e.g.
+     * clearing the previous project's assets). Never runs on rejection or
+     * cancellation, guaranteeing the current project is left unchanged. */
+    beforeImport?: () => Promise<void> | void;
     /** Clear IndexedDB before import (for testing) */
     clearIndexedDB?: boolean;
 }

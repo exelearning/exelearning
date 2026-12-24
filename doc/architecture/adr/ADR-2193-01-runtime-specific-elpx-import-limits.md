@@ -105,12 +105,13 @@ We will introduce a shared `importPolicy` module
 (`src/shared/import/importPolicy.ts`) that is the single source of truth for:
 
 - `CONSERVATIVE_ZIP_LIMITS` (= `DEFAULT_ZIP_LIMITS`): 200 MiB/entry, 500 MiB
-  total, 10 000 entries — applied to hosted web, server, CLI, static PWA and
-  embedded imports (unchanged).
-- `DESKTOP_ZIP_LIMITS`: **1 GiB/entry, 2 GiB total, 10 000 entries** — applied
-  only to the Electron desktop runtime. These bound the synchronous in-memory
-  extraction; they are not a claim that it is safe for arbitrarily large
-  archives.
+  total, 10 000 entries, 500 000 tags and attributes in a document — applied to
+  hosted web, server, CLI, static PWA and embedded imports. A page, block or
+  activity counts as 25 tags.
+- `DESKTOP_ZIP_LIMITS`: **1 GiB/entry, 2 GiB total, 10 000 entries, 3 000 000
+  tags and attributes in a document** — applied only to the Electron desktop
+  runtime. These bound the synchronous in-memory extraction; they are not a
+  claim that it is safe for arbitrarily large archives.
 - `DESKTOP_CONFIRM_ENTRY_BYTES` (= the conservative per-entry cap, 200 MiB): the
   threshold above which the desktop app asks the user to confirm a large import.
 

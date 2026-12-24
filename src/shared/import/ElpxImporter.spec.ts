@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, rmSync } from 'fs';
 
 import { ElpxImporter, ZipLimitError, DEFAULT_ZIP_LIMITS, inspectZipArchive } from './ElpxImporter';
 import { FileSystemAssetHandler } from './FileSystemAssetHandler';
-import type { Logger } from './interfaces';
+import type { ElpxImportOptions, Logger } from './interfaces';
 import { YjsDocumentAdapter } from '../export/adapters/YjsDocumentAdapter';
 import { generateOdeXml } from '../export/generators/OdeXmlGenerator';
 
@@ -1050,6 +1050,102 @@ describe('ElpxImporter', () => {
             expect(result.pages).toBeGreaterThan(0);
 
             ydoc.destroy();
+        });
+    });
+
+    describe('document node limit', () => {
+        const encode = (text: string) => new TextEncoder().encode(text);
+
+        const importBuffer = async (
+            importer: ElpxImporter,
+            files: Record<string, Uint8Array>,
+            options: ElpxImportOptions,
+        ) => importer.importFromBuffer((await import('fflate')).zipSync(files), options);
+        const importContents = async (
+            importer: ElpxImporter,
+            files: Record<string, Uint8Array>,
+            options: ElpxImportOptions,
+        ) => importer.importFromZipContents(files, options);
+
+        /** An importer over an open project, and what its metadata holds each time that beforeImport runs. */
+        const openProject = (maxNodes = 1000) => {
+            const ydoc = new Y.Doc();
+            const metadata = ydoc.getMap('metadata');
+            metadata.set('title', 'Open project');
+            const seen: unknown[] = [];
+            const beforeImport = async () => {
+                await new Promise(resolve => setTimeout(resolve));
+                seen.push(metadata.toJSON());
+            };
+            const importer = new ElpxImporter(ydoc, null, silentLogger, { maxNodes });
+            return { importer, metadata, seen, options: { beforeImport } };
+        };
+
+        const current = buildSingleComponentPackage('text', '', '');
+        const legacy = '<dictionary><string role="key" value="_title"/>\\x3cnone/></dictionary>';
+
+        it.each([
+            ['importFromBuffer', 'a document', importBuffer, 'content.xml', '<ode><a b="c"/></ode>', 4],
+            ['importFromZipContents', 'a document', importContents, 'content.xml', '<ode><a b="c"/></ode>', 4],
+            ['importFromBuffer', 'what decoding adds to an old one', importBuffer, 'contentv3.xml', legacy, 6],
+            ['importFromZipContents', 'what decoding adds to an old one', importContents, 'contentv3.xml', legacy, 6],
+        ])('%s counts %s and leaves the project as it was', async (_name, _what, run, file, xml, nodes) => {
+            const { importer, metadata, seen, options } = openProject(nodes - 1);
+
+            await expect(run(importer, { [file]: encode(xml) }, options)).rejects.toMatchObject({
+                name: 'ZipLimitError',
+                message: `Project content exceeds the maximum allowed number of tags and attributes (${nodes - 1}).`,
+                details: { kind: 'node-count', limitValue: nodes - 1 },
+            });
+            expect(seen).toEqual([]);
+            expect(metadata.toJSON()).toEqual({ title: 'Open project' });
+
+            await run(openProject(nodes).importer, { [file]: encode(xml) }, {});
+        });
+
+        it.each([
+            ['importFromBuffer', 'content.xml', importBuffer, current],
+            ['importFromBuffer', 'contentv3.xml', importBuffer, encode(legacy)],
+            ['importFromZipContents', 'content.xml', importContents, current],
+            ['importFromZipContents', 'contentv3.xml', importContents, encode(legacy)],
+        ])('%s runs beforeImport after reading %s and before changing the project', async (_name, file, run, xml) => {
+            const { importer, metadata, seen, options } = openProject();
+
+            await run(importer, { [file]: xml }, options);
+
+            expect(seen).toEqual([{ title: 'Open project' }]);
+            expect(metadata.get('title')).not.toBe('Open project');
+        });
+
+        const nested = '<a xmlns:n="u">'.repeat(300) + '</a>'.repeat(300);
+        const legacyNested = `<dictionary>${nested.replace(/</g, '\\x3c')}</dictionary>`;
+
+        it.each([
+            ['importFromBuffer', 'content.xml', importBuffer, nested],
+            ['importFromBuffer', 'contentv3.xml', importBuffer, legacyNested],
+            ['importFromZipContents', 'content.xml', importContents, nested],
+            ['importFromZipContents', 'contentv3.xml', importContents, legacyNested],
+        ])('%s limits the parser of %s', async (_name, file, run, xml) => {
+            const { importer, seen, options } = openProject(2000);
+
+            await expect(run(importer, { [file]: encode(xml) }, options)).rejects.toThrow('Too many nested namespaces');
+            expect(seen).toEqual([]);
+        });
+
+        it('does not read the items of a scrambled list that the parser refuses', () => {
+            const { importer } = openProject(2000);
+            const html = `<div class="exe-sortableList"><ul><li>One</li></ul>${nested}</div>`;
+
+            expect((importer as any).extractScrambledListProperties(html)).toBeNull();
+        });
+
+        it('does not read the items of a scrambled list over the limit', () => {
+            const html = '<div class="exe-sortableList"><ul><li>One</li></ul></div>';
+            const properties = (maxNodes: number) =>
+                (openProject(maxNodes).importer as any).extractScrambledListProperties(html);
+
+            expect(properties(7)).toMatchObject({ options: ['One'] });
+            expect(properties(6)).toBeNull();
         });
     });
 

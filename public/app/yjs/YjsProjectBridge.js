@@ -3778,6 +3778,12 @@ class YjsProjectBridge {
    */
   _showImportTooLargeError(details) {
     const modals = typeof window !== 'undefined' ? window.eXeLearning?.app?.modals : null;
+    // This limit is on the project's own document: there is no file to review or remove
+    if (details.kind === 'node-count') {
+      const body = `<p>${_('The project was not imported.')}</p>`;
+      modals?.alert?.show?.({ title: _('File too large to open'), body, contentId: 'error' });
+      return;
+    }
     const actualText = this._formatImportBytes(details.actualValue);
     const limitText = this._formatImportBytes(details.limitValue);
 
