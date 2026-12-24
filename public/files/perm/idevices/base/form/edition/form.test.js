@@ -1017,6 +1017,18 @@ describe('form iDevice edition', () => {
           expect(root.querySelectorAll('.form-option-details')).toHaveLength(2);
         });
 
+        it('still gives a feedback field once every original option is gone', () => {
+          const root = openQuestion([[true, 'Red', 'Yes'], [false, 'Blue', 'No']]);
+          for (let i = 0; i < 3; i++) root.querySelector('#remove_option_1').click();
+          expect(root.querySelectorAll('input[id^=option_]')).toHaveLength(0);
+
+          root.querySelector('#formPreview_buttonAddOption').click();
+          root.querySelector('#formPreview_buttonAddOption').click();
+
+          expect(root.querySelectorAll('input[id^=option_]')).toHaveLength(2);
+          expect([...root.querySelectorAll('[name="optionFeedback"]')].map(field => field.value)).toEqual(['', '']);
+        });
+
         it('adds no feedback field to a question without per-option feedback', () => {
           const root = openQuestion([[true, 'Red'], [false, 'Blue']]);
 

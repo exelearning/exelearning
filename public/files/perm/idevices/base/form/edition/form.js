@@ -1444,7 +1444,7 @@ var $exeDevice = {
                 this.insertAdjacentHTML('beforebegin', newOptionHTML);
                 // A question whose options carry their own feedback gives the
                 // new option an empty one to fill in.
-                if (ideviceBody.querySelector('[name="optionFeedback"]')) {
+                if (this.dataset.optionFeedback) {
                     this.previousElementSibling.after(
                         $exeDevice.createOptionDetails(undefined, '')
                     );
@@ -2828,6 +2828,11 @@ var $exeDevice = {
         }
 
         const hasFeedback = questionData.answers.some(answer => answer[2]);
+        // Marked on the button, not read from the fields, so it outlives the
+        // removal of every original option.
+        if (hasFeedback && buttonAddOption) {
+            buttonAddOption.dataset.optionFeedback = 'true';
+        }
         questionData.answers.forEach((answer, index) => {
             const [isCorrect, text, feedback, images] = answer;
 
