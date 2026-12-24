@@ -215,6 +215,42 @@ test.describe('Legacy ELP Import - eXe 2.9 FPD iDevices (issue #2930)', () => {
         );
     });
 
+    test('gives no credit for a question imported without options', async ({
+        authenticatedPage: page,
+        createProject,
+    }, info) => {
+        const input = info.outputPath('no-options.elp');
+        const files = unzipSync(await readFile(FPD_ALL_ELP_FIXTURE));
+        const xml = await page.evaluate(source => {
+            const doc = new DOMParser().parseFromString(source, 'application/xml');
+            const options = doc.querySelector('instance[class="exe.engine.field.QuizOptionField"]')?.parentElement;
+            if (options?.tagName !== 'list') throw new Error('Missing quiz options in the FPD fixture');
+            options.replaceChildren();
+            return new XMLSerializer().serializeToString(doc);
+        }, strFromU8(files['contentv3.xml']));
+        files['contentv3.xml'] = strToU8(xml);
+        await writeFile(input, zipSync(files));
+
+        await gotoWorkarea(page, await createProject(page, 'FPD empty options'));
+        await waitForAppReady(page);
+        await openElpFile(page, input, 6);
+        await openPage(page, 'Elección y selección múltiple');
+        const form = page.locator('#node-content .idevice_node.form').first();
+        const questions = form.locator('.FormView_selection');
+        const check = form.locator('[id^="form-button-check-"]');
+        const score = form.locator('[id^="form-score-"]');
+        await expect(questions).toHaveCount(2);
+        await expect(questions.first().locator('input[type="radio"]')).toHaveCount(0);
+        await check.click();
+        await expect(questions.first().locator('.form-feedback-wrong')).toBeVisible();
+        await expect(score).toContainText('0/2');
+
+        await form.locator('[id^="form-button-reset-"]').click();
+        await questions.nth(1).locator('input[type="radio"]').first().check();
+        await check.click();
+        await expect(score).toContainText('1/2');
+    });
+
     test('keeps the hints, feedback and marking options eXe 2.9 gave the learner', async ({
         authenticatedPage,
         createProject,

@@ -129,6 +129,13 @@ describe('form iDevice export', () => {
       expect(document.querySelectorAll('.form-feedback-message')).toHaveLength(1);
     });
 
+    it.each(['single', 'multiple'])('counts a %s selection question with no options as wrong', (selectionType) => {
+      const data = render({ activityType: 'selection', selectionType, baseText: 'Question', answers: [] });
+      $form.checkAllQuestions(data);
+      expect(data).toMatchObject({ rightQuestions: 0, wrongQuestions: 1, totalQuestions: 1 });
+      expect(document.querySelector('.form-feedback-wrong')).not.toBeNull();
+    });
+
     it('never scores a single-choice question saved with no right answer', () => {
       const data = render({
         activityType: 'selection', selectionType: 'single', baseText: 'Question',

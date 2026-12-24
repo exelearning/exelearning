@@ -1777,12 +1777,14 @@ var $form = {
         const results = answersValues.map((value, index) =>
             answerElement.includes(index.toString()) ? value : !value
         );
-        // A single-choice question saved with no right option, as an old
-        // package may hold, cannot be answered right: a blank answer must
-        // not score. A multiple-choice one may ask for no box ticked.
+        // A question with no options, or a single-choice one saved with no
+        // right option, as an old package may hold, cannot be answered right:
+        // a blank answer must not score. A multiple-choice question with
+        // options may ask for no box ticked.
         const unanswerable =
-            rightAnswers.trim() === '' &&
-            $question.find(`input[name="${questionId}_SelectionQuestion"][type="radio"]`).length > 0;
+            answersValues.length === 0 ||
+            (rightAnswers.trim() === '' &&
+                $question.find(`input[name="${questionId}_SelectionQuestion"][type="radio"]`).length > 0);
         const isCorrect = !unanswerable && results.every((result) => result);
         if (isCorrect) {
             data.rightQuestions++;
