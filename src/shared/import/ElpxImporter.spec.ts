@@ -591,6 +591,249 @@ describe('ElpxImporter', () => {
         });
     });
 
+    describe('eXe 2.9 package with FPD iDevices (issue #2930)', () => {
+        type ImportedBlock = { name: unknown; type: unknown; props: Record<string, unknown> };
+
+        /** Imports the example attached to the issue and lists the blocks of each page. */
+        const importFpdExample = async () => {
+            const elpBuffer = await fs.readFile(path.join(process.cwd(), 'test/fixtures/old_elp_fpd_idevices.elp'));
+            const ydoc = new Y.Doc();
+            await new ElpxImporter(ydoc, null, silentLogger).importFromBuffer(new Uint8Array(elpBuffer));
+
+            const pages = (ydoc.getArray('navigation').toArray() as Y.Map<unknown>[]).map(page => ({
+                name: page.get('pageName'),
+                blocks: (page.get('blocks') as Y.Array<Y.Map<unknown>>).toArray().map((block): ImportedBlock => {
+                    const component = (block.get('components') as Y.Array<Y.Map<unknown>>).get(0);
+                    const json = component.get('jsonProperties') as string | undefined;
+                    return {
+                        name: block.get('blockName'),
+                        type: component.get('type'),
+                        props: JSON.parse(json || '{}'),
+                    };
+                }),
+            }));
+            ydoc.destroy();
+            return pages;
+        };
+
+        type Question = { baseText?: string; selectionType?: string; activityType?: string; answers: unknown[] };
+        const questionsOf = (block: ImportedBlock) => block.props.questionsData as Question[];
+        const correctAnswers = (question: Question) => (question.answers as [boolean, string][]).map(a => a[0]);
+
+        it('names the blocks as eXe 2.9 titled them', async () => {
+            const [home, others] = await importFpdExample();
+
+            expect(home.name).toBe('Inicio');
+            expect(home.blocks.map(b => b.name)).toEqual([
+                'Caso práctico',
+                '',
+                '',
+                'Para saber más',
+                'Autoevaluación',
+                'Debes conocer',
+            ]);
+            expect(others.blocks.map(b => b.name)).toEqual([
+                'Autoevaluación Elección múltiple',
+                'Autoevaluación Espacios en Blanco',
+                'Autoevaluación Selección Múltiple',
+                'Autoevaluación Verdadero/Falso',
+                'Caso práctico',
+                'Citas Para Pensar',
+                'Debes conocer',
+                '',
+                'Ejercicio Resuelto',
+                'Para saber más',
+                'Recomendación',
+                'Reflexiona',
+            ]);
+        });
+
+        it('keeps every question and answer of the multi-choice activities', async () => {
+            const [home, others] = await importFpdExample();
+
+            const selfAssessment = home.blocks[4];
+            expect(selfAssessment.type).toBe('form');
+            const questions = questionsOf(selfAssessment);
+            expect(questions).toHaveLength(2);
+            expect(questions[1].baseText).toContain('hablamos de:');
+            for (const question of questions) {
+                expect(question.selectionType).toBe('single');
+                expect(correctAnswers(question)).toEqual([false, false, true, false]);
+            }
+
+            const [multiChoice] = questionsOf(others.blocks[0]);
+            expect(multiChoice.selectionType).toBe('single');
+            expect(correctAnswers(multiChoice)).toEqual([true, false, false]);
+        });
+
+        it('keeps the cloze, multi-select and true/false questions', async () => {
+            const [, others] = await importFpdExample();
+            const [cloze, multiSelect, trueFalse] = others.blocks.slice(1, 4);
+
+            expect(cloze.type).toBe('form');
+            const [gaps] = questionsOf(cloze);
+            expect(gaps.activityType).toBe('fill');
+            expect(gaps.answers).toEqual(['consectetur', 'exercitation', 'Duis', 'fugiat', 'cupidatat']);
+
+            expect(multiSelect.type).toBe('form');
+            const [selection] = questionsOf(multiSelect);
+            expect(selection.selectionType).toBe('multiple');
+            expect(correctAnswers(selection)).toEqual([false, true, false, true]);
+
+            // The statement is empty in the package, but its answer and feedback are not.
+            expect(trueFalse.type).toBe('trueorfalse');
+            const statements = trueFalse.props.questionsGame as {
+                question: string;
+                solution: number;
+                feedback: string;
+            }[];
+            expect(statements).toHaveLength(1);
+            expect(statements[0].solution).toBe(0);
+            expect(statements[0].feedback).toContain('Lorem ipsum');
+        });
+    });
+
+    describe('eXe 2.9 package with every FPD iDevice (issue #2930)', () => {
+        // Built for the issue and saved again by eXe 2.9: the 17 FPD classes with
+        // every field filled in and tagged "[iDevice · field]", three images, a
+        // true/false statement left empty, the options of both cloze activities and
+        // two custom titles.
+        const FIXTURE = 'test/fixtures/old_elp_fpd_all_idevices.elp';
+
+        type ImportedBlock = {
+            page: unknown;
+            name: unknown;
+            type: unknown;
+            icon: unknown;
+            text: string;
+            props: Record<string, any>;
+        };
+
+        const importAllFpd = async () => {
+            const buffer = new Uint8Array(await fs.readFile(path.join(process.cwd(), FIXTURE)));
+            const ydoc = new Y.Doc();
+            await new ElpxImporter(ydoc, new FileSystemAssetHandler(testDir), silentLogger).importFromBuffer(buffer);
+
+            const blocks = (ydoc.getArray('navigation').toArray() as Y.Map<unknown>[]).flatMap(page =>
+                (page.get('blocks') as Y.Array<Y.Map<unknown>>).toArray().map((block): ImportedBlock => {
+                    const component = (block.get('components') as Y.Array<Y.Map<unknown>>).get(0);
+                    const json = (component.get('jsonProperties') as string | undefined) || '{}';
+                    return {
+                        page: page.get('pageName'),
+                        name: block.get('blockName'),
+                        type: component.get('type'),
+                        icon: block.get('iconName'),
+                        text: `${component.get('htmlView') || ''}${json}`,
+                        props: JSON.parse(json),
+                    };
+                }),
+            );
+            ydoc.destroy();
+            return { buffer, blocks };
+        };
+
+        it('titles and types every block as eXe 2.9 showed it, without the icons no style had', async () => {
+            const { blocks } = await importAllFpd();
+
+            expect(blocks.map(b => [b.page, b.name, b.type])).toEqual([
+                ['Todos los iDevices FPD', '', 'text'],
+                ['Todos los iDevices FPD', '', 'text'],
+                ['Textos', 'Caso práctico', 'text'],
+                ['Textos', 'Citas Para Pensar', 'text'],
+                ['Textos', 'Debes conocer', 'text'],
+                ['Textos', 'Para saber más', 'text'],
+                ['Textos', 'Recomendación', 'text'],
+                ['Textos', 'Orientaciones para el alumnado', 'text'],
+                ['Textos', 'Orientaciones para la tutoría', 'text'],
+                ['Reflexión y ejercicio resuelto', 'Reflexiona', 'text'],
+                ['Reflexión y ejercicio resuelto', 'Reflexiona', 'text'],
+                ['Reflexión y ejercicio resuelto', 'Ejercicio Resuelto', 'casestudy'],
+                ['Elección y selección múltiple', 'Autoevaluación', 'form'],
+                ['Elección y selección múltiple', 'Autoevaluación', 'form'],
+                ['Verdadero o falso y espacios en blanco', 'Autoevaluación', 'trueorfalse'],
+                ['Verdadero o falso y espacios en blanco', 'Autoevaluación', 'form'],
+                ['Verdadero o falso y espacios en blanco', 'Autoevaluación', 'form'],
+                ['Títulos personalizados', 'Lo que debes conocer sobre el reciclaje', 'text'],
+                ['Títulos personalizados', 'Comprueba lo aprendido', 'form'],
+            ]);
+            expect(new Set(blocks.map(b => b.icon))).toEqual(new Set(['']));
+        });
+
+        it('keeps every field the author filled in, images included', async () => {
+            const { buffer, blocks } = await importAllFpd();
+
+            const fflate = await import('fflate');
+            const source = fflate.strFromU8(fflate.unzipSync(buffer)['contentv3.xml']);
+            const decode = (s: string) =>
+                s
+                    .replace(/&lt;/g, '<')
+                    .replace(/&gt;/g, '>')
+                    .replace(/&quot;/g, '"')
+                    .replace(/&amp;/g, '&');
+            const tags = new Set([...decode(decode(source)).matchAll(/\[[^[\]<>]+ · [^[\]<>]+\]/g)].map(m => m[0]));
+            const imported = blocks.map(b => b.text).join('');
+
+            expect(tags.size).toBe(53);
+            expect([...tags].filter(tag => !imported.includes(tag))).toEqual([]);
+
+            const imageOf = (name: string) => blocks.find(b => b.text.includes(`asset://${name}`))?.name;
+            expect(imageOf('fpd-debes-conocer-roja.png')).toBe('Debes conocer');
+            expect(imageOf('fpd-ejercicio-resuelto-verde.png')).toBe('Ejercicio Resuelto');
+            expect(imageOf('fpd-eleccion-multiple-azul.png')).toBe('Autoevaluación');
+        });
+
+        it('keeps the answers, hints, feedback and marking options of the assessment activities', async () => {
+            const { blocks } = await importAllFpd();
+            const [singleChoice, multipleChoice, trueFalse, cloze, clozeLang] = blocks.slice(12, 17);
+            const correct = (question: { answers: [boolean, string][] }) =>
+                question.answers.map(([isCorrect]) => isCorrect);
+
+            const [choice1, choice2] = singleChoice.props.questionsData;
+            expect(correct(choice1)).toEqual([false, false, true, false]);
+            expect(correct(choice2)).toEqual([true, false, false]);
+            expect(choice1.suggestion).toContain('[Elección múltiple · Pista 1]');
+            expect(choice1.answers[2][2]).toContain('[P1 · Retroalimentación 3]');
+            expect(choice1.answers[0][2]).toContain('[P1 · Retroalimentación 1]');
+            expect(choice1.feedbackWrong).toBeUndefined();
+            expect(choice2.answers[0][2]).toContain('asset://fpd-eleccion-multiple-azul.png');
+            for (const block of [singleChoice, multipleChoice, cloze, clozeLang]) {
+                expect(block.props.msgs).toMatchObject({
+                    msgCheck: 'Comprobar',
+                    msgReset: 'Reiniciar',
+                    msgShowAnswers: 'Mostrar respuestas',
+                });
+            }
+
+            const [selection1, selection2] = multipleChoice.props.questionsData;
+            expect(correct(selection1)).toEqual([false, true, false, true]);
+            expect(correct(selection2)).toEqual([true, false, true]);
+            expect(selection1.selectionType).toBe('multiple');
+            expect(selection1.feedbackRight).toContain('[Selección múltiple · Retroalimentación 1]');
+            expect(selection1.feedbackWrong).toBe(selection1.feedbackRight);
+
+            const statements = trueFalse.props.questionsGame;
+            expect(statements.map((s: { solution: number }) => s.solution)).toEqual([1, 0, 1]);
+            expect(statements[2]).toMatchObject({ question: '', legacyEmptyStatement: true });
+            expect(statements[2].suggestion).toContain('[V/F · Pista 3]');
+            expect(statements[2].feedback).toContain('[V/F · Retroalimentación 3]');
+
+            const [gaps] = cloze.props.questionsData;
+            expect(gaps).toMatchObject({
+                answers: ['energía', 'Sol', 'efecto invernadero', 'azul'],
+                capitalization: true,
+                strict: true,
+                legacyCloze: { instantMarking: false, showScore: true },
+            });
+            expect(gaps.feedbackRight).toContain('Las palabras eran');
+            expect(cloze.props).not.toHaveProperty('eXeIdeviceTextAfter');
+
+            const [langGaps] = clozeLang.props.questionsData;
+            expect(langGaps).toMatchObject({ answers: ['is', 'live', 'have'], capitalization: false, strict: false });
+            expect(langGaps.legacyCloze).toEqual({ instantMarking: true, showScore: true });
+            expect(langGaps.feedbackWrong).toContain('The words were');
+        });
+    });
+
     describe('damaged jsonProperties preservation (#2190)', () => {
         // The verbatim payload persisted inside test/fixtures/damaged-trueorfalse-json.elpx:
         // the #2177 corruption shape, where lost escape backslashes leave raw quotes

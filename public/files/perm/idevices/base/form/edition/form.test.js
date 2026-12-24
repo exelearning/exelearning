@@ -777,6 +777,131 @@ describe('form iDevice edition', () => {
       });
     });
 
+    describe('behaviourButtonAddSelectionQuestion', () => {
+      it('lets the first option of a new question be removed before saving it', () => {
+        document.body.innerHTML = `
+          <div id="body">
+            <div><span id="menuToggle"></span><div><button id="addSelection"></button></div></div>
+            <ul id="formPreview"></ul>
+            <p id="msgNoQuestions"></p>
+          </div>`;
+        $exeDevice.ideviceBody = document.getElementById('body');
+        $exeDevice.disableArrowUpDown = vi.fn();
+        $exeDevice.behaviourButtonAddSelectionQuestion('addSelection', 'beforeend');
+        document.getElementById('addSelection').click();
+        const body = $exeDevice.ideviceBody;
+        body.querySelector('#formPreview_buttonAddOption').click();
+        const texts = body.querySelectorAll('textarea.small-textarea');
+        texts[0].value = 'First';
+        texts[1].value = 'Second';
+
+        body.querySelector('#remove_option_1').click();
+
+        expect(body.querySelectorAll('input[id^=option_]')).toHaveLength(1);
+        expect(body.querySelector('#option_1').nextElementSibling.textContent.trim()).toBe('Option 1');
+        expect([...body.querySelectorAll('textarea.small-textarea')].map(t => t.value)).toEqual(['Second']);
+      });
+    });
+
+    describe('a single-choice question without a right answer', () => {
+      // A new question whose only option marked right has been removed.
+      function openQuestionWithoutRightAnswer() {
+        document.body.innerHTML = `
+          <div id="body">
+            <div><span id="menuToggle"></span><div><button id="addSelection"></button></div></div>
+            <ul id="formPreview"></ul>
+            <p id="msgNoQuestions"></p>
+          </div>`;
+        $exeDevice.ideviceBody = document.getElementById('body');
+        $exeDevice.formPreviewId = 'formPreview';
+        $exeDevice.questionsForm = [];
+        $exeDevice.dataIdQuestionBeforeEdit = '';
+        $exeDevice.disableArrowUpDown = vi.fn();
+        vi.spyOn($exeDevice, 'getEditorTinyMCEValue').mockReturnValue('Which one is a planet?');
+        vi.spyOn(eXe.app, 'alert').mockImplementation(() => {});
+        $exeDevice.behaviourButtonAddSelectionQuestion('addSelection', 'beforeend');
+        const body = $exeDevice.ideviceBody;
+        body.querySelector('#addSelection').click();
+        body.querySelector('#formPreview_buttonAddOption').click();
+        body.querySelectorAll('textarea.small-textarea')[1].value = 'Mars';
+        body.querySelector('#remove_option_1').click();
+        return body;
+      }
+
+      it('is not saved, and the author is told why', () => {
+        const body = openQuestionWithoutRightAnswer();
+
+        body.querySelector('#saveQuestion').click();
+
+        expect(eXe.app.alert).toHaveBeenCalledWith('Please choose the right answer.');
+        expect($exeDevice.questionsForm).toEqual([]);
+        expect(body.querySelector('#formPreviewTextareaContainer')).not.toBeNull();
+      });
+
+      it('stays open instead of another question, and stops the iDevice from saving', () => {
+        const body = openQuestionWithoutRightAnswer();
+
+        body.querySelector('#addSelection').click();
+        expect(body.querySelectorAll('#formPreviewTextareaContainer')).toHaveLength(1);
+        expect($exeDevice.save()).toBe(false);
+        expect(eXe.app.alert).toHaveBeenCalledTimes(2);
+        expect($exeDevice.questionsForm).toEqual([]);
+      });
+
+      it('is saved once an option is marked right', () => {
+        const body = openQuestionWithoutRightAnswer();
+
+        body.querySelector('#option_1').checked = true;
+
+        expect($exeDevice.saveInEditionQuestion()).toBe(true);
+        expect(eXe.app.alert).not.toHaveBeenCalled();
+        expect($exeDevice.questionsForm).toHaveLength(1);
+        expect($exeDevice.questionsForm[0].answers).toEqual([[true, 'Mars']]);
+        expect(body.querySelector('#formPreviewTextareaContainer')).toBeNull();
+      });
+
+      it('is allowed in a multiple-choice question, where a blank answer can be the right one', () => {
+        const body = openQuestionWithoutRightAnswer();
+
+        body.querySelector('#buttonRadioCheckboxToggle').setAttribute('selection-type', 'multiple');
+
+        expect($exeDevice.missingRightAnswer()).toBe(false);
+      });
+
+      it.each([
+        ['true/false', 'behaviourButtonAddTrueFalseQuestion', 'createTrueFalseQuestion'],
+        ['choice', 'behaviourButtonAddSelectionQuestion', 'createSelectionQuestion'],
+        ['fill', 'behaviourButtonAddFillQuestion', 'createFillQuestion'],
+        ['dropdown', 'behaviourButtonAddDropdownQuestion', 'createDropdownQuestion'],
+      ])('keeps a new %s question from replacing it', (_type, behaviour, create) => {
+        document.body.innerHTML = '<div id="body"><button id="add"></button><ul id="formPreview"></ul></div>';
+        $exeDevice.ideviceBody = document.getElementById('body');
+        vi.spyOn($exeDevice, 'saveInEditionQuestion').mockReturnValue(false);
+        const createQuestion = vi.spyOn($exeDevice, create);
+        $exeDevice[behaviour]('add', 'beforeend');
+
+        document.getElementById('add').click();
+
+        expect(createQuestion).not.toHaveBeenCalled();
+        expect(document.getElementById('formPreview').children).toHaveLength(0);
+      });
+
+      it('keeps another question from being opened for editing', () => {
+        document.body.innerHTML = '<div id="body"><ul id="formPreview"><li activity-type="true-false" data-id="q2"><a class="edit"></a></li></ul></div>';
+        $exeDevice.ideviceBody = document.getElementById('body');
+        $exeDevice.dataIdQuestionBeforeEdit = '';
+        vi.spyOn($exeDevice, 'saveInEditionQuestion').mockReturnValue(false);
+        $exeDevice.behaviourButtonEditQuestionInFormView(document.querySelector('.edit'));
+        const edit = document.querySelector('.edit');
+
+        edit.click();
+
+        expect(edit.classList.contains('editing-in-progress')).toBe(false);
+        expect($exeDevice.dataIdQuestionBeforeEdit).toBe('');
+        expect(document.querySelector('#formPreview li').style.display).toBe('');
+      });
+    });
+
     describe('setDataFromSelectionQuestion', () => {
       function buildSelectionForm() {
         document.body.innerHTML = `
@@ -788,17 +913,7 @@ describe('form iDevice edition', () => {
           </div>
         `;
         const root = document.getElementById('body');
-        // `setDataFromSelectionQuestion` builds one attribute selector without
-        // its closing bracket (`TEXTAREA[id^=formPreview`), which every engine
-        // rejects. That defect is out of scope here — the shim keeps the
-        // selector usable so the teardown behaviour can be observed.
-        $exeDevice.ideviceBody = {
-          querySelector: (selector) =>
-            root.querySelector(
-              selector.includes('[') && !selector.includes(']') ? `${selector}]` : selector
-            ),
-          querySelectorAll: (selector) => root.querySelectorAll(selector),
-        };
+        $exeDevice.ideviceBody = root;
         $exeDevice.formPreviewId = 'formPreview';
         $exeDevice.questionsForm = [
           {
@@ -816,8 +931,7 @@ describe('form iDevice edition', () => {
         const question = buildSelectionForm();
 
         $exeDevice.setDataFromSelectionQuestion(question);
-        vi.advanceTimersByTime(100);
-
+        // A save immediately after opening the editor must already have the data.
         expect(document.querySelector('.small-textarea').value).toBe('Answer A');
       });
 
@@ -826,9 +940,119 @@ describe('form iDevice edition', () => {
 
         $exeDevice.setDataFromSelectionQuestion(question);
         $exeDevice.$lifecycle.destroy();
+        document.querySelector('.small-textarea').value = '';
         vi.advanceTimersByTime(500);
 
         expect(document.querySelector('.small-textarea').value).toBe('');
+      });
+
+      it('keeps images and feedback with the remaining option after removing the first', () => {
+        const q = buildSelectionForm();
+        const images = [{src: 'asset://red.png', alt: 'Red "square"', width: '10', height: '20'}];
+        const original = $exeDevice.questionsForm[0];
+        Object.assign(original, {
+          answers: [[false, 'Not red', 'Try again'], [true, '', 'Yes', images]],
+          suggestion: 'Look', feedbackRight: 'Right', feedbackWrong: 'Wrong',
+        });
+        const root = $exeDevice.ideviceBody;
+        root.innerHTML = `<div id="formPreview"><textarea id="formPreviewQuestion"></textarea>
+          <div id="buttonRadioCheckboxToggle" selection-type="single"></div>
+          <div id="option_1_container"><input id="option_1" type="radio"><label></label><button id="remove_option_1"></button></div>
+          <textarea class="small-textarea"></textarea>
+          <div id="option_2_container"><input id="option_2" type="radio"><label></label><button id="remove_option_2"></button></div>
+          <textarea class="small-textarea"></textarea>
+          <input id="formPreview_buttonAddOption" type="button" />
+          ${$exeDevice.createFeedbackFieldset('formPreview')}</div>`;
+        $exeDevice.dataIdQuestionBeforeEdit = 'q1';
+        vi.spyOn($exeDevice, 'getEditorTinyMCEValue').mockReturnValue('Question?');
+        $exeDevice.behaviourButtonRemoveOption('remove_option_1');
+        $exeDevice.setDataFromSelectionQuestion(q);
+        expect(root.querySelector('.form-option-details img').alt).toBe('Red "square"');
+        root.querySelector('#remove_option_1').click();
+        const field = root.querySelector('[name="optionFeedback"]');
+        expect(field.value).toBe('Yes');
+        field.value = 'Correct';
+        const saved = $exeDevice.createQuestionObject('formPreview', 'selection');
+        expect(saved.answers).toEqual([[true, '', 'Correct', images]]);
+        expect(saved.suggestion).toBe('Look');
+        expect(saved.feedbackRight).toBe('Right');
+        expect(saved.feedbackWrong).toBe('Wrong');
+        root.innerHTML = $exeDevice.getPreviewTextSelectionQuestion(saved);
+        expect(root.querySelector('label img').getAttribute('src')).toBe('asset://red.png');
+      });
+
+      describe('adding an option', () => {
+        function openQuestion(answers) {
+          const q = buildSelectionForm();
+          $exeDevice.questionsForm[0].answers = answers;
+          const root = $exeDevice.ideviceBody;
+          root.innerHTML = `<div id="formPreview"><textarea id="formPreviewQuestion"></textarea>
+            <button id="buttonRadioCheckboxToggle" selection-type="single">toggle_off</button>
+            <div id="option_1_container"><input id="option_1" type="radio"><label></label><button id="remove_option_1"></button></div>
+            <textarea class="small-textarea"></textarea>
+            <input id="formPreview_buttonAddOption" type="button" />
+            ${$exeDevice.createFeedbackFieldset('formPreview')}</div>`;
+          $exeDevice.dataIdQuestionBeforeEdit = 'q1';
+          vi.spyOn($exeDevice, 'getEditorTinyMCEValue').mockReturnValue('Question?');
+          $exeDevice.behaviourButtonAddOption('formPreview_buttonAddOption');
+          $exeDevice.behaviourButtonRemoveOption('remove_option_1');
+          $exeDevice.setDataFromSelectionQuestion(q);
+          root.querySelector('#formPreview_buttonAddOption').click();
+          root.querySelectorAll('textarea.small-textarea')[2].value = 'Green';
+          return root;
+        }
+
+        it('gives the new option a feedback field when the options have their own feedback', () => {
+          const root = openQuestion([[true, 'Red', 'Yes'], [false, 'Blue', 'No']]);
+          const fields = root.querySelectorAll('[name="optionFeedback"]');
+
+          expect([...fields].map(field => field.value)).toEqual(['Yes', 'No', '']);
+          fields[2].value = 'Not green';
+          expect($exeDevice.createQuestionObject('formPreview', 'selection').answers).toEqual([
+            [true, 'Red', 'Yes'],
+            [false, 'Blue', 'No'],
+            [false, 'Green', 'Not green'],
+          ]);
+          root.querySelector('#remove_option_3').click();
+          expect(root.querySelectorAll('.form-option-details')).toHaveLength(2);
+        });
+
+        it('still gives a feedback field once every original option is gone', () => {
+          const root = openQuestion([[true, 'Red', 'Yes'], [false, 'Blue', 'No']]);
+          for (let i = 0; i < 3; i++) root.querySelector('#remove_option_1').click();
+          expect(root.querySelectorAll('input[id^=option_]')).toHaveLength(0);
+
+          root.querySelector('#formPreview_buttonAddOption').click();
+          root.querySelector('#formPreview_buttonAddOption').click();
+
+          expect(root.querySelectorAll('input[id^=option_]')).toHaveLength(2);
+          expect([...root.querySelectorAll('[name="optionFeedback"]')].map(field => field.value)).toEqual(['', '']);
+        });
+
+        it('adds no feedback field to a question without per-option feedback', () => {
+          const root = openQuestion([[true, 'Red'], [false, 'Blue']]);
+
+          expect(root.querySelector('[name="optionFeedback"]')).toBeNull();
+          expect($exeDevice.createQuestionObject('formPreview', 'selection').answers).toEqual([
+            [true, 'Red'],
+            [false, 'Blue'],
+            [false, 'Green'],
+          ]);
+        });
+      });
+
+      it('keeps the original marking mode and updates the answers when editing a legacy cloze', () => {
+        buildSelectionForm();
+        const legacyCloze = { instantMarking: true, showScore: false };
+        $exeDevice.dataIdQuestionBeforeEdit = 'q1';
+        $exeDevice.questionsForm[0].legacyCloze = legacyCloze;
+        $exeDevice.ideviceBody.innerHTML = `<div id="formPreview"><textarea id="q"></textarea>
+          <input type="checkbox" id="checkCapitalization_q" checked>
+          <input type="checkbox" id="checkStrictQualification_q"></div>`;
+        vi.spyOn($exeDevice, 'getEditorTinyMCEValue').mockReturnValue('<p><u>One</u> <u>two</u></p>');
+        expect($exeDevice.createQuestionObject('formPreview', 'fill')).toMatchObject({
+          legacyCloze, answers: ['One', 'two'], capitalization: true, strict: false,
+        });
       });
     });
 

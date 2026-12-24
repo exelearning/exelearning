@@ -24,6 +24,7 @@
  *         → this module (resolution for consumers)
  */
 
+import { legacyLanguage } from '../legacyLanguage';
 import { TRUE_FALSE_DEFAULT_MESSAGES, type TrueFalseMessages } from './trueFalseMessages.definition';
 import { TRUE_FALSE_MESSAGE_TRANSLATIONS } from './trueFalseMessages.generated';
 
@@ -36,6 +37,6 @@ export { TRUE_FALSE_DEFAULT_MESSAGES, TRUE_FALSE_MESSAGE_TRANSLATIONS, type True
  * @returns A fresh message object; English when the language has no catalogue
  */
 export function getTrueFalseMessages(langCode?: string): TrueFalseMessages {
-    const lang = (langCode || '').split('-')[0].toLowerCase();
+    const lang = legacyLanguage(langCode);
     return { ...TRUE_FALSE_DEFAULT_MESSAGES, ...TRUE_FALSE_MESSAGE_TRANSLATIONS[lang] };
 }

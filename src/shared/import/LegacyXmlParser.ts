@@ -24,6 +24,8 @@ import { LegacyHandlerRegistry } from './legacy-handlers';
 import type { IdeviceHandlerContext } from './legacy-handlers';
 import { stripLegacyExeTextWrapper } from './legacyExeTextWrapper';
 import { resolveFieldInstances } from './resolveFieldInstances';
+import { legacyLanguage } from './legacyLanguage';
+import { getFormMessages } from './legacy-handlers/formMessages';
 
 /**
  * Metadata extracted from legacy Python pickle format
@@ -130,6 +132,29 @@ export class LegacyXmlParser {
     };
 
     /**
+     * LEGACY ICONS THAT NO STYLE EVER SHIPPED
+     *
+     * The FPD iDevices of eXe 2.9 store these icon names, but no eXe 2.9 style
+     * had an image for them: with INTEF, base, cedec, kids or simplepoint the
+     * iDevice showed no icon (only UDL drew one, from the iDevice class). No
+     * theme has them either, so they would render as a broken image; they are
+     * imported as a block without icon (issue #2930).
+     */
+    static LEGACY_ICONS_WITHOUT_IMAGE: ReadonlySet<string> = new Set([
+        'autoevaluacionfpd',
+        'casopracticofpd',
+        'citasparapensarfpd',
+        'debesconocerfpd',
+        'destacadofpd',
+        'ejercicioresuelto',
+        'ejercicioresueltofpd',
+        'orientacionesfpd',
+        'parasabermasfpd',
+        'recomendacionfpd',
+        'reflexionfpd',
+    ]);
+
+    /**
      * DEFAULT IDEVICE TITLES THAT SHOULD NOT BE SHOWN AS BLOCK NAMES
      *
      * When importing legacy ELP files from eXe 2.x, iDevices often have
@@ -145,6 +170,7 @@ export class LegacyXmlParser {
         'Free Text',
         'Texto libre',
         'Text lliure',
+        'Text Lliure',
         'Testu librea',
         'Texto livre',
         'Texte libre',
@@ -159,19 +185,29 @@ export class LegacyXmlParser {
 
     /**
      * IDEVICE TITLE TRANSLATIONS
+     *
+     * eXe 2.9 stores the default title of an iDevice as an English message id
+     * and shows it translated into the package language (`Idevice.get_title`
+     * returns `c_(self._title)`), so an untouched "Situation" read as
+     * "Caso práctico" in a Spanish package (issue #2930).
+     *
+     * The values are those of the eXe 2.9 catalogues, exe/locale/<lang>/LC_MESSAGES/exe.po
+     * in exelearning/iteexe at 3e53fd30aeb6c3515ba9b3eab1e208a8997c89bd (`va` is
+     * ca_ES@valencia). Where a catalogue has no translation, the English id is kept,
+     * as eXe 2.9 did. Keep these keys identical to the stored ids, including case.
      */
     static IDEVICE_TITLE_TRANSLATIONS: Record<string, Record<string, string>> = {
         'Case Study': {
-            es: 'Caso practico',
+            es: 'Caso práctico',
             en: 'Case Study',
-            ca: 'Cas practic',
-            va: 'Cas practic',
-            eu: 'Kasu praktikoa',
-            gl: 'Caso practico',
-            pt: 'Caso pratico',
-            fr: 'Etude de cas',
+            ca: "Cas d'estudi",
+            va: "Cas d'estudi",
+            eu: 'Kasu-azterketa',
+            gl: 'Estudo de caso',
+            pt: 'Estudo de caso',
+            fr: 'Étude de cas',
             de: 'Fallstudie',
-            it: 'Caso di studio',
+            it: 'Studio di un caso',
         },
         Activity: {
             es: 'Actividad',
@@ -181,33 +217,33 @@ export class LegacyXmlParser {
             eu: 'Jarduera',
             gl: 'Actividade',
             pt: 'Atividade',
-            fr: 'Activite',
-            de: 'Aktivitat',
-            it: 'Attivita',
+            fr: 'Activité',
+            de: 'Textseite',
+            it: 'Attività',
         },
         'Reading Activity': {
             es: 'Actividad de lectura',
             en: 'Reading Activity',
-            ca: 'Activitat de lectura',
+            ca: 'Activitat de llegir',
             va: 'Activitat de lectura',
-            eu: 'Irakurketa jarduera',
+            eu: 'Irakurtzeko jarduera',
             gl: 'Actividade de lectura',
             pt: 'Atividade de leitura',
-            fr: 'Activite de lecture',
-            de: 'Leseaktivitat',
-            it: 'Attivita di lettura',
+            fr: 'Activité "Lecture"',
+            de: 'Lesetext',
+            it: 'Attività di lettura',
         },
         Preknowledge: {
             es: 'Conocimiento previo',
             en: 'Preknowledge',
-            ca: 'Coneixement previ',
-            va: 'Coneixement previ',
-            eu: 'Aurretiko ezagutza',
-            gl: 'Conecemento previo',
-            pt: 'Conhecimento previo',
-            fr: 'Prerequis',
-            de: 'Vorwissen',
-            it: 'Conoscenze pregresse',
+            ca: 'Coneixements previs',
+            va: 'Coneixements previs',
+            eu: 'Aurreko ezagutzak',
+            gl: 'Coñecemento previo',
+            pt: 'Pré-requisitos',
+            fr: 'Pré-requis',
+            de: 'Benötigtes Vorwissen',
+            it: 'Prerequisiti',
         },
         Objectives: {
             es: 'Objetivos',
@@ -218,7 +254,7 @@ export class LegacyXmlParser {
             gl: 'Obxectivos',
             pt: 'Objetivos',
             fr: 'Objectifs',
-            de: 'Ziele',
+            de: 'Lernziele',
             it: 'Obiettivi',
         },
         Task: {
@@ -226,42 +262,42 @@ export class LegacyXmlParser {
             en: 'Task',
             ca: 'Tasca',
             va: 'Tasca',
-            eu: 'Zeregina',
+            eu: 'Ataza',
             gl: 'Tarefa',
             pt: 'Tarefa',
-            fr: 'Tache',
-            de: 'Aufgabe',
+            fr: 'Tâche',
+            de: 'Task',
             it: 'Compito',
         },
         Quotation: {
-            es: 'Cita',
+            es: 'Citas Para Pensar',
             en: 'Quotation',
-            ca: 'Citacio',
-            va: 'Citacio',
-            eu: 'Aipua',
-            gl: 'Cita',
-            pt: 'Citacao',
-            fr: 'Citation',
-            de: 'Zitat',
+            ca: 'Cita',
+            va: 'Citacions per a pensar',
+            eu: 'Hausnarketarako aipua',
+            gl: 'Citas para pensar',
+            pt: 'Citações para refletir',
+            fr: 'Citation pour réfléchir',
+            de: 'Belegstelle',
             it: 'Citazione',
         },
         Reflection: {
-            es: 'Reflexion',
+            es: 'Reflexión',
             en: 'Reflection',
-            ca: 'Reflexio',
-            va: 'Reflexio',
+            ca: 'Reflexió',
+            va: 'Reflexió',
             eu: 'Hausnarketa',
-            gl: 'Reflexion',
-            pt: 'Reflexao',
-            fr: 'Reflexion',
+            gl: 'Reflexión',
+            pt: 'Reflexão',
+            fr: 'Réflexivité',
             de: 'Reflexion',
             it: 'Riflessione',
         },
         'Free Text': {
             es: 'Texto libre',
             en: 'Free Text',
-            ca: 'Text lliure',
-            va: 'Text lliure',
+            ca: 'Text Lliure',
+            va: 'Text Lliure',
             eu: 'Testu librea',
             gl: 'Texto libre',
             pt: 'Texto livre',
@@ -270,52 +306,438 @@ export class LegacyXmlParser {
             it: 'Testo libero',
         },
         'True-False Question': {
-            es: 'Pregunta verdadero-falso',
+            es: 'Pregunta Verdadero-Falso',
             en: 'True-False Question',
-            ca: 'Pregunta vertader-fals',
-            va: 'Pregunta vertader-fals',
-            eu: 'Egia-gezurra galdera',
-            gl: 'Pregunta verdadeiro-falso',
-            pt: 'Pergunta verdadeiro-falso',
-            fr: 'Question vrai-faux',
-            de: 'Wahr-Falsch-Frage',
+            ca: 'Qüestió Veritat/Mentida',
+            va: 'Qüestió de verdader/fals',
+            eu: 'Egia/gezurra galderak',
+            gl: 'Pregunta Verdadeiro-Falso',
+            pt: 'Perguntas de verdadeiro ou falso',
+            fr: 'Exercice "VRAI ou FAUX"',
+            de: 'Richtig/Falsch Fragen',
             it: 'Domanda vero-falso',
         },
         'Multi-select': {
-            es: 'Seleccion multiple',
+            es: 'Pregunta de Selección Múltiple',
             en: 'Multi-select',
-            ca: 'Seleccio multiple',
-            va: 'Seleccio multiple',
-            eu: 'Hautapen anitza',
-            gl: 'Seleccion multiple',
-            pt: 'Selecao multipla',
-            fr: 'Selection multiple',
+            ca: 'Selecció múltiple',
+            va: 'Selecció múltiple',
+            eu: 'Hautaketa askotakoa',
+            gl: 'Pregunta de selección múltiple',
+            pt: 'Escolha múltipla',
+            fr: 'Sélection multiple',
             de: 'Mehrfachauswahl',
-            it: 'Selezione multipla',
+            it: 'Multi-selezione',
         },
         'Multi-choice': {
-            es: 'Eleccion multiple',
+            es: 'Pregunta de Elección Múltiple',
             en: 'Multi-choice',
-            ca: 'Eleccio multiple',
-            va: 'Eleccio multiple',
-            eu: 'Aukera anitza',
-            gl: 'Eleccion multiple',
-            pt: 'Escolha multipla',
-            fr: 'Choix multiple',
-            de: 'Multiple Choice',
-            it: 'Scelta multipla',
+            ca: 'Elecció múltiple',
+            va: 'Elecció múltiple',
+            eu: 'Aukera anitzak',
+            gl: 'Pregunta de escolla única',
+            pt: 'Perguntas de escolha múltipla',
+            fr: 'Choix Multiple',
+            de: 'Einfachauswahl',
+            it: 'Domanda a scelta multipla',
         },
         'Download source file': {
-            es: 'Descargar archivo fuente',
+            es: 'Descargar el fichero fuente',
             en: 'Download source file',
-            ca: 'Descarregar fitxer font',
-            va: 'Descarregar fitxer font',
-            eu: 'Deskargatu iturburu fitxategia',
-            gl: 'Descargar ficheiro fonte',
-            pt: 'Baixar arquivo fonte',
-            fr: 'Telecharger le fichier source',
-            de: 'Quelldatei herunterladen',
-            it: 'Scarica file sorgente',
+            ca: 'Baixa el fitxer origen',
+            va: 'Baixa el fitxer font',
+            eu: 'Jaitsi iturri-fitxategia',
+            gl: 'Descargar o ficheiro fonte',
+            pt: 'Descarregar o ficheiro fonte',
+            fr: "Télécharger le fichier d'origine",
+            de: 'Download source file',
+            it: 'Scaricare file sorgente',
+        },
+        // The other classic iDevices: the titles their constructors set (exe/engine/*idevice.py)
+        'Java Applet': {
+            es: 'Applet de java',
+            en: 'Java Applet',
+            ca: 'Aplicació de Java',
+            va: 'Aplicació de Java',
+            eu: 'Java appleta',
+            gl: 'Applet de Java',
+            pt: 'Applet Java',
+            fr: 'Applet Java',
+            de: 'Java Applet',
+            it: 'Applet Java',
+        },
+        Attachment: {
+            es: 'Fichero adjunto',
+            en: 'Attachment',
+            ca: 'Fitxer adjunt',
+            va: 'Fitxer adjunt',
+            eu: 'Atxikitako fitxategia',
+            gl: 'Anexo',
+            pt: 'Anexo',
+            fr: 'Pièce jointe',
+            de: 'Dateianhang',
+            it: 'Allegato',
+        },
+        'Click In Order Game': {
+            es: 'Juego de hacer clic por orden',
+            en: 'Click In Order Game',
+            ca: 'Prem al joc ordenar',
+            va: "Feu clic en Joc d'ordenar",
+            eu: 'Klikatu joko-hurrenkeran',
+            gl: 'Xogo de facer clic por orde',
+            pt: 'Jogo de clicar na ordem certa',
+            fr: "Jeu: cliquer dans l'ordre correct",
+            de: 'In Reihenfolge anklicken',
+            it: 'Gioco Clicca in ordine',
+        },
+        'Cloze Activity': {
+            es: 'Rellenar huecos',
+            en: 'Cloze Activity',
+            ca: "Activitat d'omplir buits",
+            va: 'Activitat de compleció',
+            eu: 'Hutsuneak betetzeko jarduera',
+            gl: 'Actividade de encher ocos',
+            pt: 'Atividade de preenchimento de espaços',
+            fr: 'Activité "remplir les blancs"',
+            de: 'Lücken-Aktivität',
+            it: 'Attività Cloze',
+        },
+        'External Web Site': {
+            es: 'Sitio web externo',
+            en: 'External Web Site',
+            ca: 'Lloc web extern',
+            va: 'Lloc web extern',
+            eu: 'Kanpoko webgunea',
+            gl: 'Sitio web externo',
+            pt: 'Sítio Web externo',
+            fr: 'Site Web externe',
+            de: 'Externe Webseite',
+            it: 'Sito Web esterno',
+        },
+        'File Attachments': {
+            es: 'Ficheros adjuntos',
+            en: 'File Attachments',
+            ca: 'Fitxers adjunts',
+            va: 'Adjunta fitxers',
+            eu: 'Atxikitutako fitxategiak',
+            gl: 'Ficheiros anexos',
+            pt: 'Ficheiros anexos',
+            fr: 'Pièces jointes',
+            de: 'Datei-Anhänge',
+            it: 'File allegati',
+        },
+        'Flash Movie': {
+            es: 'Vídeo FLV',
+            en: 'Flash Movie',
+            ca: 'Vídeo flash',
+            va: 'Pel·lícula en Flash',
+            eu: 'Flash bideoa',
+            gl: 'Vídeo flash',
+            pt: 'Vídeo Flash',
+            fr: 'Film Flash (.flv)',
+            de: 'Flash-Film',
+            it: 'video Flash',
+        },
+        'Flash with Text': {
+            es: 'Flash con texto',
+            en: 'Flash with Text',
+            ca: 'Flash amb Text',
+            va: 'Flash amb text',
+            eu: 'Testudun flasha',
+            gl: 'Flash con texto',
+            pt: 'Flash com Texto',
+            fr: 'Film Flash (.swf) avec boite "Texte"',
+            de: 'Flash mit Text',
+            it: 'Flash con testo',
+        },
+        'Image Gallery': {
+            es: 'Galería de imágenes',
+            en: 'Image Gallery',
+            ca: "Galeria d'imatges",
+            va: "Galeria d'imatges",
+            eu: 'Irudien bilduma',
+            gl: 'Galería de imaxes',
+            pt: 'Galeria de imagens',
+            fr: "Galerie d'images",
+            de: 'Bildergalerie',
+            it: 'Galleria immagini',
+        },
+        'Hangman Game': {
+            es: 'Juego del ahorcado',
+            en: 'Hangman Game',
+            ca: 'Joc del penjat',
+            va: 'Joc del penjat',
+            eu: 'Urkatuaren jokoa',
+            gl: 'Xogo do aforcado',
+            pt: 'Jogo da forca',
+            fr: 'Jeu du Pendu',
+            de: 'Galgenmännchen',
+            it: "Gioco dell'impiccato",
+        },
+        'Image Magnifier': {
+            es: 'Lupa',
+            en: 'Image Magnifier',
+            ca: "Lupa d'imatges",
+            va: "Ampliador d'imatges",
+            eu: 'Irudiak handitzekoa',
+            gl: 'Lupa',
+            pt: 'Ampliador de imagem',
+            fr: 'Loupe',
+            de: 'Bild mit Lupe',
+            it: 'Ingranditore immagine',
+        },
+        'Image with Text': {
+            es: 'Imagen con texto',
+            en: 'Image with Text',
+            ca: 'Imatge amb text',
+            va: 'Imatge amb text',
+            eu: 'Testua duen irudia',
+            gl: 'Imaxe con texto',
+            pt: 'Imagem com Texto',
+            fr: 'Image avec texte',
+            de: 'Bild mit Text',
+            it: 'Immagine con testo',
+        },
+        'DropDown Activity': {
+            es: 'Actividad desplegable',
+            en: 'DropDown Activity',
+            ca: 'Activitat desplegable',
+            va: 'Activitat de menú desplegable',
+            eu: 'Jarduera zabalgarria',
+            gl: 'Actividade despregable',
+            pt: 'Atividade drop-down',
+            fr: 'Activité Forum Question-Réponse',
+            de: 'DropDown Aktivität',
+            it: 'Attività Lista a discesa',
+        },
+        Maths: {
+            es: 'Editor matemático',
+            en: 'Maths',
+            ca: 'Matemàtiques',
+            va: 'Matemàtiques',
+            eu: 'Matematika',
+            gl: 'Matemáticas',
+            pt: 'Matemática',
+            fr: 'Mathématiques',
+            de: 'Mathematik',
+            it: 'Matematica',
+        },
+        'Memory Match Game': {
+            es: 'Juego de emparejamientos de memoria',
+            en: 'Memory Match Game',
+            ca: 'Joc de memòria per emparellar',
+            va: 'Joc de memòria',
+            eu: 'Buruz parekatu motako jokoa',
+            gl: 'Xogo de emparellamentos de memoria',
+            pt: 'Jogo de memória',
+            fr: 'Jeu style Memory (former des paires)',
+            de: 'Memory Spiel',
+            it: 'Gioco Memoria',
+        },
+        MP3: {
+            es: 'MP3',
+            en: 'MP3',
+            ca: 'MP3',
+            va: 'MP3',
+            eu: 'MP3',
+            gl: 'MP3',
+            pt: 'MP3',
+            fr: 'MP3',
+            de: 'MP3',
+            it: 'MP3',
+        },
+        Note: {
+            es: 'Nota',
+            en: 'Note',
+            ca: 'Nota',
+            va: 'Nota',
+            eu: 'Oharra',
+            gl: 'Nota',
+            pt: 'Nota',
+            fr: 'Note',
+            de: 'Notiz',
+            it: 'Nota',
+        },
+        'Place The Objects': {
+            es: 'Coloca los objetos',
+            en: 'Place The Objects',
+            ca: 'Col·loca els objectes',
+            va: 'Situa els objectes',
+            eu: 'Objektuak kokatu',
+            gl: 'Coloca os obxectos',
+            pt: 'Colocar os objetos',
+            fr: 'Placez les objets',
+            de: 'Objekte Platzieren',
+            it: 'Sistema gli oggetti',
+        },
+        'SCORM Quiz': {
+            es: 'Cuestionario SCORM',
+            en: 'SCORM Quiz',
+            ca: 'Qüestionari amb SCORM',
+            va: 'Qüestionari SCORM',
+            eu: 'SCORM galdera',
+            gl: 'Test SCORM',
+            pt: 'Teste SCORM (sumativo)',
+            fr: 'Quiz SCORM',
+            de: 'SCORM Test',
+            it: 'Quiz SCORM',
+        },
+        RSS: {
+            es: 'RSS',
+            en: 'RSS',
+            ca: 'RSS',
+            va: 'RSS',
+            eu: 'RSS',
+            gl: 'RSS',
+            pt: 'RSS',
+            fr: 'Flux RSS',
+            de: 'RSS',
+            it: 'RSS',
+        },
+        'Sort Items': {
+            es: 'Ordenar objetos',
+            en: 'Sort Items',
+            ca: 'Ordena elements',
+            va: 'Ordena elements',
+            eu: 'Elementuak ordenatu',
+            gl: 'Ordenar elementos',
+            pt: 'Ordenar itens',
+            fr: 'Trier les éléments',
+            de: 'Sortieren',
+            it: 'Ordina elementi',
+        },
+        'Wiki Article': {
+            es: 'Artículo de la wikipedia',
+            en: 'Wiki Article',
+            ca: 'Article Wiki',
+            va: 'Article de la viquiepèdia',
+            eu: 'Wiki artikulua',
+            gl: 'Artigo da Wikipedia',
+            pt: 'Artigo Wiki',
+            fr: 'Article Wiki',
+            de: 'Wiki Artikel',
+            it: 'Articolo wiki',
+        },
+        // FPD iDevices: the titles their blocks set (exe/webui/*fpdblock.py)
+        Situation: {
+            es: 'Caso práctico',
+            en: 'Situation',
+            ca: 'Situació',
+            va: 'Cas pràctic',
+            eu: 'Kasu praktikoa',
+            gl: 'Caso práctico',
+            pt: 'Caso prático',
+            fr: "Cas d'étude",
+            de: 'Situation',
+            it: 'Situazione',
+        },
+        "Now it's your turn": {
+            es: 'Autoevaluación',
+            en: "Now it's your turn",
+            ca: 'Autoavaluació',
+            va: 'Autoavaluació',
+            eu: 'Autoebaluazioa',
+            gl: 'Autoavaliación',
+            pt: 'Agora é a sua vez',
+            fr: 'À vous!',
+            de: 'Sie sind am Zug.',
+            it: 'Ora tocca a te',
+        },
+        "Now It's Your Turn": {
+            es: 'Autoevaluación',
+            en: "Now It's Your Turn",
+            ca: 'Autoavaluació',
+            va: 'Autoavaluació',
+            eu: 'Autoebaluazioa',
+            gl: 'Autoavaliación',
+            pt: 'Agora é a sua vez',
+            fr: 'À vous!',
+            de: 'Nun sind Sie dran',
+            it: 'Ora tocca a te',
+        },
+        'A Step Ahead': {
+            es: 'Para saber más',
+            en: 'A Step Ahead',
+            ca: 'Per saber més',
+            va: 'Per a saber-ne més',
+            eu: 'Gehiago jakiteko',
+            gl: 'Para saber máis',
+            pt: 'Para saber mais',
+            fr: 'Pour en savoir plus',
+            de: 'Einen Schritt voran',
+            it: 'Un passo avanti',
+        },
+        Translation: {
+            es: 'Ejercicio Resuelto',
+            en: 'Translation',
+            ca: 'Traducció',
+            va: 'Traducció',
+            eu: 'Ebatzitako ariketa',
+            gl: 'Tradución',
+            pt: 'Exercício resolvido',
+            fr: 'Traduction',
+            de: 'Übersetzung',
+            it: 'Traduzione',
+        },
+        'Think About It': {
+            es: 'Reflexiona',
+            en: 'Think About It',
+            ca: 'Reflexiona',
+            va: 'Reflexiona',
+            eu: 'Hausnartu',
+            gl: 'Reflexiona',
+            pt: 'Reflita',
+            fr: 'Réfléchissez-y',
+            de: 'Denken Sie darüber nach.',
+            it: 'Pensaci',
+        },
+        'You Should Know': {
+            es: 'Debes conocer',
+            en: 'You Should Know',
+            ca: 'Cal que coneguis',
+            va: 'Cal que conegues',
+            eu: 'Jakin behar duzu',
+            gl: 'Debes saber',
+            pt: 'Deves saber',
+            fr: 'À savoir',
+            de: 'Sie sollten wissen',
+            it: 'Dovresti sapere',
+        },
+        'A Piece of Advice': {
+            es: 'Recomendación',
+            en: 'A Piece of Advice',
+            ca: 'Recomanació',
+            va: 'Recomanacions',
+            eu: 'Gomendioa',
+            gl: 'Un consello',
+            pt: 'Recomendação',
+            fr: 'Conseil',
+            de: 'Ein Ratschlag',
+            it: 'Un consiglio',
+        },
+        'Guidelines for Students': {
+            es: 'Orientaciones para el alumnado',
+            en: 'Guidelines for Students',
+            ca: 'Directrius per als alumnes',
+            va: "Orientacions per a l'alumnat",
+            eu: 'Ikasle-orientabideak',
+            gl: 'Orientacións para o alumnado',
+            pt: 'Orientações para os estudantes',
+            fr: 'Conseils pour les élèves',
+            de: 'Leitfaden für Studenten',
+            it: 'Linee guida per gli alunni',
+        },
+        'Guidelines for the Teacher': {
+            es: 'Orientaciones para la tutoría',
+            en: 'Guidelines for the Teacher',
+            ca: 'Directrius per al professorat',
+            va: 'Orientacions per a la tutoria',
+            eu: 'Tutoretza-orientabideak',
+            gl: 'Orientacións para o docente',
+            pt: 'Orientações para tutoria',
+            fr: 'Conseils pour les professeurs',
+            de: 'Leitfaden für Lehrende',
+            it: 'Linee guida per il docente',
         },
     };
 
@@ -327,7 +749,7 @@ export class LegacyXmlParser {
      * Get localized "Show Feedback" text based on language code
      */
     getLocalizedFeedbackText(langCode: string): string {
-        const lang = (langCode || '').split('-')[0].toLowerCase();
+        const lang = legacyLanguage(langCode);
         return FEEDBACK_TRANSLATIONS[lang] || FEEDBACK_TRANSLATIONS.es;
     }
 
@@ -335,7 +757,7 @@ export class LegacyXmlParser {
      * Get localized "Case Study" title based on language code
      */
     getLocalizedCaseStudyTitle(langCode: string): string {
-        return this.getLocalizedIdeviceTitle('Case Study', langCode) || 'Caso practico';
+        return this.getLocalizedIdeviceTitle('Case Study', langCode) || 'Case Study';
     }
 
     /**
@@ -344,8 +766,8 @@ export class LegacyXmlParser {
     getLocalizedIdeviceTitle(englishTitle: string, langCode: string): string | null {
         const translations = LegacyXmlParser.IDEVICE_TITLE_TRANSLATIONS[englishTitle];
         if (!translations) return null;
-        const lang = (langCode || '').split('-')[0].toLowerCase();
-        return translations[lang] || translations.es || englishTitle;
+        const lang = legacyLanguage(langCode);
+        return Object.hasOwn(translations, lang) ? translations[lang] : englishTitle;
     }
 
     /**
@@ -1143,6 +1565,30 @@ export class LegacyXmlParser {
     }
 
     /**
+     * Whether an iDevice is stored without emphasis.
+     *
+     * eXe 2.9 only draws the iDevice header, title included, when
+     * `emphasis > 0` (`ideviceHeader` in exe/webui/common.py). FPD iDevices
+     * store a style name such as "_casopracticofpd" instead of a number;
+     * Python 2 ranks any string above 0, so those keep their header.
+     */
+    private hasNoEmphasis(dict: Element): boolean {
+        const children = Array.from(dict.childNodes).filter(n => n.nodeType === 1) as Element[];
+        for (let i = 0; i < children.length - 1; i++) {
+            const child = children[i];
+            if (
+                child.tagName === 'string' &&
+                child.getAttribute('role') === 'key' &&
+                child.getAttribute('value') === 'emphasis'
+            ) {
+                const valueEl = children[i + 1];
+                return valueEl.tagName === 'int' && Number(valueEl.getAttribute('value')) <= 0;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Extract blocks and iDevices from a Node
      */
     private extractNodeBlocks(nodeEl: Element): LegacyBlock[] {
@@ -1394,18 +1840,15 @@ export class LegacyXmlParser {
 
             let title = this.extractIdeviceTitle(inst);
 
-            if (className.toLowerCase().includes('ejercicioresueltofpdidevice') && title === 'Translation') {
-                title = this.getLocalizedCaseStudyTitle(this.projectLanguage);
-                this.logger.log(
-                    `[LegacyXmlParser] Fixed EjercicioresueltofpdIdevice title: "Translation" -> "${title}"`,
-                );
+            // eXe 2.9 draws no header for an iDevice without emphasis, so its
+            // title was never shown: FPD Free Text keeps "FPD - Free Text" there,
+            // for instance (issue #2930).
+            if (dict && this.hasNoEmphasis(dict)) {
+                title = '';
             }
 
-            if (className.toLowerCase().includes('casestudyidevice') && title === 'Case Study') {
-                title = this.getLocalizedCaseStudyTitle(this.projectLanguage);
-                this.logger.log(`[LegacyXmlParser] Fixed CasestudyIdevice title: "Case Study" -> "${title}"`);
-            }
-
+            // Default titles are stored as English message ids, which eXe 2.9
+            // showed translated into the package language (issue #2930).
             const localizedTitle = this.getLocalizedIdeviceTitle(title, this.projectLanguage);
             if (localizedTitle && localizedTitle !== title) {
                 this.logger.log(`[LegacyXmlParser] Translated iDevice title: "${title}" -> "${localizedTitle}"`);
@@ -1415,7 +1858,9 @@ export class LegacyXmlParser {
             let iconName = '';
             if (dict) {
                 const rawIcon = this.findDictStringValue(dict, 'icon');
-                if (rawIcon) {
+                if (rawIcon && LegacyXmlParser.LEGACY_ICONS_WITHOUT_IMAGE.has(rawIcon)) {
+                    this.logger.log(`[LegacyXmlParser] iDevice icon: ${rawIcon} had no image, imported without icon`);
+                } else if (rawIcon) {
                     iconName = LegacyXmlParser.LEGACY_ICON_MAP[rawIcon] || rawIcon;
                     this.logger.log(`[LegacyXmlParser] iDevice icon: ${rawIcon} -> ${iconName}`);
                 }
@@ -1535,6 +1980,11 @@ export class LegacyXmlParser {
                 // This is important for GameHandler which normalizes game types
                 // Call AFTER extractProperties since handler may detect type during extraction
                 const handlerType = handler.getTargetType();
+                // Native 2.x activities have no stored interface strings. Use
+                // the content language even before the author opens the editor.
+                if (handlerType === 'form' && handlerProps?.questionsData && !handlerProps.msgs && !rawIdeviceDir) {
+                    handlerProps.msgs = getFormMessages(this.projectLanguage);
+                }
                 if (handlerType && handlerType !== 'text' && handlerType !== idevice.type) {
                     this.logger.log(`[LegacyXmlParser] Handler updated type: ${idevice.type} -> ${handlerType}`);
                     idevice.type = handlerType;
