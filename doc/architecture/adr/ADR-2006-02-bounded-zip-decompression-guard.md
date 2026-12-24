@@ -81,15 +81,16 @@ which runs BEFORE each entry is inflated. All four sinks delegate to it.
   `ZipLimitError`, `ZipDecompressionLimits`, and `DEFAULT_ZIP_LIMITS`
   (`maxTotalBytes` 500 MB cumulative, `maxEntryBytes` 200 MB per entry,
   `maxEntries` 10000). The `filter` callback increments an entry counter and
-  cumulative byte total using each entry's `originalSize` and throws
-  `ZipLimitError` before inflation when a cap is exceeded. `fflate` is
-  dependency-injectable for hermetic tests.
+  cumulative byte total using each entry's `originalSize` (its `size` when it is
+  stored) and throws `ZipLimitError` before inflation when a cap is exceeded.
+  `fflate` is dependency-injectable for hermetic tests.
 - `originalSize` is the declared uncompressed size from the ZIP central
   directory, not a measured value. An entry that understates it does not get
   past the caps: `fflate.unzipSync` inflates each entry into a buffer of exactly
   the declared size and stops there, so the entry comes back truncated. Review
   measured this with a 50 MiB entry declared as 1 KiB (1024 bytes returned, no
-  RSS growth), and `safe-unzip.spec.ts` pins it.
+  RSS growth), and `safe-unzip.spec.ts` pins it. A stored entry is copied by its
+  `size` instead, whatever `originalSize` says, so the caps count that one.
 - Limits, `ZipLimitError` and its structured `details` come from
   `src/shared/import/importPolicy.ts`, the policy the ELP/ELPX importer already
   uses, so there is one error type and one set of conservative caps.

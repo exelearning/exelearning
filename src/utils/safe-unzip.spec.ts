@@ -62,6 +62,30 @@ describe('safe-unzip', () => {
             expect(out['lie.bin'].length).toBe(1024);
         });
 
+        it('counts a stored entry by the bytes it holds, whatever its declared size says', () => {
+            // Two stored entries that point to the same 1000 bytes and declare 0.
+            const zip = zipSync({ 'a.bin': new Uint8Array(1000), 'b.bin': new Uint8Array(0) }, { level: 0 });
+            const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+            const first = view.getUint32(zip.length - 22 + 16, true);
+            const second = first + 46 + 'a.bin'.length;
+            view.setUint32(first + 24, 0, true);
+            view.setUint32(second + 20, 1000, true);
+            view.setUint32(second + 42, 0, true);
+
+            const out = safeUnzipSync(zip, { limits: { maxEntryBytes: 1000, maxTotalBytes: 2000 } });
+            expect([out['a.bin'].length, out['b.bin'].length]).toEqual([1000, 1000]);
+
+            expect(() => safeUnzipSync(zip, { limits: { maxEntryBytes: 999 } })).toThrow(/too large when decompressed/);
+            expect(() => safeUnzipSync(zip, { limits: { maxEntryBytes: 1000, maxTotalBytes: 1999 } })).toThrow(
+                /maximum total decompressed size/,
+            );
+        });
+
+        it('counts a compressed entry by what it unpacks to, also when it takes more inside the ZIP', () => {
+            const zip = zipSync({ 'tiny.txt': strToU8('a') }); // one byte takes three once deflated
+            expect(safeUnzipSync(zip, { limits: { maxEntryBytes: 1 } })['tiny.txt'].length).toBe(1);
+        });
+
         it('uses an injected fflate implementation when provided', () => {
             let called = false;
             const fakeFflate = {

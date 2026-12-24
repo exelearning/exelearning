@@ -17,6 +17,7 @@ import * as fs from 'fs-extra';
 import * as path from 'path';
 import * as fflate from 'fflate';
 import * as os from 'os';
+import { randomBytes } from 'crypto';
 
 describe('Folder Manager Service', () => {
     let db: Kysely<Database>;
@@ -847,15 +848,15 @@ describe('Folder Manager Service', () => {
         });
 
         it('should reject a ZIP that exceeds the decompression limits without extracting anything', async () => {
-            // Stored (uncompressed) entries, so nothing large is allocated. Each central-directory
-            // header then declares 1 GiB uncompressed, as a zip bomb does, above the 200 MiB entry cap.
-            const zipped = fflate.zipSync(
-                { 'index.html': new TextEncoder().encode('<html></html>'), 'a.txt': new Uint8Array(16) },
-                { level: 0 },
-            );
+            // Random bytes do not get smaller, so 256 KiB of them can declare 256 MiB, above the 200 MiB
+            // entry cap: fflate takes up to 1032 times the compressed size. Nothing large is allocated.
+            const zipped = fflate.zipSync({
+                'a.bin': randomBytes(256 * 1024),
+                'index.html': new TextEncoder().encode('<html></html>'),
+            });
             const view = new DataView(zipped.buffer, zipped.byteOffset, zipped.byteLength);
             for (let i = 0; i + 4 <= zipped.length; i++) {
-                if (view.getUint32(i, true) === 0x02014b50) view.setUint32(i + 24, 1024 * 1024 * 1024, true);
+                if (view.getUint32(i, true) === 0x02014b50) view.setUint32(i + 24, 256 * 1024 * 1024, true);
             }
 
             const zipPath = path.join(tempDir, 'assets', testProjectUuid, 'bomb.zip');

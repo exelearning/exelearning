@@ -74,6 +74,18 @@ describe('ElpxImporter', () => {
 </odeNavStructures>
 </ode>`);
 
+    /** Archive whose first entry holds 4096 stored bytes and declares 0 in the central directory. */
+    const buildZipWithFalseSize = async () => {
+        const fflate = await import('fflate');
+        const zip = fflate.zipSync(
+            { 'stored.bin': new Uint8Array(4096), 'content.xml': new TextEncoder().encode('<ode></ode>') },
+            { level: 0 },
+        );
+        const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+        view.setUint32(view.getUint32(zip.length - 22 + 16, true) + 24, 0, true);
+        return zip;
+    };
+
     const importSingleComponent = async (ideviceType: string, htmlView: string, jsonProperties: string) => {
         const ydoc = new Y.Doc();
         const importer = new ElpxImporter(ydoc, null, silentLogger);
@@ -937,6 +949,30 @@ describe('ElpxImporter', () => {
             ydoc.destroy();
         });
 
+        it('counts a stored entry by the bytes it holds, whatever its declared size says', async () => {
+            const ydoc = new Y.Doc();
+            const importer = new ElpxImporter(ydoc, null, silentLogger, { maxEntryBytes: 1024 });
+
+            await expect(importer.importFromBuffer(await buildZipWithFalseSize())).rejects.toThrow(ZipLimitError);
+
+            ydoc.destroy();
+        });
+
+        it('counts a compressed entry by what it unpacks to, also when it takes more inside the ZIP', async () => {
+            const fflate = await import('fflate');
+            const content = new TextEncoder().encode(minimalContentXml);
+            // One byte takes three once deflated
+            const zip = fflate.zipSync({ 'content.xml': content, 'tiny.txt': new Uint8Array(1) });
+            const total = content.length + 1;
+            expect(inspectZipArchive(zip).totalBytes).toBe(total);
+
+            const ydoc = new Y.Doc();
+            const importer = new ElpxImporter(ydoc, null, silentLogger, { maxEntryBytes: total, maxTotalBytes: total });
+            await expect(importer.importFromBuffer(zip)).resolves.toMatchObject({ pages: 0 });
+
+            ydoc.destroy();
+        });
+
         it('applies the same guard to the nested-ELP decompression path', async () => {
             const fflate = await import('fflate');
 
@@ -1039,6 +1075,13 @@ describe('ElpxImporter', () => {
             expect(inspection.totalBytes).toBe(3 * 1024 * 1024 + minimalContentXml.length);
             expect(inspection.largestEntry?.name).toBe('big.bin');
             expect(inspection.largestEntry?.size).toBe(3 * 1024 * 1024);
+        });
+
+        it('inspectZipArchive reports the bytes a stored entry holds, whatever its declared size says', async () => {
+            const inspection = inspectZipArchive(await buildZipWithFalseSize());
+
+            expect(inspection.largestEntry).toEqual({ name: 'stored.bin', size: 4096 });
+            expect(inspection.totalBytes).toBe(4096 + '<ode></ode>'.length);
         });
 
         it('rejects an invalid limits override at construction time', () => {

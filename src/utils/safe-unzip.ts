@@ -1,27 +1,27 @@
 /**
  * Safe ZIP decompression utility — single source of truth for ZIP-bomb
- * (decompression-bomb) protection across every server-side `unzipSync` sink.
+ * (decompression-bomb) protection across every server-side `unzipSync` sink and
+ * the ELP/ELPX importer, which also runs in the browser.
  *
  * Background: `fflate.unzipSync` returns every entry fully decompressed in
  * memory. DEFLATE reaches ratios near 1000:1 on repetitive data, so a tiny
  * upload (~50 KB) can declare/inflate to tens of GB and OOM the shared server.
- * The ELP/ELPX import path was already hardened with this guard; this module
- * extracts that logic so the file-manager extraction, theme/template upload
+ * The ELP/ELPX import, the file-manager extraction, theme/template upload
  * validation, and generic ZIP service share one bounded inflate path instead of
  * re-implementing (and forgetting) it.
  *
- * The `filter` callback receives each entry's `originalSize` (the uncompressed
- * size recorded in the ZIP central directory) and runs BEFORE the entry is
- * inflated, so we refuse oversized/over-numerous archives without materialising
- * the offending bytes.
+ * The `filter` callback receives each entry's sizes (as recorded in the ZIP
+ * central directory) and runs BEFORE the entry is inflated, so we refuse
+ * oversized/over-numerous archives without materialising the offending bytes.
  *
- * `originalSize` is attacker-declared metadata, not a measured value. A crafted
- * entry that understates it does not get past the caps: fflate inflates each
- * entry into a buffer of exactly the declared size and stops there, so such an
- * entry comes back truncated (corrupt), never larger than declared. The spec
- * pins that behavior because the memory bound depends on it.
+ * Those sizes are declared, not measured, so the caps count the one that fflate
+ * obeys, which is the most it can return for the entry:
+ * - a compressed entry is inflated into a buffer of exactly `originalSize`, so
+ *   one that declares too little comes back truncated (corrupt), never larger;
+ * - a stored entry is copied by `size`, and its `originalSize` is not used.
+ * The spec pins both because the memory bound depends on them.
  */
-import * as fflateModule from 'fflate';
+import { unzipSync } from 'fflate';
 import {
     DEFAULT_ZIP_LIMITS,
     entryCountError,
@@ -42,7 +42,7 @@ export interface SafeUnzipOptions {
     /** Human-readable archive label used in error messages. */
     label?: string;
     /** Injectable fflate (defaults to the real module; used for testing/DI). */
-    fflate?: Pick<typeof fflateModule, 'unzipSync'>;
+    fflate?: { unzipSync: typeof unzipSync };
 }
 
 /**
@@ -53,20 +53,19 @@ export interface SafeUnzipOptions {
 export function safeUnzipSync(buffer: Uint8Array, options: SafeUnzipOptions = {}): Record<string, Uint8Array> {
     const { maxTotalBytes, maxEntryBytes, maxEntries } = { ...DEFAULT_ZIP_LIMITS, ...options.limits };
     const label = options.label ?? 'archive';
-    const fflate = options.fflate ?? fflateModule;
+    const fflate = options.fflate ?? { unzipSync };
     let cumulativeBytes = 0;
     let entryCount = 0;
 
     return fflate.unzipSync(buffer, {
-        filter: (file: { name: string; originalSize: number }) => {
+        filter: file => {
             entryCount++;
             if (entryCount > maxEntries) {
                 throw entryCountError(label, entryCount, maxEntries);
             }
 
-            // `originalSize` is the declared uncompressed size from the central
-            // directory; fflate never inflates past it (see the module comment).
-            const entrySize = file.originalSize;
+            // The most fflate can return for this entry (see the module comment).
+            const entrySize = file.compression ? file.originalSize : file.size;
             if (entrySize > maxEntryBytes) {
                 throw entrySizeError(label, file.name, entrySize, maxEntryBytes);
             }

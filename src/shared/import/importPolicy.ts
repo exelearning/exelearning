@@ -32,8 +32,8 @@ const MiB = 1024 * 1024;
 
 /**
  * Decompression safety limits (ZIP-bomb / resource-exhaustion protection).
- * All three caps are enforced against the declared uncompressed sizes in the
- * ZIP central directory before any entry is inflated.
+ * All three caps are enforced against the sizes declared in the ZIP central
+ * directory before any entry is inflated.
  */
 export interface ZipDecompressionLimits {
     /** Maximum total uncompressed bytes across all entries. */

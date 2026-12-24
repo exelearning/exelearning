@@ -60,6 +60,7 @@ import {
     entryCountError,
 } from './importPolicy';
 import type { ZipDecompressionLimits, ArchiveInspection, ArchiveEntryInfo } from './importPolicy';
+import { safeUnzipSync } from '../../utils/safe-unzip';
 
 import { LegacyXmlParser } from './LegacyXmlParser';
 import { generateId } from '../ids';
@@ -74,8 +75,8 @@ import { generateOdeId } from '../export/utils/odeId';
  * every entry fully decompressed in memory, so we MUST refuse oversized entries
  * BEFORE they are inflated.
  *
- * fflate exposes each entry's `originalSize` (the uncompressed size recorded in
- * the ZIP central directory) to the `filter` callback, and that callback runs
+ * fflate exposes each entry's sizes (as recorded in the ZIP central directory)
+ * to the `filter` callback, and that callback runs
  * *before* the entry is decompressed. We use it to enforce three independent
  * caps and abort by throwing — guaranteeing we never inflate beyond the cap.
  *
@@ -94,7 +95,7 @@ export type { ZipDecompressionLimits, ArchiveInspection, ArchiveEntryInfo } from
 /**
  * Inspect a ZIP archive's central directory WITHOUT inflating any entry.
  *
- * fflate's `filter` callback receives each entry's declared `originalSize` and
+ * fflate's `filter` callback receives each entry's declared sizes and
  * runs before decompression; returning `false` for every entry visits all the
  * central-directory metadata while inflating nothing. This is the preflight
  * used to decide whether an import is within the applicable limits (and whether
@@ -111,8 +112,9 @@ export function inspectZipArchive(buffer: Uint8Array, _label = 'ELP/ELPX archive
     let largestEntry: ArchiveEntryInfo | null = null;
 
     fflate.unzipSync(buffer, {
-        filter: (file: { name: string; originalSize: number }) => {
-            const size = file.originalSize;
+        filter: file => {
+            // Same size as safeUnzipSync counts.
+            const size = file.compression ? file.originalSize : file.size;
             const entry: ArchiveEntryInfo = { name: file.name, size };
             entries.push(entry);
             totalBytes += size;
@@ -166,63 +168,9 @@ export class ElpxImporter {
         this.zipLimits = validateZipLimits({ ...DEFAULT_ZIP_LIMITS, ...zipLimits });
     }
 
-    /**
-     * Decompress a ZIP buffer with hard limits enforced BEFORE inflation.
-     *
-     * fflate's `filter` callback receives each entry's `originalSize` (read from
-     * the ZIP central directory) and runs before that entry is decompressed.
-     * We use it to reject the archive the moment a per-entry, cumulative, or
-     * entry-count cap would be exceeded, throwing {@link ZipLimitError}. This
-     * guarantees the offending bytes are never materialised in memory, so a
-     * zip bomb cannot OOM the process.
-     *
-     * KNOWN LIMITATION (intentional, documented): `originalSize` is the
-     * *declared* uncompressed size in the central directory, i.e. it is
-     * attacker-controlled metadata, not a measured value. A crafted archive can
-     * understate `originalSize` so an entry passes the pre-inflation filter and
-     * then inflates to more bytes than declared. fflate decompresses
-     * synchronously and does not stream/abort mid-inflation through this filter,
-     * so we cannot enforce the cap against the *actual* inflated length here. We
-     * accept this trade-off: the declared-size check stops the common
-     * over-declared zip bomb cheaply and without inflation, and a single
-     * entry's actual overrun is bounded in practice by available memory; full
-     * defence would require a streaming inflater that aborts on byte count.
-     * `maxEntryBytes` therefore caps *declared* per-entry size, not guaranteed
-     * inflated size.
-     *
-     * @param buffer - Raw ZIP bytes
-     * @param label - Human-readable archive label for error messages
-     * @returns Map of entry path -> decompressed bytes
-     */
+    /** Decompress a ZIP buffer with the limits of this importer enforced BEFORE inflation. */
     private safeUnzip(buffer: Uint8Array, label: string): Record<string, Uint8Array> {
-        const { maxTotalBytes, maxEntryBytes, maxEntries } = this.zipLimits;
-        let cumulativeBytes = 0;
-        let entryCount = 0;
-
-        return fflate.unzipSync(buffer, {
-            filter: (file: { name: string; originalSize: number }) => {
-                entryCount++;
-                if (entryCount > maxEntries) {
-                    throw entryCountError(label, entryCount, maxEntries);
-                }
-
-                // NOTE: `originalSize` is the attacker-declared uncompressed
-                // size from the central directory, not a measured value (see the
-                // KNOWN LIMITATION in this method's doc comment). It is checked
-                // before inflation as a cheap zip-bomb guard.
-                const entrySize = file.originalSize;
-                if (entrySize > maxEntryBytes) {
-                    throw entrySizeError(label, file.name, entrySize, maxEntryBytes);
-                }
-
-                cumulativeBytes += entrySize;
-                if (cumulativeBytes > maxTotalBytes) {
-                    throw totalSizeError(label, cumulativeBytes, maxTotalBytes);
-                }
-
-                return true;
-            },
-        });
+        return safeUnzipSync(buffer, { label, limits: this.zipLimits });
     }
 
     /**
