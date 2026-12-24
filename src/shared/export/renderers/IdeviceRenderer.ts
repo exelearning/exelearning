@@ -254,7 +254,8 @@ ${contentHtml}
         if (!html || !/<iframe/i.test(html)) return html;
         const POLICY = ' referrerpolicy="strict-origin-when-cross-origin"';
         // Quoted attribute values are consumed whole, so a ">" inside one does not end the tag.
-        const IFRAME_TAG = /<iframe\b(?:"[^"]*"|'[^']*'|[^"'>])*>/gi;
+        // A "<" ends the search, so that many tags that are not closed are read only once.
+        const IFRAME_TAG = /<iframe\b(?:"[^"]*"|'[^']*'|[^"'<>])*>/gi;
         return html.replace(IFRAME_TAG, tag => {
             if (/\breferrerpolicy\s*=/i.test(tag)) return tag;
             const srcMatch = tag.match(/\bsrc\s*=\s*["']([^"']+)["']/i);

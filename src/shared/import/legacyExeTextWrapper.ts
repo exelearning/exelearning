@@ -99,9 +99,8 @@ export function stripLegacyExeTextWrapper(html: string): string {
     }
 
     const leadingWhitespaceLength = html.match(/^\s*/)?.[0].length ?? 0;
-    const trailingWhitespaceLength = html.match(/\s*$/)?.[0].length ?? 0;
     let coreStart = leadingWhitespaceLength;
-    const coreEnd = html.length - trailingWhitespaceLength;
+    const coreEnd = html.trimEnd().length;
 
     while (coreStart < coreEnd && html.charCodeAt(coreStart) === 0xfeff) {
         coreStart++;

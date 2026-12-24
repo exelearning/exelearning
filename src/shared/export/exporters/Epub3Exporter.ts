@@ -843,7 +843,7 @@ export class Epub3Exporter extends BaseExporter {
             let xhtml = new XMLSerializer().serializeToString(doc);
 
             // The serializer keeps empty style attributes; drop them for cleanliness.
-            xhtml = xhtml.replace(/\s+style=["']\s*["']/g, '');
+            xhtml = xhtml.replace(/\sstyle=["']\s*["']/g, '');
 
             return xhtml;
         } catch {
@@ -864,9 +864,10 @@ export class Epub3Exporter extends BaseExporter {
         let xhtml = html.replace(textPattern, (_match, script) => script ?? '&lt;');
 
         // Self-close void elements, scanning attributes safely so a `>` inside a quoted
-        // attribute value does not prematurely end the tag.
-        const voidPattern = new RegExp(`<(${VOID_ELEMENTS.join('|')})\\b((?:"[^"]*"|'[^']*'|[^>"'])*?)\\s*/?>`, 'gi');
-        xhtml = xhtml.replace(voidPattern, (_match, tag, attrs) => `<${tag}${attrs.replace(/\s+$/, '')} />`);
+        // attribute value does not prematurely end the tag. A `<` ends the search and the spaces
+        // are trimmed afterwards, so that a long text is read only once.
+        const voidPattern = new RegExp(`<(${VOID_ELEMENTS.join('|')})\\b((?:"[^"]*"|'[^']*'|[^<>"'])*?)/?>`, 'gi');
+        xhtml = xhtml.replace(voidPattern, (_match, tag, attrs) => `<${tag}${attrs.trimEnd()} />`);
 
         // Rewrite only internal page links (href/src) from .html to .xhtml.
         const linkPattern = /\b(href|src)=("([^"]*)"|'([^']*)')/gi;
@@ -878,7 +879,7 @@ export class Epub3Exporter extends BaseExporter {
         });
 
         // Remove empty style attributes.
-        xhtml = xhtml.replace(/\s+style=["']\s*["']/g, '');
+        xhtml = xhtml.replace(/\sstyle=["']\s*["']/g, '');
 
         return xhtml;
     }

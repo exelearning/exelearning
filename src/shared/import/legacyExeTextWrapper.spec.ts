@@ -81,4 +81,12 @@ describe('stripLegacyExeTextWrapper', () => {
         const input = '<div class="exe-text"><p>Broken';
         expect(stripLegacyExeTextWrapper(input)).toBe(input);
     });
+
+    it('goes only once through a long run of spaces', () => {
+        const content = `<p>a${' '.repeat(100_000)}b</p>`;
+        const start = performance.now();
+
+        expect(stripLegacyExeTextWrapper(`<div class="exe-text">${content}</div>`)).toBe(content);
+        expect(performance.now() - start).toBeLessThan(1000);
+    });
 });

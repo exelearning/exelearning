@@ -1358,10 +1358,10 @@ describe('htmlToXhtml conversion (H11 corruption fixes)', () => {
 
     it('writes as text the signs that are not a tag, without the parser', async () => {
         const script = '<script>if (1 < 2) go();</script>';
-        const result = await buildExporter(`${script}<p>${'a < b <3 <br>'.repeat(60)}</p>`).export();
+        const result = await buildExporter(`${script}<P>${'a < b <3 <BR>'.repeat(60)}</P><!-- c -->`).export();
 
         expect(result.success).toBe(true);
-        expect(zip.files.get('EPUB/index.xhtml')).toContain('a &lt; b &lt;3 <br /></p>');
+        expect(zip.files.get('EPUB/index.xhtml')).toContain('a &lt; b &lt;3 <BR /></P><!-- c -->');
         expect(zip.files.get('EPUB/index.xhtml')).toContain(script);
     });
 
@@ -1370,6 +1370,35 @@ describe('htmlToXhtml conversion (H11 corruption fixes)', () => {
 
         expect(result.success).toBe(true);
         expect(zip.files.get('EPUB/index.xhtml')).toContain('<br />');
+    });
+
+    it.each([
+        ['', ''],
+        [' without the parser', '<a xmlns:n="u">'.repeat(300)],
+    ])('removes an empty style attribute%s', async (_name, start) => {
+        await buildExporter(`${start}<b style="">x</b>${start.replace(/<a[^>]*>/g, '</a>')}`).export();
+
+        expect(zip.files.get('EPUB/index.xhtml')).toContain('<b>x</b>');
+    });
+
+    it('does not close a tag that has another one inside, without the parser', async () => {
+        await buildExporter(`${'<a xmlns:n="u">'.repeat(300)}<br <i>x</i>${'</a>'.repeat(300)}`).export();
+
+        expect(zip.files.get('EPUB/index.xhtml')).toContain('<br <i>x</i>');
+    });
+
+    it.each([
+        ['a text', (spaces: string) => `<p>a${spaces}b</p>`],
+        [
+            'a tag, without the parser',
+            (spaces: string) => `${'<a xmlns:n="u">'.repeat(300)}<br${spaces}hidden>${'</a>'.repeat(300)}`,
+        ],
+    ])('goes only once through a long run of spaces in %s', async (_name, html) => {
+        const start = performance.now();
+        const result = await buildExporter(html(' '.repeat(150_000))).export();
+
+        expect(result.success).toBe(true);
+        expect(performance.now() - start).toBeLessThan(1000);
     });
 
     it('(a) leaves external .html links unchanged', async () => {

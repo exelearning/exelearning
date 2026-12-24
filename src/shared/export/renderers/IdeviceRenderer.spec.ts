@@ -2080,6 +2080,14 @@ describe('IdeviceRenderer', () => {
             expect(out.match(/<iframe/gi)).toHaveLength(1);
         });
 
+        it('goes only once through many tags that are not closed', () => {
+            const html = '<iframe '.repeat(5000);
+            const start = performance.now();
+
+            for (let i = 0; i < 5; i++) expect(renderer.addReferrerPolicyToEmbeds(html)).toBe(html);
+            expect(performance.now() - start).toBeLessThan(1000);
+        });
+
         it('matches the provider by hostname, not by substring', () => {
             // A lookalike host that merely contains "vimeo.com" is not the provider.
             const html = '<iframe src="https://vimeo.com.attacker.io/x"></iframe>';
