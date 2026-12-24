@@ -129,6 +129,27 @@ describe('form iDevice export', () => {
       expect(document.querySelectorAll('.form-feedback-message')).toHaveLength(1);
     });
 
+    it('never scores a single-choice question saved with no right answer', () => {
+      const data = render({
+        activityType: 'selection', selectionType: 'single', baseText: 'Question',
+        answers: [[false, 'A'], [false, 'B']],
+      });
+      $form.checkAllQuestions(data);
+      expect(data.rightQuestions).toBe(0);
+      document.querySelector('input').checked = true;
+      $form.checkAllQuestions(data);
+      expect(data.rightQuestions).toBe(0);
+    });
+
+    it('still scores a blank answer to a multiple-choice question with no right answer', () => {
+      const data = render({
+        activityType: 'selection', selectionType: 'multiple', baseText: 'Question',
+        answers: [[false, 'A'], [false, 'B']],
+      });
+      $form.checkAllQuestions(data);
+      expect(data.rightQuestions).toBe(1);
+    });
+
     it('keeps the common feedback for checkboxes and safely renders option images', () => {
       const image = { src: 'one.png', alt: 'A "quote" < 3', width: '80', height: 'bad' };
       const question = {

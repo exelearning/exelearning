@@ -1772,13 +1772,18 @@ var $form = {
                     if (typeof feedback === 'string') selectedFeedback = feedback;
                 }
             });
-        const answerElement = $(`#SelectionAnswer_${questionId}`, $question)
-            .text()
-            .split(',');
+        const rightAnswers = $(`#SelectionAnswer_${questionId}`, $question).text();
+        const answerElement = rightAnswers.split(',');
         const results = answersValues.map((value, index) =>
             answerElement.includes(index.toString()) ? value : !value
         );
-        const isCorrect = results.every((result) => result);
+        // A single-choice question saved with no right option, as an old
+        // package may hold, cannot be answered right: a blank answer must
+        // not score. A multiple-choice one may ask for no box ticked.
+        const unanswerable =
+            rightAnswers.trim() === '' &&
+            $question.find(`input[name="${questionId}_SelectionQuestion"][type="radio"]`).length > 0;
+        const isCorrect = !unanswerable && results.every((result) => result);
         if (isCorrect) {
             data.rightQuestions++;
         } else {
