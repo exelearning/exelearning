@@ -3021,6 +3021,11 @@ var $eXeTrivial = {
         } else if (mQuextion.type === 3) {
             let text = mQuextion.eText;
             $('#trivialEText-' + instance).html(text);
+            if ($exeDevices.iDevice.gamification.math.hasLatex(text)) {
+                $exeDevices.iDevice.gamification.math.updateLatex(
+                    '#trivialEText-' + instance
+                );
+            }
             $('#trivialCover-' + instance).hide();
             $('#trivialEText-' + instance).show();
 

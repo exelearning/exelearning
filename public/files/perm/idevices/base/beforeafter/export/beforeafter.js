@@ -323,6 +323,10 @@ var $eXeBeforeAfter = {
             if (card.eTextBk.length > 0) {
                 $titleBefore.html(card.eTextBk).show();
             }
+            // These texts change with every pair of images, so their formulas are drawn here.
+            const math = $exeDevices.iDevice.gamification.math;
+            const $texts = $titleAfter.add($titleBefore).add($description);
+            if (math.hasLatex($texts.text())) math.updateLatex($texts);
             $nubmerInfo.text(
                 `${mOptions.msgs.msgImage}: ${number + 1}/${mOptions.cardsGame.length}`
             );
