@@ -281,26 +281,6 @@ export abstract class BaseLegacyHandler implements IdeviceHandler {
     }
 
     /**
-     * Find elements by class name containing a substring (xmldom-compatible)
-     * @param parent - Parent element
-     * @param tagName - Tag name to search for
-     * @param classSubstring - Substring that must be in the class attribute
-     * @returns Array of matching elements
-     */
-    protected getElementsByClassContains(parent: Element, tagName: string, classSubstring: string): Element[] {
-        const elements: Element[] = [];
-        const allElements = parent.getElementsByTagName(tagName);
-        for (let i = 0; i < allElements.length; i++) {
-            const el = allElements[i] as Element;
-            const className = el.getAttribute('class') || '';
-            if (className.includes(classSubstring)) {
-                elements.push(el);
-            }
-        }
-        return elements;
-    }
-
-    /**
      * Extract content from a TextAreaField instance
      *
      * @param fieldInst - TextAreaField instance element

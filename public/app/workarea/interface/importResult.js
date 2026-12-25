@@ -3,8 +3,8 @@
  *
  * `YjsProjectBridge.importFromElpx` (reached via `importFromElpxViaYjs`) resolves
  * to `{ cancelled: true }` — optionally with `{ error: 'zip-limit' }` — instead of
- * throwing when an import is rejected (an archive entry over the applicable size
- * limit) or cancelled (the user declines the desktop large-file confirmation).
+ * throwing when an import is rejected (a file over the import
+ * limits) or cancelled (the user declines the desktop large-file confirmation).
  *
  * Every caller MUST honor this shape and skip the success UI, save, and refresh
  * steps when it is present, otherwise a rejected/cancelled import is reported as a

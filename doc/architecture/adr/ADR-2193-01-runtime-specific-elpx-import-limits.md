@@ -106,18 +106,19 @@ We will introduce a shared `importPolicy` module
 
 - `CONSERVATIVE_ZIP_LIMITS` (= `DEFAULT_ZIP_LIMITS`): 200 MiB/entry, 500 MiB
   total, 10 000 entries, 500 000 tags and attributes in a document — applied to
-  hosted web, server, CLI, static PWA and embedded imports. A page, block or
-  activity counts as 25 tags.
+  hosted web, server, CLI, static PWA and embedded imports.
 - `DESKTOP_ZIP_LIMITS`: **1 GiB/entry, 2 GiB total, 10 000 entries, 3 000 000
   tags and attributes in a document** — applied only to the Electron desktop
   runtime. These bound the synchronous in-memory extraction; they are not a
-  claim that it is safe for arbitrarily large archives.
+  claim that it is safe for arbitrarily large archives. In both, a page, block or
+  activity counts as 25 tags, and the values in the settings of the activities and
+  the HTML that is parsed again have the same limit, each on its own.
 - `DESKTOP_CONFIRM_ENTRY_BYTES` (= the conservative per-entry cap, 200 MiB): the
   threshold above which the desktop app asks the user to confirm a large import.
 
 The core `ElpxImporter` stays environment-agnostic: it validates the limits it
 receives at construction (`validateZipLimits`) and rejects invalid
-configurations (non-finite, non-positive, non-integer entry counts, or an entry
+configurations (non-finite, non-positive, non-integer counts, or an entry
 cap greater than the total cap). `ZipLimitError` carries structured
 `ZipLimitDetails` (kind, entry name, actual/limit values) so UI code renders
 actionable messages without parsing strings.
@@ -160,10 +161,8 @@ warns before exporting an ELPX whose assets exceed the desktop policy
 
 ## Risks
 
-- Declared-size trust: `originalSize` is attacker-controlled central-directory
-  metadata; a crafted archive could understate it (a pre-existing, documented
-  limitation of `safeUnzip`, unchanged here). The desktop caps still bound the
-  declared sizes and the entry count.
+- Declared sizes: the caps count the size that `fflate` obeys for each entry, so
+  one that declares less comes back truncated, never larger (ADR-2006-02).
 - Memory pressure on low-RAM desktop machines for multi-GB projects; mitigated
   by the confirmation and the 2 GiB total cap, and flagged as follow-up.
 

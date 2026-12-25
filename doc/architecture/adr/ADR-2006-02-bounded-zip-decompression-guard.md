@@ -95,8 +95,8 @@ which runs BEFORE each entry is inflated. All four sinks delegate to it.
   `src/shared/import/importPolicy.ts`, the policy the ELP/ELPX importer already
   uses, so there is one error type and one set of conservative caps.
 - Consumers delegating to the shared guard: `src/services/admin-upload-validator.ts`,
-  `src/services/zip.ts`, and `src/services/folder-manager.ts`. The ELP/ELPX
-  importer keeps its own runtime-specific limits (ADR-2193-01).
+  `src/services/zip.ts`, `src/services/folder-manager.ts`, and the ELP/ELPX
+  importer, which passes its own runtime-specific limits (ADR-2193-01).
 - Tests: `src/utils/safe-unzip.spec.ts` (per-entry, cumulative, and entry-count
   caps; DI-injected fflate). The import-path ZIP-bomb guard tests were made fast
   and deterministic (commit `eb775aabd`, "test(import): make ZIP-bomb guard

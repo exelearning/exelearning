@@ -37,10 +37,6 @@ class TestHandler extends BaseLegacyHandler {
     public testGetDirectChildrenByTagName(parent: Element, tagName: string): Element[] {
         return this.getDirectChildrenByTagName(parent, tagName);
     }
-
-    public testGetElementsByClassContains(parent: Element, tagName: string, classSubstring: string): Element[] {
-        return this.getElementsByClassContains(parent, tagName, classSubstring);
-    }
 }
 
 /**
@@ -806,44 +802,6 @@ describe('BaseLegacyHandler', () => {
                 </dictionary>
             `);
             expect(handler.findDictIntValue(dict, 'zero')).toBe(0);
-        });
-    });
-
-    describe('getElementsByClassContains (lines 287-296)', () => {
-        it('should find elements by class substring', () => {
-            const parent = createDomElement(`
-                <root>
-                    <div class="field-text-area"/>
-                    <div class="field-select"/>
-                    <div class="field-text-input"/>
-                    <div class="other"/>
-                </root>
-            `);
-            const result = handler.testGetElementsByClassContains(parent, 'div', 'field-text');
-            expect(result.length).toBe(2);
-            expect(result[0].getAttribute('class')).toBe('field-text-area');
-            expect(result[1].getAttribute('class')).toBe('field-text-input');
-        });
-
-        it('should return empty array when no matches', () => {
-            const parent = createDomElement(`
-                <root>
-                    <div class="other"/>
-                </root>
-            `);
-            const result = handler.testGetElementsByClassContains(parent, 'div', 'field');
-            expect(result.length).toBe(0);
-        });
-
-        it('should handle elements without class attribute', () => {
-            const parent = createDomElement(`
-                <root>
-                    <div/>
-                    <div class="field"/>
-                </root>
-            `);
-            const result = handler.testGetElementsByClassContains(parent, 'div', 'field');
-            expect(result.length).toBe(1);
         });
     });
 

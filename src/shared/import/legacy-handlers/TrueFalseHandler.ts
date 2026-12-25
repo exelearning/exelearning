@@ -136,8 +136,9 @@ export class TrueFalseHandler extends BaseLegacyHandler {
             // Alternative key used in some versions - look for TextAreaField by class
             let altTextArea: Element | null | undefined = questionTextArea;
             if (!altTextArea) {
-                const instances = this.getElementsByClassContains(qDict, 'instance', 'TextAreaField');
-                altTextArea = instances[0];
+                altTextArea = this.getDirectChildrenByTagName(qDict, 'instance').find(inst =>
+                    inst.getAttribute('class')?.includes('TextAreaField'),
+                );
             }
             const questionText = altTextArea ? this.extractTextAreaFieldContent(altTextArea) : '';
 

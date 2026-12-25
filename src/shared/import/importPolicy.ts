@@ -143,7 +143,7 @@ const NAME = `[^${SPACE}<>"'=]+`;
 const HTML_NODE = `(?:<${NAME}|${NAME}(?:[${SPACE}]*=[${SPACE}]*(?:"[^<"]*"|'[^<']*'))?)(?:[${SPACE}]*/?>[^<]*)?|["']`;
 
 /** The same, or a whole comment, instruction, CDATA section, end tag or doctype that only names a file. */
-const XML_NODE = String.raw`(?:<!--[^]*?(?:-->|$)|<\?[^]*?(?:\?>|$)|<!\[CDATA\[[^]*?(?:\]\]>|$)|</[^>]*>?|<!DOCTYPE[^<>"']*(?:"[^<>"]*"\s*){0,2}>)[^<]*|${HTML_NODE}`;
+const XML_NODE = String.raw`(?:<!--[^]*?(?:-->|$)|<\?[^]*?(?:\?>|$)|<!\[CDATA\[[^]*?(?:\]\]>|$)|</[^>]*>?|<!DOCTYPE[^<>"'[]*(?:(?:"[^<>"]*"|'[^<>']*')\s*){0,2}(?:\[\s*]\s*)?>)[^<]*|${HTML_NODE}`;
 
 /** Elements that count more the longer a page is, because the parser looks for their end in all the rest. */
 const RAW_TEXT = /^<(?:script|style|textarea|title)\b/i;
@@ -155,10 +155,15 @@ export const PART_WEIGHT = 25;
 /**
  * Whether the parser would build more than `limit` nodes from a text. It may count too many but
  * never too few, also when the text is not well formed: after a quote that starts no value, or in
- * any other doctype, it is no longer known what is inside a value or a comment, so every word
- * counts. Ten entities count as one node.
+ * a doctype that does more than name a file, it is no longer known what is inside a value or a
+ * comment, so every word counts. Ten entities count as one node.
  */
 export function exceedsNodeLimit(text: string, mimeType: 'text/xml' | 'text/html', limit: number): boolean {
+    return countNodes(text, mimeType, limit) > limit;
+}
+
+/** The count of {@link exceedsNodeLimit}, which stops above the limit. */
+export function countNodes(text: string, mimeType: 'text/xml' | 'text/html', limit: number): number {
     const html = mimeType === 'text/html';
     let nodes = new RegExp(html ? HTML_NODE : XML_NODE, 'g');
     let match: RegExpExecArray | null;
@@ -166,7 +171,7 @@ export function exceedsNodeLimit(text: string, mimeType: 'text/xml' | 'text/html
     for (let at = text.indexOf('&'); at >= 0; at = text.indexOf('&', at + 1)) entities++;
     let count = Math.floor(entities / 10);
     while (count <= limit && (match = nodes.exec(text))) {
-        count += html && RAW_TEXT.test(match[0]) ? 1 + Math.floor(text.length / 30_000) : 1;
+        count += html && RAW_TEXT.test(match[0]) ? 1 + Math.floor(text.length / 10_000) : 1;
         if (PART.test(match[0])) count += PART_WEIGHT - 1;
         if (match[0] === '"' || match[0] === "'" || (!html && match[0] === '<!DOCTYPE')) {
             const { lastIndex } = nodes;
@@ -174,7 +179,7 @@ export function exceedsNodeLimit(text: string, mimeType: 'text/xml' | 'text/html
             nodes.lastIndex = lastIndex;
         }
     }
-    return count > limit;
+    return count;
 }
 
 /** The name of the first tag of a document, without building its tree. */
@@ -193,7 +198,7 @@ const MAX_SLOW_MARKUP = 100;
 const MAX_REPORTS = 100;
 
 /**
- * Make an `@xmldom/xmldom` parser refuse two things that take it longer the more there are of them:
+ * Make an `@xmldom/xmldom` parser refuse two things whose time grows with the square of their number:
  * namespaces declared inside each other, because it goes through all of them for every name, and
  * tags that it cannot read, because it goes back and reads them as text. This is done in the object
  * that builds its tree because only the parser knows what is a tag in a page.
@@ -228,7 +233,7 @@ export function limitParser<T>(parser: T): T {
     return parser;
 }
 
-/** The kind of decompression cap a {@link ZipLimitError} refers to. */
+/** The kind of limit a {@link ZipLimitError} refers to. */
 export type ZipLimitKind = 'entry-size' | 'total-size' | 'entry-count' | 'node-count';
 
 /**
@@ -244,8 +249,8 @@ export interface ZipLimitDetails {
 }
 
 /**
- * Thrown when a ZIP archive would exceed the configured decompression limits.
- * The inflate is aborted before the offending data is materialised in memory.
+ * Thrown when a ZIP archive, or its document, is over the configured limits,
+ * before the entry is inflated or the tree of the document is built.
  * Carries {@link ZipLimitDetails} so callers can build actionable messages.
  */
 export class ZipLimitError extends Error {

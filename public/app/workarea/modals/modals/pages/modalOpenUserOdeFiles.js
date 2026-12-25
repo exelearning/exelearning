@@ -1452,10 +1452,10 @@ export default class modalOpenUserOdeFiles extends Modal {
                     try {
                         Logger.log('[OpenFile] Static mode - importing file:', odeFileName);
 
-                        // Clear the previous project's assets/metadata only AFTER the import
-                        // preflight/confirmation gate passes (handled inside importFromElpx via
+                        // Clear the previous project's assets/metadata only once the new
+                        // document has been read (handled inside importFromElpx via
                         // the clearPreviousProject option). This guarantees that cancelling a
-                        // large-file confirmation, or rejecting an over-limit archive, leaves
+                        // large-file confirmation, or rejecting a file over the limits, leaves
                         // the current project untouched. See issue #2193.
                         const importResult = await yjsBridge.importFromElpx(odeFile, {
                             onProgress: (progress) => importProgress.update(progress),

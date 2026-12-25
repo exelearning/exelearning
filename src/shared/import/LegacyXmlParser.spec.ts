@@ -2249,7 +2249,10 @@ ${textArea(`${ref}0`, html)}
     describe('content that a project repeats', () => {
         const long = `<p>${'x'.repeat(100_000)}</p>`;
 
-        const tooMany = 'exceeds the maximum allowed number of tags';
+        const tooMany = expect.objectContaining({
+            name: 'ZipLimitError',
+            details: expect.objectContaining({ kind: 'node-count' }),
+        });
         const limited = (maxNodes: number) =>
             new LegacyXmlParser({ log: () => {}, warn: () => {}, error: () => {} }, maxNodes);
 
@@ -2276,30 +2279,76 @@ ${textArea(`${ref}0`, html)}
         const field = `<instance class="exe.engine.field.TextAreaField" reference="8"><dictionary>${tags(1000)}</dictionary></instance>`;
         const inside = (count: number): string =>
             count ? activity(tags(100) + nodeXml(`n${count}`, 'Page', { idevices: inside(count - 1) })) : '';
+        const insideText = (count: number): string =>
+            count
+                ? activity(
+                      `<string role="key" value="content"/><unicode>${tags(100)}${nodeXml(`n${count}`, 'Page', { idevices: insideText(count - 1) })}</unicode>`,
+                  )
+                : '';
 
         it.each([
             [
                 'the same activity',
                 2000,
-                [39, 40],
+                [9, 10],
                 (count: number) => singlePage(activity(tags(1000)) + '<reference key="9"/>'.repeat(count - 1)),
             ],
             [
                 'the same field',
                 2000,
-                [5, 70],
+                [5, 15],
                 (count: number) =>
                     singlePage(
                         activity('<string role="key" value="fields"/><list><reference key="8"/></list>').repeat(count),
                         `<string role="key" value="f"/>${field}`,
                     ),
             ],
-            ['activities inside each other', 12_000, [5, 70], (count: number) => singlePage(inside(count))],
+            [
+                'the same comments',
+                2000,
+                [5, 15],
+                (count: number) =>
+                    singlePage(activity('<!-- -->'.repeat(1000)) + '<reference key="9"/>'.repeat(count - 1)),
+            ],
+            [
+                'the same attributes',
+                2000,
+                [5, 15],
+                (count: number) =>
+                    singlePage(
+                        activity(`<a ${Array.from({ length: 1000 }, (_, i) => `a${i}=""`).join(' ')}/>`) +
+                            '<reference key="9"/>'.repeat(count - 1),
+                    ),
+            ],
+            [
+                'the same long text',
+                2000,
+                [5, 15],
+                (count: number) =>
+                    singlePage(activity(`<!--${'x'.repeat(100_000)}-->`) + '<reference key="9"/>'.repeat(count - 1)),
+            ],
+            [
+                'the field around them',
+                2000,
+                [5, 15],
+                (count: number) =>
+                    singlePage(
+                        '<reference key="9"/>'.repeat(count),
+                        `<string role="key" value="f"/><instance class="exe.engine.field.TextAreaField"><dictionary>${activity('')}${tags(1000)}</dictionary></instance>`,
+                    ),
+            ],
+            ['pages inside a text', 12_000, [5, 70], (count: number) => singlePage(insideText(count))],
         ])('refuses a project that reads too many times %s', (_name, maxNodes, [few, many], project) => {
             parser = limited(maxNodes);
 
             for (const _ of [1, 2]) expect(() => parser.parse(project(few))).not.toThrow();
             expect(() => parser.parse(project(many))).toThrow(tooMany);
+        });
+
+        it('does not count again the pages that are inside an activity', () => {
+            const { pages } = limited(12_000).parse(singlePage(inside(70)));
+
+            expect(pages).toHaveLength(71);
         });
 
         it('counts a page or an activity as 25 tags', () => {
@@ -3044,6 +3093,27 @@ ${textArea('31', '<p>What do you think?</p>')}
             expect(dev.type).toBe('rubric');
             expect(dev.htmlView).toContain('exe-rubrics-strings');
             expect(dev.htmlView).not.toContain('exe-rubrics-DataGame');
+        });
+
+        it('keeps the legacy markup when a cell has more than 100 fields', () => {
+            const table = (count: number) =>
+                `<table class="exe-table"><tr><th>C1</th><td>D1${'<input/>'.repeat(count)}</td></tr></table>${strings}`;
+
+            expect(rubric(table(100)).htmlView).toContain('exe-rubrics-DataGame');
+            expect(rubric(table(101)).htmlView).not.toContain('exe-rubrics-DataGame');
+        });
+
+        it('keeps the legacy markup once all that the project has parsed is over the node limit', () => {
+            parser = new LegacyXmlParser({ log: () => {}, warn: () => {}, error: () => {} }, 1000);
+            const html = `<table class="exe-table"><tr><th>C1</th><td>D1</td></tr></table>${strings}${'<br/>'.repeat(300)}`;
+            const parsed = () =>
+                Array.from({ length: 5 }, () => (parser as any).normalizeLegacyRubricHtml(html)).filter(result =>
+                    result.includes('exe-rubrics-DataGame'),
+                ).length;
+
+            expect(parsed()).toBe(3);
+            parser.parse(pkg(''));
+            expect(parsed()).toBe(3);
         });
 
         it.each([

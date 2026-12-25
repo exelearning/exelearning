@@ -211,4 +211,20 @@ test.describe('Desktop large-asset ELPX import (#2193)', () => {
         // The confirmation modal must never have been shown.
         await expect(page.locator('#modalConfirm')).toBeHidden();
     });
+
+    test('hosted/static: a project over the tag limit says that it was not imported', async ({ staticPage }) => {
+        const page = staticPage;
+        const c = buildScaledCase();
+
+        const initialLen = await startImport(page, {
+            isDesktop: false,
+            base64: c.base64,
+            runtimeLimits: { ...c.limits.desktop, maxNodes: 3 },
+            confirmEntryThreshold: c.limits.confirmEntryThreshold,
+        });
+
+        expect(await readImportResult(page)).toEqual({ cancelled: true, error: 'zip-limit' });
+        await expect(page.locator('#modalAlert')).toContainText('The project was not imported.');
+        expect(await navLength(page)).toBe(initialLen);
+    });
 });

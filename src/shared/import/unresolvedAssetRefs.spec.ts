@@ -125,10 +125,11 @@ describe('addUnresolvedAssetRefs', () => {
 
         addUnresolvedAssetRefs(report, 'c1', 'classify', '{{context_path}}/rabbit.svg');
         addUnresolvedAssetRefs(report, 'c2', 'text', '{{context_path}}/leon.svg');
+        addUnresolvedAssetRefs(report, 'c2', 'text', '{{context_path}}/lion.mp3');
 
         expect(report).toEqual([
             { componentId: 'c1', ideviceType: 'classify', paths: ['rabbit.svg'] },
-            { componentId: 'c2', ideviceType: 'text', paths: ['leon.svg'] },
+            { componentId: 'c2', ideviceType: 'text', paths: ['leon.svg', 'lion.mp3'] },
         ]);
     });
 });

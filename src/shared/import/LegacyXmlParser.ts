@@ -22,7 +22,7 @@ import {
     DEFAULT_ZIP_LIMITS,
     PART_WEIGHT,
     assertWithinNodeLimit,
-    exceedsNodeLimit,
+    countNodes,
     limitParser,
     nodeCountError,
 } from './importPolicy';
@@ -128,7 +128,8 @@ export class LegacyXmlParser {
     private instanceByReferenceMap: Map<string, Element> = new Map();
     private projectLanguage: string = '';
     private activitiesLength = 0;
-    private elementsRead = 0;
+    private nodesRead = 0;
+    private htmlNodes = 0;
     private logger: Logger;
     private maxNodes: number;
 
@@ -431,8 +432,8 @@ export class LegacyXmlParser {
         // Preprocess XML to fix encoding issues from eXe 2.x
         this.xmlContent = this.preprocessLegacyXml(xmlContent);
         this.activitiesLength = 0;
-        this.elementsRead = 0;
-        // The importer has counted the original text, but decoding its escapes can add tags
+        this.nodesRead = 0;
+        this.htmlNodes = 0;
         assertWithinNodeLimit('Project content', this.xmlContent, 'text/xml', this.maxNodes);
 
         // Parse XML using @xmldom/xmldom (works in both Node.js and browser)
@@ -544,24 +545,41 @@ export class LegacyXmlParser {
     /**
      * Resolve a `<reference key="..."/>` placeholder to its target `instance` element.
      *
-     * O(1) replacement for the former
-     * `getElementsByAttribute(this.xmlDoc, 'instance', 'reference', refKey)[0]` scans.
+     * It is looked up in {@link instanceByReferenceMap}, and counted (see {@link countContent}).
      * Returns `undefined` when no matching instance exists, mirroring the previous
      * `[0]`-on-empty-array behavior so callers' missing-reference handling is unchanged.
      */
     private getInstanceByReference(refKey: string): Element | undefined {
         const instance = this.instanceByReferenceMap.get(refKey);
-        if (instance) this.countElements(instance);
+        if (instance) this.countContent(instance);
         return instance;
     }
 
     /**
-     * Count what an activity or a field holds before reading it. A project can read the same several times, because of
-     * its references and because a page can be inside an activity of another one. Real ones read up to 580,000 elements.
+     * Count what an activity or a field holds before reading it, because a project can refer to the same one many times.
+     * A page that is inside is not read with them. A text is read with all that it holds.
      */
-    private countElements(instance: Element): void {
-        this.elementsRead += this.getElementsByTagName(instance, '*').length;
-        if (this.elementsRead > 20 * this.maxNodes) throw nodeCountError('Project content', this.maxNodes);
+    private countContent(instance: Element): void {
+        const pending: [Node | null, boolean][] = [[instance.firstChild, false]];
+        while (pending.length > 0) {
+            const [node, inText] = pending.pop()!;
+            if (!node) continue;
+            pending.push([node.nextSibling, inText]);
+            this.nodesRead += 1 + (node.nodeValue?.length ?? 0) / 100;
+            if (node.nodeType !== 1) continue;
+            const { tagName, attributes, firstChild } = node as Element;
+            for (let i = 0; i < attributes.length; i++) this.nodesRead += 1 + attributes[i].value.length / 100;
+            const isText = inText || tagName === 'string' || tagName === 'unicode';
+            const isPage = (node as Element).getAttribute('class') === 'exe.engine.node.Node';
+            if (isText || !isPage) pending.push([firstChild, isText]);
+        }
+        if (this.nodesRead > 5 * this.maxNodes) throw nodeCountError('Project content', this.maxNodes);
+    }
+
+    /** Whether this HTML can be parsed: the limit is for all that the project has parsed. */
+    private canParseHtml(html: string): boolean {
+        this.htmlNodes += countNodes(html, 'text/html', this.maxNodes - this.htmlNodes);
+        return this.htmlNodes <= this.maxNodes;
     }
 
     /**
@@ -1311,7 +1329,7 @@ export class LegacyXmlParser {
 
         for (const child of directChildren) {
             if (child.tagName === 'instance') {
-                this.countElements(child);
+                this.countContent(child);
                 instancesToProcess.push(child);
             } else if (child.tagName === 'reference') {
                 const refKey = child.getAttribute('key');
@@ -1516,6 +1534,7 @@ export class LegacyXmlParser {
                 if (!idevice.htmlView && className.includes('FreeTextIdevice')) {
                     const parentTextArea = this.findParentTextAreaField(inst);
                     if (parentTextArea) {
+                        this.countContent(parentTextArea);
                         idevice.htmlView = this.extractTextFieldContent(parentTextArea);
                         if (idevice.htmlView) {
                             this.logger.log(`[LegacyXmlParser] FreeTextIdevice content from parent TextAreaField`);
@@ -1667,7 +1686,7 @@ export class LegacyXmlParser {
         if (!htmlView) return '';
 
         const normalizedLegacyClasses = htmlView.replace(/exe-rubric([^s])/g, 'exe-rubrics$1');
-        if (exceedsNodeLimit(normalizedLegacyClasses, 'text/html', this.maxNodes)) return normalizedLegacyClasses;
+        if (!this.canParseHtml(normalizedLegacyClasses)) return normalizedLegacyClasses;
 
         let htmlDoc: Document;
         try {
@@ -1816,6 +1835,8 @@ export class LegacyXmlParser {
                 const clonedCell = cells[i].cloneNode(true) as Element;
 
                 const inputs = this.getElementsByTagName(clonedCell, 'input');
+                // Taking each one out numbers the others again
+                if (inputs.length > 100) return null;
                 for (const input of inputs) {
                     input.parentNode?.removeChild(input);
                 }
@@ -2054,7 +2075,7 @@ export class LegacyXmlParser {
      * Extract PBL Task metadata from HTML content
      */
     private extractPblTaskMetadata(htmlView: string): Record<string, unknown> | null {
-        if (!htmlView || exceedsNodeLimit(htmlView, 'text/html', this.maxNodes)) return null;
+        if (!htmlView || !this.canParseHtml(htmlView)) return null;
 
         try {
             // Parse HTML using @xmldom/xmldom (environment agnostic)
@@ -2376,10 +2397,10 @@ export class LegacyXmlParser {
      * Try to extract content from any TextField-like instance
      */
     private extractAnyTextFieldContent(dict: Element): string {
-        const instances = this.getElementsByTagName(dict, 'instance');
+        const children = Array.from(dict.childNodes).filter(n => n.nodeType === 1) as Element[];
 
-        for (const inst of instances) {
-            if (inst.parentNode !== dict) continue;
+        for (const inst of children) {
+            if (inst.tagName !== 'instance') continue;
 
             const className = inst.getAttribute('class') || '';
             if (className.toLowerCase().includes('field') || className.toLowerCase().includes('text')) {

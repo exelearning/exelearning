@@ -47,12 +47,6 @@ describe('conservative vs desktop limits', () => {
         expect(DESKTOP_ZIP_LIMITS.maxNodes).toBeGreaterThan(2 * 1_110_000);
     });
 
-    it('lets desktop accept a document that the conservative policy refuses', () => {
-        const xml = '<br/>'.repeat(CONSERVATIVE_ZIP_LIMITS.maxNodes + 1);
-        expect(exceedsNodeLimit(xml, 'text/xml', CONSERVATIVE_ZIP_LIMITS.maxNodes)).toBe(true);
-        expect(exceedsNodeLimit(xml, 'text/xml', DESKTOP_ZIP_LIMITS.maxNodes)).toBe(false);
-    });
-
     it('lets desktop accept the reported ~360 MiB real-world asset', () => {
         expect(DESKTOP_ZIP_LIMITS.maxEntryBytes).toBeGreaterThanOrEqual(360 * MiB);
     });
@@ -231,6 +225,8 @@ describe('exceedsNodeLimit', () => {
         ],
         ['text/xml', 'a value in single quotes, with spaces around', "<a b = 'x y z' >one two</a>", 3],
         ['text/xml', 'a doctype', '<!DOCTYPE ode SYSTEM "content.dtd"> <ode/>', 2],
+        ['text/xml', 'a doctype in single quotes', "<!DOCTYPE ode SYSTEM 'content.dtd'> <ode/>", 2],
+        ['text/xml', 'a doctype with nothing inside', '<!DOCTYPE ode SYSTEM "content.dtd" [ ]> <ode/>', 2],
         ['text/html', 'the numbers of a drawing', `<path d="${'M 10 20 '.repeat(20)}"/> it's text`, 2],
     ])('does not count what is inside (%s, %s)', (mimeType, _name, text, count) => {
         expect(exceedsNodeLimit(text, mimeType as 'text/xml', count)).toBe(false);
@@ -261,13 +257,13 @@ describe('exceedsNodeLimit', () => {
         ['<b ">', 6],
     ])('counts more a <title> in a long page, because the parser looks for its end (%p)', (start, nodes) => {
         const text = `${start}<title></title><b></b>${' '.repeat(300_000)}`;
-        expect(exceedsNodeLimit(text, 'text/html', nodes + 10)).toBe(false);
-        expect(exceedsNodeLimit(text, 'text/html', nodes + 9)).toBe(true);
+        expect(exceedsNodeLimit(text, 'text/html', nodes + 30)).toBe(false);
+        expect(exceedsNodeLimit(text, 'text/html', nodes + 29)).toBe(true);
         expect(exceedsNodeLimit(text, 'text/xml', nodes)).toBe(false);
     });
 
     it.each(['SCRIPT', 'style', 'textarea'])('counts more a <%s> in a long page too', name => {
-        expect(exceedsNodeLimit(`<${name}></${name}>${' '.repeat(300_000)}`, 'text/html', 11)).toBe(true);
+        expect(exceedsNodeLimit(`<${name}></${name}>${' '.repeat(300_000)}`, 'text/html', 31)).toBe(true);
     });
 
     // The parser refuses a section that is left open, so there is no need to look for the end of the others

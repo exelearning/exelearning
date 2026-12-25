@@ -1365,13 +1365,6 @@ describe('htmlToXhtml conversion (H11 corruption fixes)', () => {
         expect(zip.files.get('EPUB/index.xhtml')).toContain(script);
     });
 
-    it('converts without the parser a page with too many nested namespaces', async () => {
-        const result = await buildExporter(`${'<a xmlns:n="u">'.repeat(300)}<br>${'</a>'.repeat(300)}`).export();
-
-        expect(result.success).toBe(true);
-        expect(zip.files.get('EPUB/index.xhtml')).toContain('<br />');
-    });
-
     it.each([
         ['', ''],
         [' without the parser', '<a xmlns:n="u">'.repeat(300)],

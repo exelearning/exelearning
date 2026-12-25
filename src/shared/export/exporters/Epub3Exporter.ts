@@ -787,7 +787,7 @@ export class Epub3Exporter extends BaseExporter {
      * `.xhtml` on the parsed DOM, so external URLs and prose mentioning ".html" are never
      * altered.
      *
-     * If the document cannot be parsed (only on truly malformed, non-recoverable input),
+     * If the parser cannot read the document, or {@link limitParser} stops it,
      * falls back to a conservative regex-based conversion that still scopes link rewriting
      * to internal targets.
      */
@@ -854,8 +854,8 @@ export class Epub3Exporter extends BaseExporter {
     }
 
     /**
-     * Conservative regex-based HTML→XHTML conversion used only when DOM parsing fails on
-     * unrecoverable input. Self-closes void elements (tolerating quoted attributes that
+     * Conservative regex-based HTML→XHTML conversion for a page that the parser cannot read or
+     * that {@link limitParser} stops. Self-closes void elements (tolerating quoted attributes that
      * contain `>`) and rewrites only internal page links.
      */
     private htmlToXhtmlFallback(html: string, internalPageTargets: Set<string>): string {

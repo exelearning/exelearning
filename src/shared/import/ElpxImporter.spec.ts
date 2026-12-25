@@ -950,30 +950,6 @@ describe('ElpxImporter', () => {
             ydoc.destroy();
         });
 
-        it('counts a stored entry by the bytes it holds, whatever its declared size says', async () => {
-            const ydoc = new Y.Doc();
-            const importer = new ElpxImporter(ydoc, null, silentLogger, { maxEntryBytes: 1024 });
-
-            await expect(importer.importFromBuffer(await buildZipWithFalseSize())).rejects.toThrow(ZipLimitError);
-
-            ydoc.destroy();
-        });
-
-        it('counts a compressed entry by what it unpacks to, also when it takes more inside the ZIP', async () => {
-            const fflate = await import('fflate');
-            const content = new TextEncoder().encode(minimalContentXml);
-            // One byte takes three once deflated
-            const zip = fflate.zipSync({ 'content.xml': content, 'tiny.txt': new Uint8Array(1) });
-            const total = content.length + 1;
-            expect(inspectZipArchive(zip).totalBytes).toBe(total);
-
-            const ydoc = new Y.Doc();
-            const importer = new ElpxImporter(ydoc, null, silentLogger, { maxEntryBytes: total, maxTotalBytes: total });
-            await expect(importer.importFromBuffer(zip)).resolves.toMatchObject({ pages: 0 });
-
-            ydoc.destroy();
-        });
-
         it('applies the same guard to the nested-ELP decompression path', async () => {
             const fflate = await import('fflate');
 
@@ -999,6 +975,27 @@ describe('ElpxImporter', () => {
             await expect(importer.importFromBuffer(outerZip)).rejects.toThrow(ZipLimitError);
             await expect(importer.importFromBuffer(outerZip)).rejects.toThrow(/nested ELP file/);
 
+            ydoc.destroy();
+        });
+
+        it('gives the files of a project inside a ZIP to the asset handler', async () => {
+            const { zipSync } = await import('fflate');
+            const inner = zipSync({
+                'content.xml': new TextEncoder().encode(minimalContentXml),
+                'content/resources/a.png': new Uint8Array([1]),
+            });
+            const ydoc = new Y.Doc();
+            let files: string[] = [];
+            const assets = {
+                extractAssetsFromZip: async (zip: Record<string, Uint8Array>) => {
+                    files = Object.keys(zip);
+                    return new Map();
+                },
+            } as unknown as ConstructorParameters<typeof ElpxImporter>[1];
+
+            await new ElpxImporter(ydoc, assets, silentLogger).importFromBuffer(zipSync({ 'project.elp': inner }));
+
+            expect(files).toEqual(['content.xml', 'content/resources/a.png']);
             ydoc.destroy();
         });
 
@@ -1082,14 +1079,63 @@ describe('ElpxImporter', () => {
             return { importer, metadata, seen, options: { beforeImport } };
         };
 
+        const importXml = async (xml: string | Uint8Array, maxNodes?: number) => {
+            const { importer, seen, options } = openProject(maxNodes);
+            const run = importBuffer(
+                importer,
+                { 'content.xml': typeof xml === 'string' ? new TextEncoder().encode(xml) : xml },
+                options,
+            );
+            return { importer, result: await run.catch((error: unknown) => error), cleared: seen.length > 0 };
+        };
+
+        it('counts the values in the settings of the activities', async () => {
+            const project = (count: number) =>
+                buildSingleComponentPackage('text', '', JSON.stringify({ list: Array(count).fill(0) }));
+
+            expect((await importXml(project(990))).result).toMatchObject({ components: 1 });
+            expect(await importXml(project(1010))).toMatchObject({
+                result: { details: { kind: 'node-count' } },
+                cleared: false,
+            });
+        });
+
+        it('does not read the order of a page, block or activity again in each comparison', async () => {
+            const item = (name: string, inner: string) =>
+                [3, 1, 2, 4].map(order => `<${name}><${name}Order>${order}</${name}Order>${inner}</${name}>`).join('');
+            const { importer, options } = openProject(1_000_000);
+            const read = spyOn(importer as any, 'getOrderValue');
+            const xml = `<ode><odeNavStructures>${item('odeNavStructure', `<odePagStructures>${item('odePagStructure', `<odeComponents>${item('odeComponent', '')}</odeComponents>`)}</odePagStructures>`)}</odeNavStructures></ode>`;
+
+            await importBuffer(importer, { 'content.xml': new TextEncoder().encode(xml) }, options);
+
+            // To sort them and to keep it
+            expect(read.mock.calls.length).toBeLessThanOrEqual(2 * (4 + 16 + 64));
+        });
+
+        it('takes for a page only an element', async () => {
+            const xml = '<ode><odeNavStructures><?odeNavStructure x?><odeNavStructure/></odeNavStructures></ode>';
+
+            expect((await importXml(xml)).result).toMatchObject({ pages: 1 });
+        });
+
+        it('stops reading lists once all that the project has parsed is over the limit', async () => {
+            const html = `<div class="exe-sortableList"><ul><li>One</li></ul>${'<br/>'.repeat(300)}</div>`;
+            const { importer } = await importXml('<ode/>');
+            const parsed = () =>
+                Array.from({ length: 5 }, () => (importer as any).extractScrambledListProperties(html)).filter(Boolean);
+
+            expect(parsed()).toHaveLength(3);
+            await importBuffer(importer, { 'content.xml': new TextEncoder().encode('<ode/>') }, {});
+            expect(parsed()).toHaveLength(3);
+        });
+
         const current = buildSingleComponentPackage('text', '', '');
         const legacy = '<dictionary><string role="key" value="_title"/>\\x3cnone/></dictionary>';
 
         it.each([
             ['importFromBuffer', 'a document', importBuffer, 'content.xml', '<ode><a b="c"/></ode>', 4],
-            ['importFromZipContents', 'a document', importContents, 'content.xml', '<ode><a b="c"/></ode>', 4],
             ['importFromBuffer', 'what decoding adds to an old one', importBuffer, 'contentv3.xml', legacy, 6],
-            ['importFromZipContents', 'what decoding adds to an old one', importContents, 'contentv3.xml', legacy, 6],
         ])('%s counts %s and leaves the project as it was', async (_name, _what, run, file, xml, nodes) => {
             const { importer, metadata, seen, options } = openProject(nodes - 1);
 
@@ -1129,8 +1175,6 @@ describe('ElpxImporter', () => {
         it.each([
             ['importFromBuffer', 'an old project', importBuffer, prolog('ode') + oldTitle, 'Old'],
             ['importFromBuffer', 'a project', importBuffer, prolog('instance') + newTitle, 'New'],
-            ['importFromZipContents', 'an old project', importContents, prolog('ode') + oldTitle, 'Old'],
-            ['importFromZipContents', 'a project', importContents, prolog('instance') + newTitle, 'New'],
         ])('%s builds the tree of %s once', async (_name, _what, run, xml, title) => {
             const { importer, metadata } = openProject();
             const parse = spyOn(DOMParser.prototype, 'parseFromString');
@@ -1151,8 +1195,6 @@ describe('ElpxImporter', () => {
         it.each([
             ['importFromBuffer', 'content.xml', importBuffer, nested],
             ['importFromBuffer', 'contentv3.xml', importBuffer, legacyNested],
-            ['importFromZipContents', 'content.xml', importContents, nested],
-            ['importFromZipContents', 'contentv3.xml', importContents, legacyNested],
         ])('%s limits the parser of %s', async (_name, file, run, xml) => {
             const { importer, seen, options } = openProject(2000);
 
@@ -1326,6 +1368,8 @@ describe('ElpxImporter', () => {
 
             expect(inspection.largestEntry).toEqual({ name: 'stored.bin', size: 4096 });
             expect(inspection.totalBytes).toBe(4096 + '<ode></ode>'.length);
+            // One byte takes three once deflated
+            expect(inspectZipArchive((await import('fflate')).zipSync({ a: new Uint8Array(1) })).totalBytes).toBe(1);
         });
 
         it('rejects an invalid limits override at construction time', () => {

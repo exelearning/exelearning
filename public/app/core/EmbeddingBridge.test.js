@@ -433,6 +433,23 @@ describe('EmbeddingBridge', () => {
             expect(window.eXeLearning.projectId).toBe('previous');
         });
 
+        it('should not import when it cannot create the new project id', async () => {
+            window.eXeLearning.projectId = 'previous';
+            global.crypto.randomUUID = undefined;
+
+            await messageHandler({
+                origin: 'https://parent.com',
+                data: {
+                    type: 'OPEN_FILE',
+                    data: { bytes: new ArrayBuffer(8), filename: 'test.elpx' },
+                    requestId: 'req-open',
+                },
+            });
+
+            expect(mockApp.project.importElpDirectly).not.toHaveBeenCalled();
+            expect(window.eXeLearning.projectId).toBe('previous');
+        });
+
         it('should refresh UI after direct import when available', async () => {
             const bytes = new ArrayBuffer(8);
 

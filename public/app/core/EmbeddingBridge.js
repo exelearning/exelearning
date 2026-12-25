@@ -262,6 +262,7 @@ export default class EmbeddingBridge {
 
         const filename = data.filename || 'project.elpx';
         const file = new File([data.bytes], filename, { type: 'application/zip' });
+        const uuid = crypto.randomUUID();
 
         // Import the file using the current ProjectManager API, with legacy fallbacks.
         const project = this.app.project;
@@ -279,8 +280,6 @@ export default class EmbeddingBridge {
         }
         if (isImportCancelled(result)) throw new Error(result.error || 'Import cancelled');
 
-        // Generate project UUID
-        const uuid = crypto.randomUUID();
         window.eXeLearning.projectId = uuid;
 
         // OPEN_FILE runs outside the standard "open file" modal flow, so refresh UI explicitly.

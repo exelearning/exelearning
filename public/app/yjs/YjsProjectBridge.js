@@ -3907,7 +3907,7 @@ class YjsProjectBridge {
    * @param {File} file - The .elpx file
    * @param {Object} options - Import options
    * @param {boolean} options.clearExisting - If true, clears existing structure before import (default: true)
-   * @param {boolean} options.clearPreviousProject - If true, clears the current project's assets/metadata after the preflight gate passes (static open flow)
+   * @param {boolean} options.clearPreviousProject - If true, clears the current project's assets/metadata once the new document has been read (static open flow)
    * @returns {Promise<Object>} Import statistics
    */
   async importFromElpx(file, options = {}) {
@@ -3933,8 +3933,8 @@ class YjsProjectBridge {
       importOptions.onConfirmLargeEntry = (info) => this._confirmLargeImport(info);
     }
     // The static "open project" flow must clear the previous project's assets
-    // and metadata only AFTER the preflight gate passes, so a cancelled or
-    // rejected large import leaves the current project unchanged.
+    // and metadata only once the new document has been read, so a cancelled or
+    // rejected import leaves the current project unchanged.
     if (options.clearPreviousProject) {
       importOptions.beforeImport = async () => {
         if (typeof this.clearAssetsForNewProject === 'function') {
