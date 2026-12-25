@@ -838,6 +838,10 @@ export default class ApiCallManager {
      * @returns
      */
     async getOdeStructure(versionId, sessionId) {
+        // Static mode has no server structure: Yjs is the only source
+        if (this._isStaticMode()) {
+            return { structure: [] };
+        }
         let url = this.endpoints.api_nav_structures_nav_structure_get.path;
         url = url.replace('{odeVersionId}', versionId);
         url = url.replace('{odeSessionId}', sessionId);
