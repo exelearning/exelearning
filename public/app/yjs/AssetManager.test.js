@@ -2300,7 +2300,7 @@ describe('AssetManager', () => {
       global.fetch = mock(() => Promise.reject(new Error('Network error')));
 
       // Should not throw
-      await expect(assetManager._deleteFromServer('asset-id-789')).resolves.not.toThrow();
+      await assetManager._deleteFromServer('asset-id-789');
     });
   });
 
@@ -2382,7 +2382,7 @@ describe('AssetManager', () => {
       global.fetch = mock(() => Promise.reject(new Error('Network error')));
 
       // Should not throw
-      await expect(assetManager._deleteMultipleFromServer(['asset-1'])).resolves.not.toThrow();
+      await assetManager._deleteMultipleFromServer(['asset-1']);
     });
   });
 

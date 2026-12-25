@@ -3176,7 +3176,7 @@ describe('ProjectManager', () => {
         it('does not fail when themes manager is not available', async () => {
             mockApp.themes = null;
 
-            await expect(projectManager.refreshAfterDirectImport()).resolves.not.toThrow();
+            await projectManager.refreshAfterDirectImport();
         });
     });
 
@@ -3657,9 +3657,7 @@ describe('ProjectManager', () => {
             it('new action: survives a missing clearSavedPath without throwing', async () => {
                 window.electronAPI = {};
 
-                await expect(
-                    projectManager.transitionToProject({ action: 'new' }),
-                ).resolves.not.toThrow();
+                await projectManager.transitionToProject({ action: 'new' });
 
                 delete window.electronAPI;
             });

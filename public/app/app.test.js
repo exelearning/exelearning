@@ -866,7 +866,7 @@ describe('App utility methods', () => {
 
   describe('tmpStringList', () => {
     it('does not throw', async () => {
-      await expect(appInstance.tmpStringList()).resolves.not.toThrow();
+      await appInstance.tmpStringList();
     });
   });
 
@@ -898,7 +898,7 @@ describe('App utility methods', () => {
 
     it('does not throw when $eXeLearningCustom is not defined', async () => {
       delete window.$eXeLearningCustom;
-      await expect(appInstance.runCustomJavaScriptCode()).resolves.not.toThrow();
+      await appInstance.runCustomJavaScriptCode();
     });
   });
 
@@ -1141,7 +1141,7 @@ describe('App utility methods', () => {
       };
 
       // Should not throw
-      await expect(appInstance.openFileFromPath('/test/path.elpx')).resolves.not.toThrow();
+      await appInstance.openFileFromPath('/test/path.elpx');
 
       delete window.electronAPI;
     });
@@ -1152,7 +1152,7 @@ describe('App utility methods', () => {
       };
 
       // Should not throw, returns early
-      await expect(appInstance.openFileFromPath('/test/path.elpx')).resolves.not.toThrow();
+      await appInstance.openFileFromPath('/test/path.elpx');
 
       delete window.electronAPI;
     });

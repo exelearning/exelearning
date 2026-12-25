@@ -1082,7 +1082,7 @@ describe('SaveManager', () => {
       const metadata = { get: vi.fn().mockReturnValue('Title') };
 
       // Should not throw
-      await expect(manager.updateProjectMetadata('project-123', metadata)).resolves.not.toThrow();
+      await manager.updateProjectMetadata('project-123', metadata);
     });
   });
 

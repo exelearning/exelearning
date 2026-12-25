@@ -145,11 +145,11 @@ describe('SSEClient', () => {
                 statusText: 'Internal Server Error',
             });
 
-            await expect(async () => {
+            await expect((async () => {
                 for await (const _ of streamEvents('http://test.com/stream', {})) {
                     // Should not reach here
                 }
-            }).rejects.toThrow('HTTP 500');
+            })()).rejects.toThrow('HTTP 500');
         });
 
         it('should handle chunked responses', async () => {

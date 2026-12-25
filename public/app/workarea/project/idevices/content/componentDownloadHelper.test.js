@@ -529,9 +529,7 @@ describe('componentDownloadHelper', () => {
                 });
 
                 // Should not throw, should fall through to browser download
-                await expect(
-                    downloadComponentFile('https://example.com/file.json', 'test.json')
-                ).resolves.not.toThrow();
+                await downloadComponentFile('https://example.com/file.json', 'test.json');
 
                 expect(document.createElement).toHaveBeenCalledWith('a');
             });
@@ -547,9 +545,7 @@ describe('componentDownloadHelper', () => {
                 });
 
                 // Should not throw
-                await expect(
-                    downloadComponentFile('https://example.com/file.json', 'test.json')
-                ).resolves.not.toThrow();
+                await downloadComponentFile('https://example.com/file.json', 'test.json');
             });
         });
 

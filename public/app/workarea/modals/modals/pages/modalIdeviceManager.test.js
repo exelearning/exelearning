@@ -7,9 +7,18 @@
  */
 
 import ModalIdeviceManager from './modalIdeviceManager.js';
-import Modal from '../modal.js';
 
-vi.mock('../modal.js');
+// The base class is a real class whose constructor records its call and runs the mock
+// implementation on the instance being built, the subclass one included. Bun's mocks ignore the
+// subclass when `super()` constructs them, so the mock itself cannot be the base class.
+const modalConstructor = vi.fn();
+vi.mock('../modal.js', () => ({
+  default: class Modal {
+    constructor(...args) {
+      modalConstructor.apply(this, args);
+    }
+  },
+}));
 
 describe('ModalIdeviceManager', () => {
   let modalIdeviceManager;
@@ -174,7 +183,7 @@ describe('ModalIdeviceManager', () => {
     });
 
     // Initialize Modal mock implementation
-    Modal.mockImplementation(function (manager, id, titleDefault, clearAfterClose) {
+    modalConstructor.mockImplementation(function (manager, id, titleDefault, clearAfterClose) {
       this.manager = manager;
       this.id = id;
       this.titleDefault = titleDefault;
@@ -210,7 +219,7 @@ describe('ModalIdeviceManager', () => {
 
   describe('constructor', () => {
     it('should call parent Modal constructor with correct parameters', () => {
-      expect(Modal).toHaveBeenCalledWith(mockManager, 'modalIdeviceManager', undefined, false);
+      expect(modalConstructor).toHaveBeenCalledWith(mockManager, 'modalIdeviceManager', undefined, false);
     });
 
     it('should set modalElementBodyContent reference', () => {

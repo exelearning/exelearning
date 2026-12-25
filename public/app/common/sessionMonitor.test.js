@@ -539,7 +539,7 @@ describe('SessionMonitor', () => {
       });
 
       // Should not throw
-      await expect(monitor.checkSession('test')).resolves.not.toThrow();
+      await monitor.checkSession('test');
       expect(console.debug).toHaveBeenCalled();
     });
 
