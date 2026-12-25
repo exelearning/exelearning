@@ -159,7 +159,7 @@ export class Epub3Exporter extends BaseExporter {
 
             for (let i = 0; i < pages.length; i++) {
                 const page = pages[i];
-                let xhtml = this.generatePageXhtml(
+                let html = this.generatePageHtml(
                     page,
                     pages,
                     meta,
@@ -169,7 +169,6 @@ export class Epub3Exporter extends BaseExporter {
                     faviconInfo,
                     navLabels,
                     materialIconDataUris,
-                    internalPageTargets,
                 );
 
                 // Pre-render LaTeX ONLY if addMathJax is false
@@ -184,9 +183,9 @@ export class Epub3Exporter extends BaseExporter {
                     // Pre-render LaTeX in encrypted DataGame divs FIRST
                     if (options?.preRenderDataGameLatex) {
                         try {
-                            const result = await options.preRenderDataGameLatex(xhtml);
+                            const result = await options.preRenderDataGameLatex(html);
                             if (result.count > 0) {
-                                xhtml = result.html;
+                                html = result.html;
                                 latexWasRendered = true;
                             }
                         } catch (error) {
@@ -197,9 +196,9 @@ export class Epub3Exporter extends BaseExporter {
                     // Pre-render visible LaTeX to SVG+MathML if hook is provided
                     if (options?.preRenderLatex) {
                         try {
-                            const result = await options.preRenderLatex(xhtml);
+                            const result = await options.preRenderLatex(html);
                             if (result.latexRendered) {
-                                xhtml = result.html;
+                                html = result.html;
                                 latexWasRendered = true;
                             }
                         } catch (error) {
@@ -212,15 +211,18 @@ export class Epub3Exporter extends BaseExporter {
                 // This eliminates the need for the ~2.7MB Mermaid library in exports
                 if (options?.preRenderMermaid) {
                     try {
-                        const result = await options.preRenderMermaid(xhtml);
+                        const result = await options.preRenderMermaid(html);
                         if (result.mermaidRendered) {
-                            xhtml = result.html;
+                            html = result.html;
                             mermaidWasRendered = true;
                         }
                     } catch (error) {
                         // Fail silently for optional pre-rendering
                     }
                 }
+
+                // Last: drawing the formulas or diagrams in a browser returns the page as HTML again
+                const xhtml = this.htmlToXhtml(html, meta.language || 'en', internalPageTargets);
 
                 // Use unique filename from the map (handles title collisions)
                 // EPUB uses .xhtml extension instead of .html
@@ -632,16 +634,15 @@ export class Epub3Exporter extends BaseExporter {
     }
 
     /**
-     * Generate XHTML page
+     * Generate the HTML of a page
      * @param page - Page data
      * @param allPages - All pages in the project
      * @param meta - Project metadata
      * @param isIndex - Whether this is the index page
      * @param themeFiles - List of root-level theme CSS/JS files
      * @param faviconInfo - Favicon info for theme or default
-     * @param internalPageTargets - Set of internal page filenames (.html basenames) to rewrite to .xhtml
      */
-    private generatePageXhtml(
+    private generatePageHtml(
         page: ExportPage,
         allPages: ExportPage[],
         meta: ExportMetadata,
@@ -651,7 +652,6 @@ export class Epub3Exporter extends BaseExporter {
         faviconInfo?: FaviconInfo | null,
         navLabels?: { license?: string },
         materialIconDataUris?: Map<string, string>,
-        internalPageTargets?: Set<string>,
     ): string {
         const lang = meta.language || 'en';
         const basePath = isIndex ? '' : '../';
@@ -673,8 +673,7 @@ export class Epub3Exporter extends BaseExporter {
             }
         }
 
-        // Generate page content HTML then convert to XHTML
-        const pageHtml = this.pageRenderer.render(page, {
+        return this.pageRenderer.render(page, {
             projectTitle: meta.title || 'eXeLearning',
             projectSubtitle: meta.subtitle || '',
             language: lang,
@@ -717,9 +716,6 @@ export class Epub3Exporter extends BaseExporter {
             isEpub: true,
             materialIconDataUris,
         });
-
-        // Convert HTML to XHTML
-        return this.htmlToXhtml(pageHtml, lang, internalPageTargets);
     }
 
     /**

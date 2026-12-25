@@ -31,7 +31,7 @@ function game(type: string, prefix: string, change: (data: any) => void, extra =
 async function openExport(
     page: Page,
     games: { type: string; html: string; jsonProperties?: Record<string, unknown> }[],
-    format: 'html5' | 'page' = 'html5',
+    format: 'html5' | 'page' | 'epub3' = 'html5',
 ) {
     const base64 = await page.evaluate(
         async ({ games, format }) => {
@@ -60,7 +60,10 @@ async function openExport(
         },
         { games, format },
     );
-    const files = unzipSync(new Uint8Array(Buffer.from(base64, 'base64')));
+    let files = unzipSync(new Uint8Array(Buffer.from(base64, 'base64')));
+    if (format === 'epub3') {
+        files = Object.fromEntries(Object.entries(files).map(([name, data]) => [name.replace(/^EPUB\//, ''), data]));
+    }
 
     const errors: string[] = [];
     const web = await page.context().newPage();
@@ -70,14 +73,18 @@ async function openExport(
     });
     await web.route(`${EXPORT_ORIGIN}/**`, route => {
         const path = decodeURIComponent(new URL(route.request().url()).pathname.slice(1));
-        const contentType = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml' }[
-            path.split('.').pop() ?? ''
-        ];
+        const contentType = {
+            html: 'text/html',
+            xhtml: 'application/xhtml+xml',
+            js: 'text/javascript',
+            css: 'text/css',
+            svg: 'image/svg+xml',
+        }[path.split('.').pop() ?? ''];
         if (files[path]) return route.fulfill({ body: Buffer.from(files[path]), contentType });
         errors.push('Missing export resource ' + path);
         return route.fulfill({ status: 404 });
     });
-    await web.goto(`${EXPORT_ORIGIN}/index.html`);
+    await web.goto(`${EXPORT_ORIGIN}/index.${format === 'epub3' ? 'xhtml' : 'html'}`);
     return { web, files, errors };
 }
 
@@ -211,6 +218,28 @@ test.describe('Formulas of games with plain data, exported without MathJax', () 
         await expect(web.locator('.other svg')).toHaveCount(1);
         await expect(web.locator('mjx-container')).toHaveCount(0);
         expect(Object.keys(files).filter(name => name.includes('exe_math'))).toEqual([]);
+        expect(errors).toEqual([]);
+    });
+
+    test('an EPUB page with formulas and diagrams is valid XHTML', async ({ authenticatedPage: page }) => {
+        const content =
+            '<p>One<br>two \\(a<b\\)</p><pre class="mermaid">graph TD\n  A[Start] --&gt; B[End]</pre><p class="last">Last</p>';
+        const { web, files, errors } = await openExport(page, [{ type: 'text', html: content }], 'epub3');
+
+        // With an error in the XHTML, the browser stops there and nothing after it is shown.
+        await expect(web.locator(FORMULA)).toBeVisible();
+        await expect(web.locator('.exe-mermaid-rendered > svg')).toBeVisible();
+        await expect(web.locator('.last')).toBeVisible();
+        const invalid = await web.evaluate(
+            pages =>
+                pages.filter(text =>
+                    new DOMParser().parseFromString(text, 'application/xhtml+xml').querySelector('parsererror'),
+                ).length,
+            Object.keys(files)
+                .filter(name => name.endsWith('.xhtml'))
+                .map(name => strFromU8(files[name])),
+        );
+        expect(invalid).toBe(0);
         expect(errors).toEqual([]);
     });
 
