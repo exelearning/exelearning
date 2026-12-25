@@ -8,7 +8,7 @@ legacy_id: ADR-0021
 deciders:
   - "@erseco"
 related:
-  prs: [2007]
+  prs: [2007, 2954]
   changes: ["2006-backend-security-audit-hardening"]
   adrs: [ADR-2006-01, ADR-2006-03, ADR-2006-04, ADR-2006-05]
 supersedes: []

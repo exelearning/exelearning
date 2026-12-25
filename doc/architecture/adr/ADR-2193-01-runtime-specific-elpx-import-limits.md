@@ -10,7 +10,7 @@ deciders:
 reviewers:
   - "@erseco"
 related:
-  prs: []
+  prs: [2954]
   changes: []
   adrs: []
 supersedes: []
