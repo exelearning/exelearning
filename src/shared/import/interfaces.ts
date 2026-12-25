@@ -303,6 +303,12 @@ export interface OdeMetadata {
     language: string;
     description: string;
     license: string;
+    /** Catalogue keywords (pp_keywords) */
+    keywords: string;
+    /** Catalogue category (pp_category) */
+    category: string;
+    /** Project-wide custom CSS (pp_customStyles) */
+    customStyles: string;
     theme: string;
     addPagination: boolean;
     addSearchBox: boolean;
