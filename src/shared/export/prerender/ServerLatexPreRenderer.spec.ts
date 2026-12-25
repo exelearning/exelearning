@@ -516,6 +516,28 @@ describe('ServerLatexPreRenderer', () => {
             expect(result.html).not.toContain('\\(x^2\\)');
         });
 
+        it('pre-renders the rich text of casestudy and magnifier, but not what goes into an attribute', async () => {
+            const caseStudy = {
+                history: '<p>Story \\(a\\)</p>',
+                textInfoDurationTextInput: 'Time \\(t\\)',
+                activities: [
+                    { activity: '<p>\\(x^2\\)</p>', feedback: '<p>\\(y^2\\)</p>', buttonCaption: 'See \\(z\\)' },
+                ],
+            };
+            const magnifier = { textTextarea: '<p>Look \\(b\\)</p>', alt: 'Graph of \\(f\\)' };
+
+            const study = decodeJsonAttr((await renderer.preRender(buildIdevice('casestudy', caseStudy))).html);
+            const glass = decodeJsonAttr((await renderer.preRender(buildIdevice('magnifier', magnifier))).html);
+
+            const [activity] = study.activities;
+            for (const text of [study.history, activity.activity, activity.feedback, glass.textTextarea]) {
+                expect(text).toContain('exe-math-rendered');
+            }
+            expect(study.textInfoDurationTextInput).toBe(caseStudy.textInfoDurationTextInput);
+            expect(activity.buttonCaption).toBe(caseStudy.activities[0].buttonCaption);
+            expect(glass.alt).toBe(magnifier.alt);
+        });
+
         it('does not pre-render scrambled-list buttonText (rendered in an input value)', async () => {
             const html = buildIdevice('scrambled-list', {
                 options: ['\\(x^2\\)', 'plain'],

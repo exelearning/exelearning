@@ -51,7 +51,14 @@ const SKIP_CONTENT_TAGS = new Set(['script', 'style', 'code', 'pre', 'textarea',
 // JSON iDevices whose LaTeX lives in NESTED fields (questions/answers/feedback)
 // and must be pre-rendered recursively inside data-idevice-json-data. Mirrors
 // RECURSIVE_JSON_LATEX_IDEVICES in public/app/common/LatexPreRenderer.js.
-const RECURSIVE_JSON_LATEX_IDEVICES = new Set(['trueorfalse', 'adaptative-quiz', 'scrambled-list', 'form']);
+const RECURSIVE_JSON_LATEX_IDEVICES = new Set([
+    'trueorfalse',
+    'adaptative-quiz',
+    'scrambled-list',
+    'form',
+    'casestudy',
+    'magnifier',
+]);
 
 // JSON keys whose values are compared/used verbatim at runtime, or rendered in a
 // context that cannot show an SVG (access codes, identifiers, button labels placed
@@ -60,9 +67,18 @@ const RECURSIVE_JSON_LATEX_IDEVICES = new Set(['trueorfalse', 'adaptative-quiz',
 // SVG would change the literal (e.g. adaptative-quiz enterCodeAccess() matches
 // itinerary.codeAccess), appear as raw markup (scrambled-list buttonText), or
 // corrupt an <option value=""> while breaking the value/answer comparison
-// (form dropdown wrongAnswersValue).
+// (form dropdown wrongAnswersValue). casestudy button captions and info labels, and
+// image alternative texts, also end up inside an attribute.
 // Mirrors NON_RENDERABLE_JSON_KEYS in public/app/common/LatexPreRenderer.js.
-const NON_RENDERABLE_JSON_KEYS = new Set(['codeAccess', 'buttonText', 'wrongAnswersValue']);
+const NON_RENDERABLE_JSON_KEYS = new Set([
+    'codeAccess',
+    'buttonText',
+    'wrongAnswersValue',
+    'buttonCaption',
+    'textInfoDurationTextInput',
+    'textInfoParticipantsTextInput',
+    'alt',
+]);
 
 // Formulas already drawn for a game whose data is not encrypted. They travel next to the data,
 // which is left as it is, and $exeDevices.iDevice.gamification.math.updateLatex() places them.

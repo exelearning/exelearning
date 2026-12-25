@@ -88,10 +88,13 @@
     // author text with escapeHtmlButKeepRenderedMath, which keeps the pre-rendered
     // <span class="exe-math-rendered"> wrappers. form is safe because its question
     // text/feedback are inserted as innerHTML and graded by index or by the plain
-    // text inside <u> blanks (never by the surrounding stem). Other JSON iDevices
+    // text inside <u> blanks (never by the surrounding stem). casestudy and magnifier
+    // insert their rich text as it is stored. Other JSON iDevices
     // keep the top-level-only behaviour because their runtime escapes/transforms
     // text in ways incompatible with pre-rendered SVG (see audit: scrambled-list).
-    const RECURSIVE_JSON_LATEX_IDEVICES = new Set(['trueorfalse', 'adaptative-quiz', 'scrambled-list', 'form']);
+    const RECURSIVE_JSON_LATEX_IDEVICES = new Set([
+        'trueorfalse', 'adaptative-quiz', 'scrambled-list', 'form', 'casestudy', 'magnifier',
+    ]);
 
     // JSON keys whose values are compared/used verbatim at runtime, or rendered in a
     // context that cannot show an SVG (access codes, identifiers, button labels placed
@@ -100,9 +103,13 @@
     // SVG would change the literal (e.g. adaptative-quiz enterCodeAccess() matches
     // itinerary.codeAccess), appear as raw markup (scrambled-list buttonText), or
     // corrupt an <option value=""> while breaking the value/answer comparison
-    // (form dropdown wrongAnswersValue).
+    // (form dropdown wrongAnswersValue). casestudy button captions and info labels, and
+    // image alternative texts, also end up inside an attribute.
     // Mirrors NON_RENDERABLE_JSON_KEYS in src/shared/export/prerender/ServerLatexPreRenderer.ts.
-    const NON_RENDERABLE_JSON_KEYS = new Set(['codeAccess', 'buttonText', 'wrongAnswersValue']);
+    const NON_RENDERABLE_JSON_KEYS = new Set([
+        'codeAccess', 'buttonText', 'wrongAnswersValue',
+        'buttonCaption', 'textInfoDurationTextInput', 'textInfoParticipantsTextInput', 'alt',
+    ]);
 
     // Patterns for numbered equation environments (define labels, must be processed first)
     // These create equation numbers and register \label{} for later \ref{} resolution
