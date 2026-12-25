@@ -408,6 +408,22 @@ describe('ServerLatexPreRenderer', () => {
             expect(drawn(result.html)).toEqual(['\\(\\frac{1}{2}\\)', '\\(2^{10}\\)', '\\(y\\)', '\\(a &lt; b\\)']);
         });
 
+        it.each([
+            '<textarea></div></textarea>',
+            '<textarea rows="2"><div></textarea>',
+            '<style>/* </div> */</style>',
+            '<iframe></div></iframe>',
+            '<p title="</div>">x</p>',
+            '<!--><svg><title/></svg>',
+        ])('does not take for a tag what the browser reads as text: %s', async instructions => {
+            const blocks = [instructions, 'b'].map(text => game({ instructions: text, a: '\\(x\\)' }));
+            const games = await renderer.preRenderDataGameLatex(blocks.join('<p>\\(y\\)</p>'));
+            expect(games.count).toBe(2);
+            const { html } = await renderer.preRender(games.html);
+            for (const block of blocks) expect(html).toContain(block + '<template class="exe-math-formulas">');
+            expect(drawn(html)).toEqual(['\\(x\\)', '\\(y\\)', '\\(x\\)']);
+        });
+
         it('reads data with raw control characters and texts escaped as Latin-1', async () => {
             const result = await renderer.preRenderDataGameLatex(game('{"a":"1\n2","b":"%F3 %5C(x%5C)"}'));
             expect(drawn(result.html)).toEqual(['\\(x\\)']);

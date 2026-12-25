@@ -85,6 +85,18 @@ const NON_RENDERABLE_JSON_KEYS = new Set([
 // Mirrored in public/app/common/LatexPreRenderer.js and read in public/app/common/common.js.
 const FORMULAS_CLASS = 'exe-math-formulas';
 
+// Comments, elements whose content is text and tags, told apart as browsers do: a "<div>" inside a
+// <textarea>, a comment or an attribute is not an element.
+const ATTRIBUTES = /[^>=]*(?:=(?:\s*"[^"]*"|\s*'[^']*'|(?!\s*["']))[^>=]*)*/.source;
+const HTML_TOKENS = new RegExp(
+    [
+        '<!--(?:-?>|[\\s\\S]*?--!?>)',
+        `<(textarea|title|style|script|xmp|iframe|noembed|noframes|noscript)(?=[\\s/>])${ATTRIBUTES}(?<!/)>[\\s\\S]*?</\\1(?=[\\s/>])[^>]*>`,
+        `</?([a-z][^\\s/>]*)${ATTRIBUTES}>`,
+    ].join('|'),
+    'gi',
+);
+
 /**
  * Locate each game's original source for both passes. TinyMCE instructions in
  * the JSON can contain their own divs. Re-serializing the DOM would change the
@@ -92,21 +104,24 @@ const FORMULAS_CLASS = 'exe-math-formulas';
  */
 function* gameBlocks(html: string) {
     if (!/DataGame|exe-math-formulas/i.test(html)) return;
-    const tags = /<!--[\s\S]*?-->|<\/?(div|template)(?=[\s>])[^>]*>/gi;
     let wrapper = '';
     let depth = 0;
     let start = 0;
     let contentStart = 0;
-    for (const match of html.matchAll(tags)) {
-        if (!match[1]) continue; // Comment
+    for (const match of html.matchAll(HTML_TOKENS)) {
+        if (!match[2]) continue; // Comment or text
         const tag = match[0];
-        const name = match[1].toLowerCase();
+        const name = match[2].toLowerCase();
         const end = match.index + tag.length;
         if (!depth) {
             const classes = tag.match(/\sclass\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
             if (!classes) continue;
             const value = classes[1] ?? classes[2];
-            if (name === 'div' ? !/DataGame/i.test(value) : !value.split(/\s+/).includes(FORMULAS_CLASS)) continue;
+            const isBlock =
+                name === 'div'
+                    ? /DataGame/i.test(value)
+                    : name === 'template' && value.split(/\s+/).includes(FORMULAS_CLASS);
+            if (!isBlock) continue;
             wrapper = name;
             start = match.index;
             contentStart = end;
