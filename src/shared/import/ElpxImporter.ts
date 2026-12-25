@@ -60,6 +60,7 @@ import {
     entryCountError,
     exceedsNodeLimit,
     assertWithinNodeLimit,
+    firstTagName,
     limitParser,
 } from './importPolicy';
 import type { ZipDecompressionLimits, ArchiveInspection, ArchiveEntryInfo } from './importPolicy';
@@ -302,7 +303,7 @@ export class ElpxImporter {
      * @returns Import statistics
      */
     async importFromBuffer(buffer: Uint8Array, options: ElpxImportOptions = {}): Promise<ElpxImportResult> {
-        const { clearExisting = true, parentId = null, onProgress = null } = options;
+        const { onProgress = null } = options;
 
         if (onProgress) {
             this.onProgress = onProgress;
@@ -380,42 +381,7 @@ export class ElpxImporter {
             );
         }
 
-        const contentXml = new TextDecoder().decode(contentFile);
-        assertWithinNodeLimit('Project content', contentXml, 'text/xml', this.zipLimits.maxNodes);
-
-        // Parse XML
-        const parser = limitParser(new DOMParser());
-        const xmlDoc = parser.parseFromString(contentXml, 'text/xml');
-
-        // Check for parsing errors
-        const parseError = xmlDoc.getElementsByTagName('parsererror')[0];
-        if (parseError) {
-            throw new Error(`XML parsing error: ${parseError.textContent}`);
-        }
-
-        // Check if it's Python pickle format (legacy)
-        const rootElement = xmlDoc.documentElement?.tagName;
-        if (rootElement === 'instance' || rootElement === 'dictionary') {
-            this.logger.log('[ElpxImporter] Legacy Python pickle format detected');
-            // Use LegacyXmlParser to parse and import
-            const legacyParser = new LegacyXmlParser(this.logger, this.zipLimits.maxNodes);
-            const parsedData = legacyParser.parse(contentXml);
-            await options.beforeImport?.();
-            const stats = await this.importLegacyStructure(parsedData, workingZip, { clearExisting, parentId });
-            // Note: detailed stats already logged in importLegacyStructure
-            return stats;
-        }
-
-        await options.beforeImport?.();
-
-        // Extract and import structure (modern format)
-        const stats = await this.importStructure(xmlDoc as unknown as Document, workingZip, {
-            clearExisting,
-            parentId,
-        });
-
-        // Note: detailed stats already logged in importStructure
-        return stats;
+        return this.importContents(contentFile, workingZip, options);
     }
 
     /**
@@ -428,7 +394,7 @@ export class ElpxImporter {
         zipContents: Record<string, Uint8Array>,
         options: ElpxImportOptions = {},
     ): Promise<ElpxImportResult> {
-        const { clearExisting = true, parentId = null, onProgress = null } = options;
+        const { onProgress = null } = options;
 
         if (onProgress) {
             this.onProgress = onProgress;
@@ -483,8 +449,32 @@ export class ElpxImporter {
             );
         }
 
+        return this.importContents(contentFile, zipContents, options);
+    }
+
+    /**
+     * Import the document of a package whose files are already extracted
+     */
+    private async importContents(
+        contentFile: Uint8Array,
+        zip: Record<string, Uint8Array>,
+        options: ElpxImportOptions,
+    ): Promise<ElpxImportResult> {
+        const { clearExisting = true, parentId = null } = options;
         const contentXml = new TextDecoder().decode(contentFile);
         assertWithinNodeLimit('Project content', contentXml, 'text/xml', this.zipLimits.maxNodes);
+
+        // Check if it's Python pickle format (legacy), whose parser builds its own tree
+        const rootElement = firstTagName(contentXml);
+        if (rootElement === 'instance' || rootElement === 'dictionary') {
+            this.logger.log('[ElpxImporter] Legacy Python pickle format detected');
+            // Use LegacyXmlParser to parse and import
+            const legacyParser = new LegacyXmlParser(this.logger, this.zipLimits.maxNodes);
+            const parsedData = legacyParser.parse(contentXml);
+            await options.beforeImport?.();
+            // Note: detailed stats already logged in importLegacyStructure
+            return this.importLegacyStructure(parsedData, zip, { clearExisting, parentId });
+        }
 
         // Parse XML
         const parser = limitParser(new DOMParser());
@@ -496,29 +486,11 @@ export class ElpxImporter {
             throw new Error(`XML parsing error: ${parseError.textContent}`);
         }
 
-        // Check if it's Python pickle format (legacy)
-        const rootElement = xmlDoc.documentElement?.tagName;
-        if (rootElement === 'instance' || rootElement === 'dictionary') {
-            this.logger.log('[ElpxImporter] Legacy Python pickle format detected');
-            // Use LegacyXmlParser to parse and import
-            const legacyParser = new LegacyXmlParser(this.logger, this.zipLimits.maxNodes);
-            const parsedData = legacyParser.parse(contentXml);
-            await options.beforeImport?.();
-            const stats = await this.importLegacyStructure(parsedData, zipContents, { clearExisting, parentId });
-            // Note: detailed stats already logged in importLegacyStructure
-            return stats;
-        }
-
         await options.beforeImport?.();
 
         // Extract and import structure (modern format)
-        const stats = await this.importStructure(xmlDoc as unknown as Document, zipContents, {
-            clearExisting,
-            parentId,
-        });
-
         // Note: detailed stats already logged in importStructure
-        return stats;
+        return this.importStructure(xmlDoc as unknown as Document, zip, { clearExisting, parentId });
     }
 
     /**

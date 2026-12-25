@@ -2,7 +2,8 @@
  * ElpxImporter Unit Tests
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
+import { DOMParser } from '@xmldom/xmldom';
 import * as Y from 'yjs';
 import * as fs from 'fs/promises';
 import * as path from 'path';
@@ -1115,6 +1116,33 @@ describe('ElpxImporter', () => {
 
             expect(seen).toEqual([{ title: 'Open project' }]);
             expect(metadata.get('title')).not.toBe('Open project');
+        });
+
+        /** What a document can have before its first tag, with a comment that has the first tag of the other format. */
+        const prolog = (other: string) =>
+            `\ufeff<?xml version="1.0"?>\n<!DOCTYPE project>\n<!-- before: > <${other} version="1"> -->\n`;
+        const oldTitle =
+            '<instance class="exe.engine.package.Package"><dictionary><string role="key" value="_title"/><unicode value="Old"/></dictionary></instance>';
+        const newTitle =
+            '<ode><odeProperties><odeProperty><key>pp_title</key><value>New</value></odeProperty></odeProperties></ode>';
+
+        it.each([
+            ['importFromBuffer', 'an old project', importBuffer, prolog('ode') + oldTitle, 'Old'],
+            ['importFromBuffer', 'a project', importBuffer, prolog('instance') + newTitle, 'New'],
+            ['importFromZipContents', 'an old project', importContents, prolog('ode') + oldTitle, 'Old'],
+            ['importFromZipContents', 'a project', importContents, prolog('instance') + newTitle, 'New'],
+        ])('%s builds the tree of %s once', async (_name, _what, run, xml, title) => {
+            const { importer, metadata } = openProject();
+            const parse = spyOn(DOMParser.prototype, 'parseFromString');
+
+            try {
+                await run(importer, { 'content.xml': encode(xml) }, {});
+
+                expect(metadata.get('title')).toBe(title);
+                expect(parse.mock.calls.filter(([, type]) => type === 'text/xml')).toHaveLength(1);
+            } finally {
+                parse.mockRestore();
+            }
         });
 
         const nested = '<a xmlns:n="u">'.repeat(300) + '</a>'.repeat(300);

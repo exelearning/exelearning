@@ -177,6 +177,15 @@ export function exceedsNodeLimit(text: string, mimeType: 'text/xml' | 'text/html
     return count > limit;
 }
 
+/** The name of the first tag of a document, without building its tree. */
+export function firstTagName(xml: string): string | undefined {
+    for (const [match] of xml.matchAll(new RegExp(XML_NODE, 'g'))) {
+        const name = /^<([^?!/>\s][^/>\s]*)/.exec(match);
+        if (name) return name[1];
+    }
+    return undefined;
+}
+
 /** Real documents have up to three namespaces inside each other, and five tags that cannot be read. */
 const MAX_SLOW_MARKUP = 100;
 

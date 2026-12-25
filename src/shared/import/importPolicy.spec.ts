@@ -18,6 +18,7 @@ import {
     validateZipLimits,
     assertInspectionWithinLimits,
     exceedsNodeLimit,
+    firstTagName,
     getDesktopExportCompatibility,
     formatBytes,
     ImportCancelledError,
@@ -281,6 +282,26 @@ describe('exceedsNodeLimit', () => {
 
         expect(exceedsNodeLimit(unit.repeat(100_000), 'text/xml', count)).toBe(false);
         expect(performance.now() - start).toBeLessThan(1000);
+    });
+});
+
+describe('firstTagName', () => {
+    it.each([
+        '<a/>',
+        '<a>b</a>',
+        '<a\n>b<c/></a>',
+        '<a:b xmlns:a="u"/>',
+        '<?xml version="1.0"?>\n<!-- <b> > <c d="e"> --><?f <g>?><a/>',
+        '<!DOCTYPE a SYSTEM "b"><a/>',
+        '<!DOCTYPE a [<!ELEMENT a (b)><!ENTITY c "d">]><a/>',
+    ])('names the same tag as the parser in %j', xml => {
+        const root = new DOMParser().parseFromString(xml, 'text/xml').documentElement;
+
+        expect(firstTagName(xml)).toBe(root?.tagName);
+    });
+
+    it('names no tag when there is none', () => {
+        expect(firstTagName('text <!-- <a> -->')).toBeUndefined();
     });
 });
 
