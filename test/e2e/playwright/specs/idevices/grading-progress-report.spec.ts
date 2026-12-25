@@ -56,6 +56,50 @@ for (const device of [
     });
 }
 
+test('trueorfalse offers the grading controls only with the Test option on', async ({
+    authenticatedPage: page,
+    createProject,
+}) => {
+    const uuid = await createProject(page, 'True or false grading notice');
+    await gotoWorkarea(page, uuid);
+    await waitForAppReady(page);
+    await selectFirstPage(page);
+    await addIdevice(page, 'trueorfalse');
+    const form = page.locator('#trueorfalseIdeviceForm');
+    const tab = (name: RegExp) => form.locator('.exe-form-tabs a').filter({ hasText: name });
+    const notice = form.locator('#tofEGradingNotice');
+    const identifier = form.locator('#eXeProgressReportID');
+    const headings = form.locator('.exe-evaluation-section-title');
+    const scorm = form.locator('#eXeGameSCORMAutoSave');
+
+    await tab(/^Grading$/).click();
+    await expect(notice).toBeVisible();
+    await expect(notice).toHaveText('Enable the Test option in the iDevice settings.');
+    await expect(identifier).toBeHidden();
+    await expect(headings).toHaveCount(3);
+    for (const heading of await headings.all()) await expect(heading).toBeHidden();
+
+    await tab(/^General settings$/).click();
+    await form
+        .locator('legend a')
+        .filter({ hasText: /^Options$/ })
+        .click();
+    await form.locator('#tofEIsTest').check();
+    await tab(/^Grading$/).click();
+    await expect(notice).toBeHidden();
+    await expect(identifier).toBeVisible();
+    for (const heading of await headings.all()) await expect(heading).toBeVisible();
+
+    // Turning the option off again clears the SCORM choice it was backing.
+    await scorm.check();
+    await tab(/^General settings$/).click();
+    await form.locator('#tofEIsTest').uncheck();
+    await tab(/^Grading$/).click();
+    await expect(notice).toBeVisible();
+    await expect(scorm).toBeHidden();
+    await expect(form.locator('#eXeGameSCORMNoSave')).toBeChecked();
+});
+
 test('rubric reports its custom pass mark in the workarea and preview', async ({
     authenticatedPage: page,
     createProject,
