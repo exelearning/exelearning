@@ -961,6 +961,21 @@ describe('LatexPreRenderer', () => {
             expect(drawn(result.html)).toEqual(['\\(a &lt; b\\)', '\\[\\begin{matrix}1\\end{matrix}\\]']);
         });
 
+        test('keeps the whole JSON when instructions contain nested divs, including in the body pass', async () => {
+            const first = game({
+                instructions: '<div><!-- </div> --><div>Match each pair.</div></div>',
+                cardsGame: [{ eText: '\\(\\frac{1}{2}\\)', eTextBk: encodeURIComponent('\\(2^{10}\\)') }],
+            });
+            const second = game({ cardsGame: [{ eText: '\\(a < b\\)' }] });
+            const games = await LatexPreRenderer.preRenderDataGameLatex(first + '<p>\\(y\\)</p>' + second);
+            expect(games.count).toBe(2);
+            const result = await LatexPreRenderer.preRender('<div class="idevice_node">' + games.html + '</div>');
+            expect(result.count).toBe(1);
+            expect(result.html).toContain(first + '<template class="exe-math-formulas">');
+            expect(result.html).toContain(second + '<template class="exe-math-formulas">');
+            expect(drawn(result.html)).toEqual(['\\(\\frac{1}{2}\\)', '\\(2^{10}\\)', '\\(y\\)', '\\(a &lt; b\\)']);
+        });
+
         test('reads data with raw control characters and texts escaped as Latin-1', async () => {
             const result = await LatexPreRenderer.preRenderDataGameLatex(game('{"a":"1\n2","b":"%F3 %5C(x%5C)"}'));
             expect(drawn(result.html)).toEqual(['\\(x\\)']);

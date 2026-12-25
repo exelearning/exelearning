@@ -64,31 +64,57 @@ const RECURSIVE_JSON_LATEX_IDEVICES = new Set(['trueorfalse', 'adaptative-quiz',
 // Mirrors NON_RENDERABLE_JSON_KEYS in public/app/common/LatexPreRenderer.js.
 const NON_RENDERABLE_JSON_KEYS = new Set(['codeAccess', 'buttonText', 'wrongAnswersValue']);
 
-// Hidden blocks where the games keep their data.
-const DATA_GAME_PATTERN = /<div[^>]*class="[^"]*DataGame[^"]*"[^>]*>([\s\S]*?)<\/div>/gi;
-
 // Formulas already drawn for a game whose data is not encrypted. They travel next to the data,
 // which is left as it is, and $exeDevices.iDevice.gamification.math.updateLatex() places them.
 // Mirrored in public/app/common/LatexPreRenderer.js and read in public/app/common/common.js.
 const FORMULAS_CLASS = 'exe-math-formulas';
 
-// Content the pass over the visible body must not touch: game data and the formulas above.
-const PROTECTED_CONTENT_PATTERN =
-    /(<div[^>]*class="[^"]*DataGame[^"]*"[^>]*>)([\s\S]*?)(<\/div>)|(<template class="exe-math-formulas">)([\s\S]*?)(<\/template>)/gi;
+/**
+ * Locate each game's original source for both passes. TinyMCE instructions in
+ * the JSON can contain their own divs. Re-serializing the DOM would change the
+ * payload, so count nested divs and slice at the matching closing tag.
+ */
+function* gameBlocks(html: string) {
+    if (!/DataGame|exe-math-formulas/i.test(html)) return;
+    const tags = /<!--[\s\S]*?-->|<\/?(div|template)(?=[\s>])[^>]*>/gi;
+    let wrapper = '';
+    let depth = 0;
+    let start = 0;
+    let contentStart = 0;
+    for (const match of html.matchAll(tags)) {
+        if (!match[1]) continue; // Comment
+        const tag = match[0];
+        const name = match[1].toLowerCase();
+        const end = match.index + tag.length;
+        if (!depth) {
+            const classes = tag.match(/\sclass\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+            if (!classes) continue;
+            const value = classes[1] ?? classes[2];
+            if (name === 'div' ? !/DataGame/i.test(value) : !value.split(/\s+/).includes(FORMULAS_CLASS)) continue;
+            wrapper = name;
+            start = match.index;
+            contentStart = end;
+            depth = 1;
+        } else if (name === wrapper) {
+            depth += tag.startsWith('</') ? -1 : 1;
+            if (!depth) yield { start, contentStart, contentEnd: match.index, end, template: name === 'template' };
+        }
+    }
+}
 
 /**
  * Take the game data out of the HTML, so that a formula in it is not mistaken for visible text.
  */
 function protectGameData(html: string): { html: string; restore: (processed: string) => string } {
     const contents: string[] = [];
-    const masked = html.replace(
-        PROTECTED_CONTENT_PATTERN,
-        (_match, divOpen, divContent, divClose, templateOpen, templateContent, templateClose) => {
-            contents.push(divOpen ? divContent : templateContent);
-            const placeholder = `__EXE_GAME_DATA_${contents.length - 1}__`;
-            return divOpen ? divOpen + placeholder + divClose : templateOpen + placeholder + templateClose;
-        },
-    );
+    let masked = '';
+    let cursor = 0;
+    for (const { contentStart, contentEnd } of gameBlocks(html)) {
+        masked += html.slice(cursor, contentStart) + `__EXE_GAME_DATA_${contents.length}__`;
+        contents.push(html.slice(contentStart, contentEnd));
+        cursor = contentEnd;
+    }
+    masked += html.slice(cursor);
     return {
         html: masked,
         restore: processed => processed.replace(/__EXE_GAME_DATA_(\d+)__/g, (_match, i) => contents[Number(i)]),
@@ -702,9 +728,10 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
         let lastIndex = 0;
         let totalCount = 0;
 
-        for (const match of html.matchAll(DATA_GAME_PATTERN)) {
-            const block = match[0];
-            const content = match[1].trim();
+        for (const { start, end, contentStart, contentEnd, template } of gameBlocks(html)) {
+            if (template) continue;
+            const block = html.slice(start, end);
+            const content = html.slice(contentStart, contentEnd).trim();
             if (!content) continue;
 
             let newBlock: string | null = null;
@@ -717,8 +744,8 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
             }
             if (newBlock === null) continue;
 
-            result += html.slice(lastIndex, match.index) + newBlock;
-            lastIndex = match.index + block.length;
+            result += html.slice(lastIndex, start) + newBlock;
+            lastIndex = end;
             totalCount++;
         }
 

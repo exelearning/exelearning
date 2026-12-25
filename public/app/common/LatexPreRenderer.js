@@ -35,17 +35,43 @@
         { regex: /\\(?:eq)?ref\{[^}]+\}/g, display: 'inline' },
     ];
 
-    // Hidden blocks where the games keep their data.
-    const DATA_GAME_PATTERN = /<div[^>]*class="[^"]*DataGame[^"]*"[^>]*>([\s\S]*?)<\/div>/gi;
-
     // Formulas already drawn for a game whose data is not encrypted. They travel next to the data,
     // which is left as it is, and $exeDevices.iDevice.gamification.math.updateLatex() places them.
     // Mirrored in src/shared/export/prerender/ServerLatexPreRenderer.ts and read in common.js.
     const FORMULAS_CLASS = 'exe-math-formulas';
 
-    // Content the pass over the visible body must not touch: game data and the formulas above.
-    const PROTECTED_CONTENT_PATTERN =
-        /(<div[^>]*class="[^"]*DataGame[^"]*"[^>]*>)([\s\S]*?)(<\/div>)|(<template class="exe-math-formulas">)([\s\S]*?)(<\/template>)/gi;
+    /**
+     * Locate each game's original source for both passes. TinyMCE instructions in
+     * the JSON can contain their own divs. Re-serializing the DOM would change the
+     * payload, so count nested divs and slice at the matching closing tag.
+     */
+    function* gameBlocks(html) {
+        if (!/DataGame|exe-math-formulas/i.test(html)) return;
+        const tags = /<!--[\s\S]*?-->|<\/?(div|template)(?=[\s>])[^>]*>/gi;
+        let wrapper = '';
+        let depth = 0;
+        let start = 0;
+        let contentStart = 0;
+        for (const match of html.matchAll(tags)) {
+            if (!match[1]) continue; // Comment
+            const tag = match[0];
+            const name = match[1].toLowerCase();
+            const end = match.index + tag.length;
+            if (!depth) {
+                const classes = tag.match(/\sclass\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+                if (!classes) continue;
+                const value = classes[1] ?? classes[2];
+                if (name === 'div' ? !/DataGame/i.test(value) : !value.split(/\s+/).includes(FORMULAS_CLASS)) continue;
+                wrapper = name;
+                start = match.index;
+                contentStart = end;
+                depth = 1;
+            } else if (name === wrapper) {
+                depth += tag.startsWith('</') ? -1 : 1;
+                if (!depth) yield { start, contentStart, contentEnd: match.index, end, template: name === 'template' };
+            }
+        }
+    }
 
     // Elements that should be processed for multiline LaTeX
     // Note: Only BLOCK-level containers are included here. Inline elements like <span>, <a>, <strong>
@@ -671,15 +697,15 @@
         let counter = 0;
 
         // Game data is not visible text: a formula drawn inside it would break its JSON.
-        let result = html.replace(
-            PROTECTED_CONTENT_PATTERN,
-            (match, divOpen, divContent, divClose, templateOpen, templateContent, templateClose) => {
-                const placeholder = `__LATEX_PRESERVE_${counter}__`;
-                preserved.set(placeholder, divOpen ? divContent : templateContent);
-                counter++;
-                return divOpen ? divOpen + placeholder + divClose : templateOpen + placeholder + templateClose;
-            }
-        );
+        let result = '';
+        let cursor = 0;
+        for (const { contentStart, contentEnd } of gameBlocks(html)) {
+            const placeholder = `__LATEX_PRESERVE_${counter++}__`;
+            result += html.slice(cursor, contentStart) + placeholder;
+            preserved.set(placeholder, html.slice(contentStart, contentEnd));
+            cursor = contentEnd;
+        }
+        result += html.slice(cursor);
 
         for (const tagName of PRESERVE_CONTENT_TAGS) {
             // Match opening tag, content, and closing tag
@@ -1279,9 +1305,10 @@
         let lastIndex = 0;
         let totalCount = 0;
 
-        for (const match of html.matchAll(DATA_GAME_PATTERN)) {
-            const block = match[0];
-            const content = match[1].trim();
+        for (const { start, end, contentStart, contentEnd, template } of gameBlocks(html)) {
+            if (template) continue;
+            const block = html.slice(start, end);
+            const content = html.slice(contentStart, contentEnd).trim();
             if (!content) continue;
 
             let newBlock = null;
@@ -1294,8 +1321,8 @@
             }
             if (newBlock === null) continue;
 
-            result += html.slice(lastIndex, match.index) + newBlock;
-            lastIndex = match.index + block.length;
+            result += html.slice(lastIndex, start) + newBlock;
+            lastIndex = end;
             totalCount++;
             console.log('[LatexPreRenderer] Pre-rendered LaTeX in DataGame');
         }
