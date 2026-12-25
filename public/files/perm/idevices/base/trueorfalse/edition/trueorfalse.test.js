@@ -347,37 +347,11 @@ describe('trueorfalse iDevice', () => {
     });
 
     /**
-     * The progress report is offered only in quiz mode, because that is the
-     * only mode that produces a score to report. It used to live in a container
-     * this iDevice showed and hid with the mode; the Grading tab left it always
-     * visible, so an author could switch it on and watch validateData discard
-     * it in silence.
+     * Quiz mode is the only one that produces a score, so it is the only one
+     * that offers the grading controls. The behaviour is covered below, in the
+     * initialized editor.
      */
     describe('progress report availability', () => {
-        beforeEach(() => {
-            document.body.innerHTML =
-                '<div class="exe-progress-report-wrapper"></div>';
-        });
-
-        it('hides the report when quiz mode is off', () => {
-            $exeDevice.toggleProgressReport(false);
-            expect(
-                document
-                    .querySelector('.exe-progress-report-wrapper')
-                    .classList.contains('d-none')
-            ).toBe(true);
-        });
-
-        it('shows the report when quiz mode is on', () => {
-            $exeDevice.toggleProgressReport(false);
-            $exeDevice.toggleProgressReport(true);
-            expect(
-                document
-                    .querySelector('.exe-progress-report-wrapper')
-                    .classList.contains('d-none')
-            ).toBe(false);
-        });
-
         it('no longer carries the container the report used to sit in', () => {
             const source = readFileSync(
                 join(__dirname, 'trueorfalse.js'),
@@ -428,28 +402,84 @@ describe('trueorfalse iDevice', () => {
             globalThis.eXeLearning = previousLearning;
         });
 
-        it.each([{}, null])('hides the report for a new self-check activity with previous data %s', previous => {
+        const controlsHidden = () => $('#tofEGradingControls').hasClass('d-none');
+        const noticeHidden = () => $('#tofEGradingNotice').hasClass('d-none');
+
+        it.each([{}, null])('replaces the grading controls with a notice for previous data %s', previous => {
             $exeDevice.init(document.getElementById('editor'), previous, 'assets/');
             expect($('#tofEIsTest').is(':checked')).toBe(false);
-            expect($('.exe-progress-report-wrapper')).toHaveLength(1);
-            expect($('.exe-progress-report-wrapper').hasClass('d-none')).toBe(true);
+            expect($('#tofEGradingControls, #tofEGradingNotice')).toHaveLength(2);
+            expect($('#tofEGradingNotice').text()).toBe('Enable the Test option in the iDevice settings.');
+            expect(controlsHidden()).toBe(true);
+            expect(noticeHidden()).toBe(false);
+        });
+
+        it('hides every section of the Grading tab, headings included, and nothing else', () => {
+            $exeDevice.init(document.getElementById('editor'), {}, 'assets/');
+            const $controls = $('#tofEGradingControls');
+            expect($controls.find('.exe-evaluation-section-title')).toHaveLength(3);
+            expect($('.exe-evaluation-section-title')).toHaveLength(3);
+            expect($controls.find('#eXeGameSCORMNoSave, #eXeProgressReport, #eXePassScoreGlobal')).toHaveLength(3);
+            expect($controls.parent().is('.exe-form-tab')).toBe(true);
+            expect($controls.parent().children()).toHaveLength(2);
+            expect($controls.find('#tofEIsTest, .exe-form-tab')).toHaveLength(0);
+        });
+
+        it('leaves the Grading tab of another form alone', () => {
+            $exeDevice.init(document.getElementById('editor'), {}, 'assets/');
+            // Renamed: radios sharing a name would be one group across both forms.
+            const other = $('<div id="otherForm"></div>')
+                .html($exeDevicesEdition.iDevice.gamification.scorm.getTab('assets/'))
+                .prependTo(document.body);
+            other.find('input[name="eXeGameSCORM"]').attr('name', 'otherSCORM');
+            other.find('#eXeGameSCORMAutoSave').prop('checked', true);
+            const before = other.html();
+            $('#tofEIsTest').trigger('click').trigger('click');
+            expect(other.html()).toBe(before);
+            expect(other.find('#eXeGameSCORMAutoSave').is(':checked')).toBe(true);
+        });
+
+        it('drops the SCORM choice when test mode is turned off, so saving is not blocked', () => {
+            $exeDevice.init(document.getElementById('editor'), {}, 'assets/');
+            $exeDevice.questionsGame = [{ question: 'Question', solution: true, feedback: '', suggestion: '' }];
+            $('#tofEIsTest').trigger('click');
+            $('#eXeGameSCORMAutoSave').prop('checked', true);
+            $('#eXeGameSCORMWeight').val(40);
+            expect($exeDevice.validateData()).toMatchObject({ isTest: true, isScorm: 1, weighted: 40 });
+            $('#tofEIsTest').trigger('click');
+            expect($exeDevice.validateData()).toMatchObject({ isTest: false, isScorm: 0, weighted: 40 });
+        });
+
+        it('keeps a stored SCORM choice only with test mode on', () => {
+            const stored = {
+                questionsGame: [{ question: 'Question', solution: true, feedback: '', suggestion: '' }],
+                isScorm: 2,
+                textButtonScorm: 'Send',
+            };
+            $exeDevice.init(document.getElementById('editor'), {}, 'assets/');
+            $exeDevice.updateFieldGame({ ...stored, isTest: true });
+            expect($('#eXeGameSCORMButtonSave').is(':checked')).toBe(true);
+            expect(controlsHidden()).toBe(false);
+            $exeDevice.updateFieldGame({ ...stored, isTest: false });
+            expect($('#eXeGameSCORMNoSave').is(':checked')).toBe(true);
+            expect(controlsHidden()).toBe(true);
         });
 
         it('shows the report in test mode and preserves it through save and reopen', () => {
             $exeDevice.init(document.getElementById('editor'), {}, 'assets/');
             $('#tofEIsTest').trigger('click');
-            expect($('.exe-progress-report-wrapper').hasClass('d-none')).toBe(false);
+            expect(controlsHidden()).toBe(false);
             $('#eXeProgressReport').prop('checked', true);
             $('#eXeProgressReportID').val('report-test');
             $exeDevice.questionsGame = [{ question: 'Question', solution: true, feedback: '', suggestion: '' }];
             const saved = $exeDevice.validateData();
             expect(saved).toMatchObject({ isTest: true, evaluation: true, evaluationID: 'report-test' });
             $exeDevice.init(document.getElementById('editor'), saved, 'assets/');
-            expect($('.exe-progress-report-wrapper').hasClass('d-none')).toBe(false);
+            expect(controlsHidden()).toBe(false);
             expect($('#eXeProgressReport').is(':checked')).toBe(true);
             expect($('#eXeProgressReportID').val()).toBe('report-test');
             $('#tofEIsTest').trigger('click');
-            expect($('.exe-progress-report-wrapper').hasClass('d-none')).toBe(true);
+            expect(controlsHidden()).toBe(true);
             expect($exeDevice.validateData()).toMatchObject({ isTest: false, evaluation: false, evaluationID: '' });
         });
     });
