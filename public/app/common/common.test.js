@@ -5369,6 +5369,42 @@ describe('common.js $exeDevices', () => {
       expect(() => math.updateLatex(element)).not.toThrow();
     });
 
+    describe('formulas drawn by the export for games with plain data', () => {
+      const formula = (latex) =>
+        `<span class="exe-math-rendered" data-latex="${latex}"><svg></svg></span>`;
+      const template = `<template class="exe-math-formulas">${formula('\\(x^2\\)')}${formula('\\(a &lt; b\\)')}</template>`;
+
+      it('places them, as often as they appear, without asking for MathJax', () => {
+        global.MathJax = { startup: {} };
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+        document.body.innerHTML = `${template}<div class="game"><p>A \\(x^2\\), \\(a  &lt; b\\) and \\(x^2\\).</p></div>`;
+        getMath().updateLatex('.game');
+
+        const text = document.querySelector('.game p');
+        expect(text.querySelectorAll('.exe-math-rendered > svg')).toHaveLength(3);
+        expect(text.textContent).toBe('A ,  and .');
+        expect(consoleError).not.toHaveBeenCalled();
+        consoleError.mockRestore();
+      });
+
+      it('leaves code, game data and formulas already placed as they are', () => {
+        const content = `<code>\\(x^2\\)</code><div class="a-DataGame">\\(x^2\\)</div>${formula('x')}<p>5 $</p>`;
+        document.body.innerHTML = `${template}<div class="game">${content}</div>`;
+        const before = document.querySelector('.game').innerHTML;
+        getMath().updateLatex('.game');
+        expect(document.querySelector('.game').innerHTML).toBe(before);
+      });
+
+      it('leaves a formula the export could not draw to MathJax', async () => {
+        document.body.innerHTML = `${template}<div class="game">\\(x^2\\) \\(y\\)</div>`;
+        const game = document.querySelector('.game');
+        getMath().updateLatex('.game');
+        await vi.waitFor(() => expect(global.MathJax.typesetPromise).toHaveBeenCalledWith([game]));
+        expect(game.querySelectorAll('.exe-math-rendered')).toHaveLength(1);
+        expect(game.textContent).toBe(' \\(y\\)');
+      });
+    });
+
     it('updateLatex handles deferred option', async () => {
       const math = getMath();
       document.body.innerHTML = '<div class="math-content">\\(x^2\\)</div>';

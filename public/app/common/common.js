@@ -3044,6 +3044,52 @@ var $exeDevices = {
                     return /\\\(|\\\[|\\begin\{|\$\$/.test(stripped);
                 },
 
+                // Put in place the formulas the export drew for the games that keep plain data (see
+                // LatexPreRenderer.js), where MathJax would have drawn them. Returns whether there were any.
+                placeRenderedFormulas: function (nodes) {
+                    var templates = document.querySelectorAll('template.exe-math-formulas');
+                    if (!templates.length) return false;
+
+                    function keyOf(latex) {
+                        return latex.replace(/\s+/g, ' ').trim();
+                    }
+
+                    var formulas = new Map();
+                    templates.forEach(function (template) {
+                        template.content.querySelectorAll('.exe-math-rendered').forEach(function (formula) {
+                            formulas.set(keyOf(formula.getAttribute('data-latex') || ''), formula);
+                        });
+                    });
+
+                    var pattern = /\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$|\\begin\{[^}]+\}[\s\S]*?\\end\{[^}]+\}|\\\([\s\S]*?\\\)|\\(?:eq)?ref\{[^}]+\}/g;
+                    var skip = 'script, style, textarea, code, pre, svg, math, mjx-container, .exe-math-rendered, [class*="DataGame"]';
+
+                    nodes.forEach(function (node) {
+                        var walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+                        var texts = [];
+                        while (walker.nextNode()) texts.push(walker.currentNode);
+
+                        texts.forEach(function (textNode) {
+                            var text = textNode.nodeValue;
+                            if (text.indexOf('\\') === -1 && text.indexOf('$$') === -1) return;
+                            if (textNode.parentElement.closest(skip)) return;
+
+                            var fragment = document.createDocumentFragment();
+                            var end = 0;
+                            Array.from(text.matchAll(pattern)).forEach(function (match) {
+                                var formula = formulas.get(keyOf(match[0]));
+                                if (!formula) return;
+                                fragment.append(text.slice(end, match.index), document.importNode(formula, true));
+                                end = match.index + match[0].length;
+                            });
+                            if (!end) return;
+                            fragment.append(text.slice(end));
+                            textNode.replaceWith(fragment);
+                        });
+                    });
+                    return true;
+                },
+
                 updateLatex: function (target, opts) {
                     var self = $exeDevices.iDevice.gamification.math;
                     var options = opts || {};
@@ -3087,6 +3133,12 @@ var $exeDevices = {
                     function typesetNow() {
                         var nodes = nodesFrom(target);
                         if (!nodes.length) return;
+
+                        // An export with its formulas drawn has no MathJax to fall back on.
+                        if (
+                            self.placeRenderedFormulas(nodes) &&
+                            !nodes.some(function (n) { return self.hasLatex(n.textContent); })
+                        ) return;
 
                         if (typeof MathJax === 'undefined') {
                             self.loadMathJax(function () {

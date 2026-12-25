@@ -22,6 +22,8 @@ import { RegisterHTMLHandler } from '@mathjax/src/js/handlers/html.js';
 import type { LatexPreRenderResult, ServerLatexPreRendererInterface } from './interfaces';
 import { TEX_PACKAGES } from './mathjax-packages';
 import { decryptDataGame, encryptDataGame } from '../utils/dataGameCipher';
+import { nodeText } from '../worksheet/sanitizeHtml';
+import { parseFragment } from 'parse5';
 
 // LaTeX detection patterns (for hasLatex quick check)
 const HAS_LATEX_PATTERN = /\\\(|\\\[|\$\$|\\begin\{|\\(?:eq)?ref\{/;
@@ -61,6 +63,91 @@ const RECURSIVE_JSON_LATEX_IDEVICES = new Set(['trueorfalse', 'adaptative-quiz',
 // (form dropdown wrongAnswersValue).
 // Mirrors NON_RENDERABLE_JSON_KEYS in public/app/common/LatexPreRenderer.js.
 const NON_RENDERABLE_JSON_KEYS = new Set(['codeAccess', 'buttonText', 'wrongAnswersValue']);
+
+// Hidden blocks where the games keep their data.
+const DATA_GAME_PATTERN = /<div[^>]*class="[^"]*DataGame[^"]*"[^>]*>([\s\S]*?)<\/div>/gi;
+
+// Formulas already drawn for a game whose data is not encrypted. They travel next to the data,
+// which is left as it is, and $exeDevices.iDevice.gamification.math.updateLatex() places them.
+// Mirrored in public/app/common/LatexPreRenderer.js and read in public/app/common/common.js.
+const FORMULAS_CLASS = 'exe-math-formulas';
+
+// Content the pass over the visible body must not touch: game data and the formulas above.
+const PROTECTED_CONTENT_PATTERN =
+    /(<div[^>]*class="[^"]*DataGame[^"]*"[^>]*>)([\s\S]*?)(<\/div>)|(<template class="exe-math-formulas">)([\s\S]*?)(<\/template>)/gi;
+
+/**
+ * Take the game data out of the HTML, so that a formula in it is not mistaken for visible text.
+ */
+function protectGameData(html: string): { html: string; restore: (processed: string) => string } {
+    const contents: string[] = [];
+    const masked = html.replace(
+        PROTECTED_CONTENT_PATTERN,
+        (_match, divOpen, divContent, divClose, templateOpen, templateContent, templateClose) => {
+            contents.push(divOpen ? divContent : templateContent);
+            const placeholder = `__EXE_GAME_DATA_${contents.length - 1}__`;
+            return divOpen ? divOpen + placeholder + divClose : templateOpen + placeholder + templateClose;
+        },
+    );
+    return {
+        html: masked,
+        restore: processed => processed.replace(/__EXE_GAME_DATA_(\d+)__/g, (_match, i) => contents[Number(i)]),
+    };
+}
+
+/**
+ * Read the data of a game that stores it as plain JSON, as its runtime does: from the text of the block.
+ *
+ * @returns The data, or null when it cannot be read
+ */
+function parsePlainGameData(content: string): unknown {
+    const text = nodeText(parseFragment(content));
+    // Raw control characters are not valid JSON, but the runtimes accept them.
+    for (const candidate of [text, content, text.replace(/\p{Cc}/gu, ' ')]) {
+        try {
+            return JSON.parse(candidate);
+        } catch {
+            // Try the next reading.
+        }
+    }
+    return null;
+}
+
+/**
+ * The text a game shows for a stored string. Some games percent-encode it and some do not, and the
+ * same activity can hold both, so each string is looked at on its own.
+ */
+function decodeGameText(value: string): string {
+    if (HAS_LATEX_PATTERN.test(value) || !/%(?:5c|24)/i.test(value)) return value;
+    let decoded: string;
+    try {
+        decoded = decodeURIComponent(value);
+    } catch {
+        decoded = unescape(value);
+    }
+    return decoded.replaceAll('&percnt;', '%');
+}
+
+/**
+ * Collect the formulas of every string in a game's data, each one once.
+ */
+function collectFormulas(data: unknown, formulas: Set<string> = new Set()): Set<string> {
+    if (typeof data === 'string') {
+        const text = decodeGameText(data);
+        const matches = LATEX_PATTERNS.flatMap(({ regex }) => [...text.matchAll(regex)]);
+        matches.sort((a, b) => a.index - b.index);
+        let lastEnd = 0;
+        for (const match of matches) {
+            if (match.index < lastEnd) continue;
+            // As in a browser, "<" only opens a tag before a letter, "/" or "!".
+            formulas.add(match[0].replace(/<(?![a-z/!])/gi, '&lt;'));
+            lastEnd = match.index + match[0].length;
+        }
+    } else if (data && typeof data === 'object') {
+        for (const value of Object.values(data)) collectFormulas(value, formulas);
+    }
+    return formulas;
+}
 
 /**
  * Clean LaTeX string by removing HTML tags and decoding entities
@@ -355,10 +442,11 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
      */
     async preRender(html: string): Promise<LatexPreRenderResult> {
         const jsonPass = await this.preRenderJsonDataAttributes(html);
-        const bodyResult = await this.preRenderHtmlBody(jsonPass.html);
+        const gameData = protectGameData(jsonPass.html || '');
+        const bodyResult = await this.preRenderHtmlBody(gameData.html);
 
         return {
-            html: bodyResult.html,
+            html: jsonPass.html ? gameData.restore(bodyResult.html) : jsonPass.html,
             hasLatex: bodyResult.hasLatex || jsonPass.count > 0,
             latexRendered: bodyResult.latexRendered || jsonPass.count > 0,
             count: bodyResult.count + jsonPass.count,
@@ -599,56 +687,72 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
     }
 
     /**
-     * Pre-render LaTeX inside encrypted DataGame divs
+     * Pre-render the LaTeX of the games, which keep their data in hidden DataGame blocks.
+     *
+     * Encrypted data is decrypted, processed and encrypted again. Data stored as plain JSON is left
+     * untouched, because games compare, sort and measure those strings: its formulas are added next
+     * to it, for the runtime to place them where the text is shown.
      */
     async preRenderDataGameLatex(html: string): Promise<{ html: string; count: number }> {
         if (!html || typeof html !== 'string') {
             return { html, count: 0 };
         }
 
-        // Find all DataGame divs
-        const dataGamePattern = /<div[^>]*class="[^"]*DataGame[^"]*"[^>]*>([\s\S]*?)<\/div>/gi;
-        const matches = [...html.matchAll(dataGamePattern)];
-
-        if (matches.length === 0) {
-            return { html, count: 0 };
-        }
-
-        let result = html;
+        let result = '';
+        let lastIndex = 0;
         let totalCount = 0;
 
-        for (const match of matches) {
-            const fullMatch = match[0];
-            const encryptedContent = match[1].trim();
+        for (const match of html.matchAll(DATA_GAME_PATTERN)) {
+            const block = match[0];
+            const content = match[1].trim();
+            if (!content) continue;
 
-            if (!encryptedContent) continue;
-
-            // Decrypt the content
-            const decrypted = decryptDataGame(encryptedContent);
-
-            // Quick check for LaTeX
-            if (!this.hasLatex(decrypted)) continue;
-
+            let newBlock: string | null = null;
             try {
-                // Parse JSON
-                const data = JSON.parse(decrypted);
-
-                // Pre-render LaTeX in all string fields
-                const processedData = await this.preRenderLatexInGameData(data);
-
-                // Re-encrypt
-                const newEncrypted = encryptDataGame(JSON.stringify(processedData));
-
-                // Replace in HTML
-                const newDiv = fullMatch.replace(encryptedContent, newEncrypted);
-                result = result.replace(fullMatch, newDiv);
-
-                totalCount++;
+                newBlock = content.startsWith('{')
+                    ? await this.addPlainGameFormulas(block, content)
+                    : await this.preRenderEncryptedGame(block, content);
             } catch (error) {
                 console.warn('[ServerLatexPreRenderer] Failed to process DataGame:', error);
             }
+            if (newBlock === null) continue;
+
+            result += html.slice(lastIndex, match.index) + newBlock;
+            lastIndex = match.index + block.length;
+            totalCount++;
         }
 
-        return { html: result, count: totalCount };
+        return { html: result + html.slice(lastIndex), count: totalCount };
+    }
+
+    /**
+     * @returns The block with its LaTeX pre-rendered, or null when it has none
+     */
+    private async preRenderEncryptedGame(block: string, content: string): Promise<string | null> {
+        const decrypted = decryptDataGame(content);
+        if (!this.hasLatex(decrypted)) return null;
+
+        const data = await this.preRenderLatexInGameData(JSON.parse(decrypted));
+        return block.replace(content, () => encryptDataGame(JSON.stringify(data)));
+    }
+
+    /**
+     * @returns The block followed by its formulas, or null when it has none that can be drawn
+     */
+    private async addPlainGameFormulas(block: string, content: string): Promise<string | null> {
+        const data = parsePlainGameData(content);
+        if (data === null) {
+            if (this.hasLatex(decodeGameText(content))) {
+                console.warn('[ServerLatexPreRenderer] Unreadable game data: its formulas will show as LaTeX source');
+            }
+            return null;
+        }
+
+        let rendered = '';
+        for (const formula of collectFormulas(data)) {
+            const formulaHtml = await this.preRenderString(formula);
+            if (formulaHtml !== formula) rendered += formulaHtml;
+        }
+        return rendered ? `${block}<template class="${FORMULAS_CLASS}">${rendered}</template>` : null;
     }
 }

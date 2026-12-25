@@ -921,6 +921,88 @@ describe('LatexPreRenderer', () => {
         });
     });
 
+    describe('games that keep their data as plain JSON (#2941)', () => {
+        let originalMathJax;
+
+        beforeEach(() => {
+            originalMathJax = globalThis.MathJax;
+            globalThis.MathJax = {
+                tex2svg: () => {
+                    const node = document.createElement('div');
+                    node.innerHTML = '<svg><g></g></svg>';
+                    return node;
+                },
+            };
+        });
+
+        afterEach(() => {
+            globalThis.MathJax = originalMathJax;
+        });
+
+        const game = (data) =>
+            `<div class="flipcards-DataGame js-hidden">${typeof data === 'string' ? data : JSON.stringify(data)}</div>`;
+        const drawn = (html) =>
+            [...html.matchAll(/class="exe-math-rendered" data-latex="([^"]*)"/g)].map((match) => match[1]);
+
+        test('adds the formulas next to the data and leaves the data as it is', async () => {
+            const block = game({ cardsGame: [{ eText: '\\(x^2\\)' }, { eText: encodeURIComponent('\\(50\\&percnt;\\)') }] });
+            const result = await LatexPreRenderer.preRenderDataGameLatex(`<p>A</p>${block}<p>B</p>`);
+
+            expect(result.count).toBe(1);
+            expect(result.html.startsWith(`<p>A</p>${block}<template class="exe-math-formulas"><span`)).toBe(true);
+            expect(result.html.endsWith('</template><p>B</p>')).toBe(true);
+            expect(drawn(result.html)).toEqual(['\\(x^2\\)', '\\(50\\%\\)']);
+        });
+
+        test('draws each formula once and tells a comparison from a tag', async () => {
+            const result = await LatexPreRenderer.preRenderDataGameLatex(
+                game({ a: 'If \\(a < b\\) or \\[\\begin{matrix}1\\end{matrix}\\]', b: ['\\(a < b\\)'] })
+            );
+            expect(drawn(result.html)).toEqual(['\\(a &lt; b\\)', '\\[\\begin{matrix}1\\end{matrix}\\]']);
+        });
+
+        test('reads data with raw control characters and texts escaped as Latin-1', async () => {
+            const result = await LatexPreRenderer.preRenderDataGameLatex(game('{"a":"1\n2","b":"%F3 %5C(x%5C)"}'));
+            expect(drawn(result.html)).toEqual(['\\(x\\)']);
+        });
+
+        test('leaves alone a game without formulas or that cannot be read', async () => {
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+            for (const block of [game({ a: '100%25' }), game('{broken'), game('{broken \\(x\\)')]) {
+                expect(await LatexPreRenderer.preRenderDataGameLatex(block)).toEqual({ html: block, count: 0 });
+            }
+            expect(warn).toHaveBeenCalledTimes(1);
+            warn.mockRestore();
+        });
+
+        test('does not touch the data nor its formulas when drawing the visible body', async () => {
+            const { html } = await LatexPreRenderer.preRenderDataGameLatex(game({ a: '\\(x\\)', price: '$& $1' }));
+            const template = html.slice(html.indexOf('<template'));
+            const wrap = (content) => `<div class="idevice_node flipcards">${content}</div>`;
+
+            const result = await LatexPreRenderer.preRender(wrap(`${html}<p>\\(y\\)</p>`));
+            expect(result.count).toBe(1);
+            expect(result.html).toContain('"price":"$& $1"');
+            expect(result.html).toContain(template);
+
+            expect(await LatexPreRenderer.preRender(wrap(html))).toEqual({
+                html: wrap(html), hasLatex: false, latexRendered: false, count: 0,
+            });
+        });
+
+        test('gives the data back when no visible formula can be drawn', async () => {
+            globalThis.MathJax.tex2svg = () => { throw new Error('no'); };
+            const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+            const html = `<div class="idevice_node">${game({ a: 1 })}<p>\\(y\\)</p></div>`;
+            const result = await LatexPreRenderer.preRender(html);
+            expect(result.latexRendered).toBe(false);
+            expect(result.html).toBe(html);
+            error.mockRestore();
+            warn.mockRestore();
+        });
+    });
+
     describe('preRenderDataGameLatex', () => {
         let originalMathJax;
 

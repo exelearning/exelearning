@@ -2,7 +2,7 @@
  * ServerLatexPreRenderer Unit Tests
  */
 
-import { describe, it, expect, beforeAll } from 'bun:test';
+import { describe, it, expect, beforeAll, spyOn } from 'bun:test';
 import { ServerLatexPreRenderer } from './ServerLatexPreRenderer';
 
 describe('ServerLatexPreRenderer', () => {
@@ -356,6 +356,59 @@ describe('ServerLatexPreRenderer', () => {
 
             expect(result.count).toBe(0);
             expect(result.html).toBe(html);
+        });
+    });
+
+    describe('games that keep their data as plain JSON (#2941)', () => {
+        const game = (data: unknown): string =>
+            `<div class="flipcards-DataGame js-hidden">${typeof data === 'string' ? data : JSON.stringify(data)}</div>`;
+        const drawn = (html: string): string[] =>
+            [...html.matchAll(/class="exe-math-rendered" data-latex="([^"]*)"/g)].map(match => match[1]);
+
+        it('adds the formulas next to the data and leaves the data as it is', async () => {
+            const block = game({
+                cardsGame: [{ eText: '\\(x^2\\)' }, { eText: encodeURIComponent('\\(50\\&percnt;\\)') }],
+            });
+            const result = await renderer.preRenderDataGameLatex(`<p>A</p>${block}<p>B</p>`);
+
+            expect(result.count).toBe(1);
+            expect(result.html).toStartWith(`<p>A</p>${block}<template class="exe-math-formulas"><span`);
+            expect(result.html).toEndWith('</template><p>B</p>');
+            expect(drawn(result.html)).toEqual(['\\(x^2\\)', '\\(50\\%\\)']);
+        });
+
+        it('draws each formula once and tells a comparison from a tag', async () => {
+            const result = await renderer.preRenderDataGameLatex(
+                game({ a: 'If \\(a < b\\) or \\[\\begin{matrix}1\\end{matrix}\\]', b: ['\\(a < b\\)'] }),
+            );
+            expect(drawn(result.html)).toEqual(['\\(a &lt; b\\)', '\\[\\begin{matrix}1\\end{matrix}\\]']);
+        });
+
+        it('reads data with raw control characters and texts escaped as Latin-1', async () => {
+            const result = await renderer.preRenderDataGameLatex(game('{"a":"1\n2","b":"%F3 %5C(x%5C)"}'));
+            expect(drawn(result.html)).toEqual(['\\(x\\)']);
+        });
+
+        it('leaves alone a game without formulas or that cannot be read', async () => {
+            const warn = spyOn(console, 'warn').mockImplementation(() => {});
+            try {
+                for (const block of [game({ a: '100%25' }), game('{broken'), game('{broken \\(x\\)')]) {
+                    expect(await renderer.preRenderDataGameLatex(block)).toEqual({ html: block, count: 0 });
+                }
+                expect(warn).toHaveBeenCalledTimes(1);
+            } finally {
+                warn.mockRestore();
+            }
+        });
+
+        it('does not touch the data nor its formulas when drawing the visible body', async () => {
+            const { html } = await renderer.preRenderDataGameLatex(game({ a: '\\(x\\)', price: '$& $1' }));
+            const result = await renderer.preRender(`${html}<p>\\(y\\)</p>`);
+            expect(result.html).toStartWith(html);
+            expect(result.count).toBe(1);
+
+            const onlyGame = await renderer.preRender(html);
+            expect(onlyGame).toEqual({ html, hasLatex: false, latexRendered: false, count: 0 });
         });
     });
 

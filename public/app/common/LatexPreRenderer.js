@@ -35,6 +35,18 @@
         { regex: /\\(?:eq)?ref\{[^}]+\}/g, display: 'inline' },
     ];
 
+    // Hidden blocks where the games keep their data.
+    const DATA_GAME_PATTERN = /<div[^>]*class="[^"]*DataGame[^"]*"[^>]*>([\s\S]*?)<\/div>/gi;
+
+    // Formulas already drawn for a game whose data is not encrypted. They travel next to the data,
+    // which is left as it is, and $exeDevices.iDevice.gamification.math.updateLatex() places them.
+    // Mirrored in src/shared/export/prerender/ServerLatexPreRenderer.ts and read in common.js.
+    const FORMULAS_CLASS = 'exe-math-formulas';
+
+    // Content the pass over the visible body must not touch: game data and the formulas above.
+    const PROTECTED_CONTENT_PATTERN =
+        /(<div[^>]*class="[^"]*DataGame[^"]*"[^>]*>)([\s\S]*?)(<\/div>)|(<template class="exe-math-formulas">)([\s\S]*?)(<\/template>)/gi;
+
     // Elements that should be processed for multiline LaTeX
     // Note: Only BLOCK-level containers are included here. Inline elements like <span>, <a>, <strong>
     // are NOT included because they shouldn't prevent innerHTML processing of their parent.
@@ -657,7 +669,17 @@
     function preserveSkipElementContent(html) {
         const preserved = new Map();
         let counter = 0;
-        let result = html;
+
+        // Game data is not visible text: a formula drawn inside it would break its JSON.
+        let result = html.replace(
+            PROTECTED_CONTENT_PATTERN,
+            (match, divOpen, divContent, divClose, templateOpen, templateContent, templateClose) => {
+                const placeholder = `__LATEX_PRESERVE_${counter}__`;
+                preserved.set(placeholder, divOpen ? divContent : templateContent);
+                counter++;
+                return divOpen ? divOpen + placeholder + divClose : templateOpen + placeholder + templateClose;
+            }
+        );
 
         for (const tagName of PRESERVE_CONTENT_TAGS) {
             // Match opening tag, content, and closing tag
@@ -698,7 +720,8 @@
     function restorePreservedContent(html, preserved) {
         let result = html;
         for (const [placeholder, content] of preserved) {
-            result = result.replace(placeholder, content);
+            // A function, so that "$" in the content is not taken as a replacement pattern.
+            result = result.replace(placeholder, () => content);
         }
         return result;
     }
@@ -857,7 +880,7 @@
 
         if (totalReplaced === 0) {
             return {
-                html: html.includes('idevice_node') ? html : html,
+                html: restorePreservedContent(html, preserved),
                 hasLatex: true,
                 latexRendered: false,
                 count: 0,
@@ -918,6 +941,16 @@
         // Preserve content in skip elements BEFORE DOMParser
         // This prevents DOMParser from corrupting content like <link> inside <code> blocks
         const { html: safeHtml, preserved } = preserveSkipElementContent(html);
+
+        // All the LaTeX was in game data, which preRenderDataGameLatex() takes care of.
+        if (!HAS_LATEX_PATTERN.test(safeHtml)) {
+            return {
+                html,
+                hasLatex: false,
+                latexRendered: false,
+                count: 0,
+            };
+        }
 
         // Check if HTML has iDevice structure (preview mode with equation numbering scopes)
         // Use per-iDevice processing to reset equation numbers between iDevices
@@ -1127,10 +1160,110 @@
     }
 
     /**
-     * Pre-render LaTeX inside encrypted DataGame divs
-     * Called BEFORE the main preRender() to handle encrypted game data
+     * Read the data of a game that stores it as plain JSON, as its runtime does: from the text of the block
+     * @param {string} content - HTML inside the DataGame div
+     * @returns {any} The data, or null when it cannot be read
+     */
+    function parsePlainGameData(content) {
+        const text = new DOMParser().parseFromString(content, 'text/html').body.textContent;
+        // Raw control characters are not valid JSON, but the runtimes accept them.
+        for (const candidate of [text, content, text.replace(/\p{Cc}/gu, ' ')]) {
+            try {
+                return JSON.parse(candidate);
+            } catch {
+                // Try the next reading.
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The text a game shows for a stored string. Some games percent-encode it and some do not, and
+     * the same activity can hold both, so each string is looked at on its own.
+     * @param {string} value - Stored string
+     * @returns {string} Text shown
+     */
+    function decodeGameText(value) {
+        if (hasLatex(value) || !/%(?:5c|24)/i.test(value)) return value;
+        let decoded;
+        try {
+            decoded = decodeURIComponent(value);
+        } catch {
+            decoded = unescape(value);
+        }
+        return decoded.replaceAll('&percnt;', '%');
+    }
+
+    /**
+     * Collect the formulas of every string in a game's data, each one once
+     * @param {any} data - Game data (object, array, or primitive)
+     * @param {Set<string>} formulas - Formulas found so far
+     * @returns {Set<string>} Formulas, with their delimiters
+     */
+    function collectFormulas(data, formulas = new Set()) {
+        if (typeof data === 'string') {
+            const text = decodeGameText(data);
+            const matches = LATEX_PATTERNS.flatMap(({ regex }) => [...text.matchAll(regex)]);
+            matches.sort((a, b) => a.index - b.index);
+            let lastEnd = 0;
+            for (const match of matches) {
+                if (match.index < lastEnd) continue;
+                // As in a browser, "<" only opens a tag before a letter, "/" or "!".
+                formulas.add(match[0].replace(/<(?![a-z/!])/gi, '&lt;'));
+                lastEnd = match.index + match[0].length;
+            }
+        } else if (data && typeof data === 'object') {
+            for (const value of Object.values(data)) collectFormulas(value, formulas);
+        }
+        return formulas;
+    }
+
+    /**
+     * Pre-render the LaTeX of a game with encrypted data
+     * @param {string} block - Whole DataGame div
+     * @param {string} content - Its encrypted content
+     * @returns {Promise<string|null>} The new block, or null when it has no LaTeX
+     */
+    async function preRenderEncryptedGame(block, content) {
+        const decrypted = decrypt(content);
+        if (!hasLatex(decrypted)) return null;
+
+        const data = await preRenderLatexInGameData(JSON.parse(decrypted));
+        return block.replace(content, () => encrypt(JSON.stringify(data)));
+    }
+
+    /**
+     * Add the formulas of a game with plain data next to it
+     * @param {string} block - Whole DataGame div
+     * @param {string} content - Its JSON
+     * @returns {Promise<string|null>} The block and its formulas, or null when none can be drawn
+     */
+    async function addPlainGameFormulas(block, content) {
+        const data = parsePlainGameData(content);
+        if (data === null) {
+            if (hasLatex(decodeGameText(content))) {
+                console.warn('[LatexPreRenderer] Unreadable game data: its formulas will show as LaTeX source');
+            }
+            return null;
+        }
+
+        let rendered = '';
+        for (const formula of collectFormulas(data)) {
+            const formulaHtml = await preRenderString(formula);
+            if (formulaHtml !== formula) rendered += formulaHtml;
+        }
+        return rendered ? `${block}<template class="${FORMULAS_CLASS}">${rendered}</template>` : null;
+    }
+
+    /**
+     * Pre-render the LaTeX of the games, which keep their data in hidden DataGame blocks.
+     * Called BEFORE the main preRender().
+     *
+     * Encrypted data is decrypted, processed and encrypted again. Data stored as plain JSON is left
+     * untouched, because games compare, sort and measure those strings: its formulas are added next
+     * to it, for the runtime to place them where the text is shown.
      * @param {string} html - HTML containing DataGame divs
-     * @returns {Promise<{html: string, count: number}>} HTML with pre-rendered LaTeX in DataGame
+     * @returns {Promise<{html: string, count: number}>} HTML and number of games processed
      */
     async function preRenderDataGameLatex(html) {
         if (!html || typeof html !== 'string') {
@@ -1142,53 +1275,32 @@
             return { html, count: 0 };
         }
 
-        // Find all DataGame divs (various naming conventions)
-        // quext-DataGame, DataGame, etc.
-        const dataGamePattern = /<div[^>]*class="[^"]*DataGame[^"]*"[^>]*>([\s\S]*?)<\/div>/gi;
-        const matches = [...html.matchAll(dataGamePattern)];
-
-        if (matches.length === 0) {
-            return { html, count: 0 };
-        }
-
-        let result = html;
+        let result = '';
+        let lastIndex = 0;
         let totalCount = 0;
 
-        for (const match of matches) {
-            const fullMatch = match[0];
-            const encryptedContent = match[1].trim();
+        for (const match of html.matchAll(DATA_GAME_PATTERN)) {
+            const block = match[0];
+            const content = match[1].trim();
+            if (!content) continue;
 
-            if (!encryptedContent) continue;
-
-            // Decrypt the content
-            const decrypted = decrypt(encryptedContent);
-
-            // Quick check for LaTeX
-            if (!hasLatex(decrypted)) continue;
-
+            let newBlock = null;
             try {
-                // Parse JSON
-                const data = JSON.parse(decrypted);
-
-                // Pre-render LaTeX in all string fields
-                const processedData = await preRenderLatexInGameData(data);
-
-                // Re-encrypt
-                const newEncrypted = encrypt(JSON.stringify(processedData));
-
-                // Replace in HTML
-                const newDiv = fullMatch.replace(encryptedContent, newEncrypted);
-                result = result.replace(fullMatch, newDiv);
-
-                totalCount++;
-                console.log('[LatexPreRenderer] Pre-rendered LaTeX in DataGame');
+                newBlock = content.startsWith('{')
+                    ? await addPlainGameFormulas(block, content)
+                    : await preRenderEncryptedGame(block, content);
             } catch (error) {
                 console.warn('[LatexPreRenderer] Failed to process DataGame:', error);
-                // Keep original on error
             }
+            if (newBlock === null) continue;
+
+            result += html.slice(lastIndex, match.index) + newBlock;
+            lastIndex = match.index + block.length;
+            totalCount++;
+            console.log('[LatexPreRenderer] Pre-rendered LaTeX in DataGame');
         }
 
-        return { html: result, count: totalCount };
+        return { html: result + html.slice(lastIndex), count: totalCount };
     }
 
     /**
