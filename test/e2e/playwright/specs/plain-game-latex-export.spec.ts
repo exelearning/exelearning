@@ -27,45 +27,55 @@ function game(type: string, prefix: string, change: (data: any) => void, extra =
     };
 }
 
-/** Export the games as a website, one after another on its only page, and open it. */
-async function openExport(page: Page, games: { type: string; html: string }[]) {
-    const base64 = await page.evaluate(async games => {
-        const bridge = (window as any).eXeLearning.app.project._yjsBridge;
-        const pageId = bridge.documentManager.getNavigation().get(0).get('id');
-        for (const { type, html } of games) {
-            const blockId = bridge.structureBinding.createBlock(pageId, type);
-            bridge.structureBinding.createComponent(pageId, blockId, type, { htmlContent: html });
-        }
-        bridge.documentManager.getMetadata().set('addMathJax', false);
-        const exported = await (window as any).SharedExporters.quickExport(
-            'html5',
-            bridge.documentManager,
-            bridge.assetCache || null,
-            bridge.resourceFetcher || null,
-            {},
-            bridge.assetManager || null,
-        );
-        if (!exported.success) throw new Error(exported.error);
-        const reader = new FileReader();
-        reader.readAsDataURL(new Blob([exported.data]));
-        await new Promise(resolve => {
-            reader.onload = resolve;
-        });
-        return (reader.result as string).split(',')[1];
-    }, games);
+/** Export the activities, one after another on the only page of the project, and open the result. */
+async function openExport(
+    page: Page,
+    games: { type: string; html: string; jsonProperties?: Record<string, unknown> }[],
+    format: 'html5' | 'page' = 'html5',
+) {
+    const base64 = await page.evaluate(
+        async ({ games, format }) => {
+            const bridge = (window as any).eXeLearning.app.project._yjsBridge;
+            const pageId = bridge.documentManager.getNavigation().get(0).get('id');
+            for (const { type, html, jsonProperties = {} } of games) {
+                const blockId = bridge.structureBinding.createBlock(pageId, type);
+                bridge.structureBinding.createComponent(pageId, blockId, type, { htmlContent: html, jsonProperties });
+            }
+            bridge.documentManager.getMetadata().set('addMathJax', false);
+            const exported = await (window as any).SharedExporters.quickExport(
+                format,
+                bridge.documentManager,
+                bridge.assetCache || null,
+                bridge.resourceFetcher || null,
+                {},
+                bridge.assetManager || null,
+            );
+            if (!exported.success) throw new Error(exported.error);
+            const reader = new FileReader();
+            reader.readAsDataURL(new Blob([exported.data]));
+            await new Promise(resolve => {
+                reader.onload = resolve;
+            });
+            return (reader.result as string).split(',')[1];
+        },
+        { games, format },
+    );
     const files = unzipSync(new Uint8Array(Buffer.from(base64, 'base64')));
 
     const errors: string[] = [];
     const web = await page.context().newPage();
     web.on('pageerror', error => errors.push(error.message));
+    web.on('request', request => {
+        if (request.url().includes('/exe_math/')) errors.push('Unexpected MathJax request ' + request.url());
+    });
     await web.route(`${EXPORT_ORIGIN}/**`, route => {
         const path = decodeURIComponent(new URL(route.request().url()).pathname.slice(1));
         const contentType = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml' }[
             path.split('.').pop() ?? ''
         ];
-        return files[path]
-            ? route.fulfill({ body: Buffer.from(files[path]), contentType })
-            : route.fulfill({ status: 404 });
+        if (files[path]) return route.fulfill({ body: Buffer.from(files[path]), contentType });
+        errors.push('Missing export resource ' + path);
+        return route.fulfill({ status: 404 });
     });
     await web.goto(`${EXPORT_ORIGIN}/index.html`);
     return { web, files, errors };
@@ -113,6 +123,79 @@ test.describe('Formulas of games with plain data, exported without MathJax', () 
         expect(Object.keys(files).filter(name => name.includes('exe_math'))).toEqual([]);
         expect(strFromU8(files['index.html'])).toContain(encoded('\\(\\frac{1}{2}\\)'));
         expect(errors).toEqual([]);
+    });
+
+    test('memory cards with nested instructions can be revealed and matched', async ({ authenticatedPage: page }) => {
+        const { web, files, errors } = await openExport(page, [
+            game('flipcards', 'flipcards', data => {
+                const card = { ...data.cardsGame[0], url: '', urlBk: '', audio: '', audioBk: '' };
+                data.instructions = '<div><div>Match each pair.</div></div>';
+                data.cardsGame = [
+                    { ...card, eText: '\\(\\frac{1}{2}\\)', eTextBk: '0.5' },
+                    { ...card, eText: encoded('\\(2^{10}\\)'), eTextBk: '1024' },
+                ];
+                data.type = 3;
+                data.time = 0;
+                data.percentajeCards = 100;
+            }),
+        ]);
+
+        const cards = web.locator('.FLCDSP-CardContainerMemory');
+        await expect(cards).toHaveCount(4);
+        await expect(cards.locator(FORMULA)).toHaveCount(2);
+        for (const [part, answer] of [
+            ['frac', '0.5'],
+            ['2^{10}', '1024'],
+        ]) {
+            const formula = cards.filter({ has: web.locator('[data-latex*="' + part + '"]') });
+            await formula.click();
+            await expect(formula.locator('.flipped ' + FORMULA)).toBeVisible();
+            await cards.filter({ hasText: answer }).click();
+        }
+        await expect(web.locator('#flcdsPHits-0')).toHaveText('2');
+        await expect(web.locator('#flcdsPScore-0')).toHaveText('10');
+        expect(Object.keys(files).some(path => path.includes('exe_math'))).toBe(false);
+        expect(errors).toEqual([]);
+    });
+
+    test('a case study draws its formulas in a single page', async ({ authenticatedPage: page }) => {
+        const activity = { activity: '<p>\\(x^2\\)</p>', feedback: '<p>\\(y^3\\)</p>', buttonCaption: 'See' };
+        const history = '<p>Story \\(\\frac{1}{2}\\)</p>';
+        const { web, files, errors } = await openExport(
+            page,
+            [
+                {
+                    type: 'casestudy',
+                    // The page is built again from the properties, whatever the stored view says.
+                    html: `<div class="exe-casestudy-container">${history}${activity.activity}</div>`,
+                    jsonProperties: { history, activities: [activity] },
+                },
+            ],
+            'page',
+        );
+
+        const study = web.locator('.caseStudyContent');
+        await expect(study.locator('.CSP-History ' + FORMULA)).toBeVisible();
+        await expect(study.locator('.CSP-Activity ' + FORMULA)).toBeVisible();
+        await study.locator('.CSP-FeedbackBtn').click();
+        await expect(study.locator('.CSP-FeedbackText ' + FORMULA)).toBeVisible();
+        await expect(study).not.toContainText('\\(');
+        expect(Object.keys(files).some(path => path.includes('exe_math'))).toBe(false);
+        expect(errors).toEqual([]);
+    });
+
+    test('an old MathML block keeps the brackets only MathJax draws', async ({ authenticatedPage: page }) => {
+        const interval = '<math><mfenced open="[" close=")"><mi>a</mi><mi>b</mi></mfenced></math>';
+        const { web, errors } = await openExport(page, [
+            {
+                type: 'text',
+                html: `<div class="exe-math code-only exe-math-engine"><p class="exe-math-code">${interval}</p></div>`,
+            },
+        ]);
+
+        await expect(web.locator('.exe-math-code mjx-container')).toHaveCount(1);
+        await expect(web.locator('.exe-math-code mjx-container [data-c="5B"]')).toHaveCount(1);
+        expect(errors.filter(error => !error.startsWith('Unexpected MathJax request'))).toEqual([]);
     });
 
     test('Drag and drop and Before/After draw their formulas', async ({ authenticatedPage: page }) => {

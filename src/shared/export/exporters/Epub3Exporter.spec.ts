@@ -269,6 +269,21 @@ describe('Epub3Exporter', () => {
         exporter = new Epub3Exporter(document, resources, assets, zip);
     });
 
+    it.each([false, true])('keeps the MathJax setting (%s) in sync with the EPUB files', async addMathJax => {
+        const doc = new MockDocument({ addMathJax }, samplePages);
+        const tested = new Epub3Exporter(doc, resources, assets, zip);
+        resources.fetchLibraryFiles = async files => {
+            const libs = new Map<string, Buffer>();
+            if (files.includes('exe_math')) libs.set('exe_math/tex-mml-svg.js', Buffer.from('// MathJax'));
+            return libs;
+        };
+        expect((await tested.export()).success).toBe(true);
+        const html = String(zip.files.get('EPUB/index.xhtml'));
+        expect(html).toContain(`name="exe-mathjax" content="${addMathJax}"`);
+        expect(html.includes('libs/exe_math/tex-mml-svg.js')).toBe(addMathJax);
+        expect(zip.files.has('EPUB/libs/exe_math/tex-mml-svg.js')).toBe(addMathJax);
+    });
+
     it('ships pre-rendered pages, supporting CSS and the selected font', async () => {
         Object.assign(resources, {
             fetchGlobalFontFiles: async () => new Map([['fonts/coverage.woff2', Buffer.from('font-bytes')]]),

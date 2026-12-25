@@ -813,7 +813,7 @@ export interface LibraryDetectionResult {
 export interface LibraryDetectionOptions {
     includeScorm?: boolean;
     includeAccessibilityToolbar?: boolean;
-    /** Force include MathJax library regardless of content detection */
+    /** Force inclusion or exclusion (old MathML blocks aside) of MathJax. Omit to use content detection. */
     includeMathJax?: boolean;
     /** Skip MathJax library if LaTeX was pre-rendered to SVG+MathML */
     skipMathJax?: boolean;

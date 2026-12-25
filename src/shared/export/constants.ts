@@ -227,12 +227,14 @@ export const LIBRARY_PATTERNS: LibraryPattern[] = [
         requiresLatexCheck: true,
     },
 
-    // Pre-rendered math with MathML (already converted from LaTeX to SVG+MathML)
-    // This enables MathJax accessibility features (right-click menu, screen reader support)
+    // MathML in the blocks older eXeLearning versions wrote for MathJax (exe-math-engine).
+    // The export does not draw it, and browsers ignore elements such as <mfenced> or
+    // <menclose>, which changes the formula. Any other MathML never loaded MathJax.
     {
         name: 'exe_math_mathml',
         type: 'regex',
-        pattern: /<math[\s>]/i,
+        pattern:
+            /exe-math-engine[^>]*>(?:(?!exe-math-(?:engine|code))[\s\S])*exe-math-code[^>]*>(?:(?!<\/)[\s\S])*?<math[\s>]/i,
         files: ['exe_math'],
         isDirectory: true,
     },

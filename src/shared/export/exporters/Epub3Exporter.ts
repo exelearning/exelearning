@@ -283,6 +283,7 @@ export class Epub3Exporter extends BaseExporter {
             // 7. Detect and fetch required libraries
             const { files: allRequiredFiles, patterns } = this.getRequiredLibraryFilesForPages(pages, {
                 includeAccessibilityToolbar: meta.addAccessibilityToolbar === true,
+                includeMathJax: meta.addMathJax === true,
             });
 
             try {
@@ -705,6 +706,7 @@ export class Epub3Exporter extends BaseExporter {
             passScoreEveryActivity: meta.passScoreEveryActivity,
             // Accessibility toolbar (exe_atools) when enabled in project properties (#1978)
             addAccessibilityToolbar: meta.addAccessibilityToolbar ?? false,
+            addMathJax: meta.addMathJax === true,
             totalPages: allPages.length,
             currentPageIndex: pageIndex,
             // Pre-translated labels (resolved from XLF at export time)

@@ -357,6 +357,10 @@ var $exe = {
 
     // Math options (MathJax, etc.) - To review (some options might not be needed)
     math: {
+        // The editor and older exports have no marker and keep their usual loader.
+        isMathJaxDisabled: function () {
+            return !!document.head.querySelector('meta[name="exe-mathjax"][content="false"]');
+        },
         get engine() {
             return $exeDevices.iDevice.gamification.math.engine;
         },
@@ -567,8 +571,12 @@ var $exe = {
         },
         // Load MathJax or just create the links to the code and/or image
         init: function () {
-            $("body").addClass("exe-auto-math"); // Always load it
             var math = $(".exe-math");
+            if ($exe.math.isMathJaxDisabled()) {
+                $exe.math.createLinks(math);
+                return;
+            }
+            $("body").addClass("exe-auto-math");
             var mathjax = false;
 
             // Check if content is pre-rendered (SVG+MathML)
@@ -2928,6 +2936,7 @@ var $exeDevices = {
                 engineConfig: window.MathJax,
 
                 loadMathJax: function (callback) {
+                    if ($exe.math.isMathJaxDisabled()) return;
                     var self = $exeDevices.iDevice.gamification.math;
 
                     if (typeof window.MathJax === 'object' && typeof MathJax.typesetPromise === 'function') {
@@ -3134,11 +3143,10 @@ var $exeDevices = {
                         var nodes = nodesFrom(target);
                         if (!nodes.length) return;
 
-                        // An export with its formulas drawn has no MathJax to fall back on.
-                        if (
-                            self.placeRenderedFormulas(nodes) &&
-                            !nodes.some(function (n) { return self.hasLatex(n.textContent); })
-                        ) return;
+                        // Games can reveal new text after page load, even in a static export.
+                        var hasTemplates = self.placeRenderedFormulas(nodes);
+                        if ($exe.math.isMathJaxDisabled()) return;
+                        if (hasTemplates && !nodes.some(function (n) { return self.hasLatex(n.textContent); })) return;
 
                         if (typeof MathJax === 'undefined') {
                             self.loadMathJax(function () {
