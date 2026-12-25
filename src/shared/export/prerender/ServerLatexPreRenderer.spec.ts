@@ -538,6 +538,19 @@ describe('ServerLatexPreRenderer', () => {
             expect(glass.alt).toBe(magnifier.alt);
         });
 
+        it.each([
+            ['magnifier', { textTextarea: '\\(x\\)', alt: '5 $' }],
+            ['casestudy', { history: '\\(x\\)', activities: [{ activity: '', feedback: '', buttonCaption: 'In $' }] }],
+            ['form', { eXeFormInstructions: '\\(x\\)', msgs: { a: "$' $$ $&" } }],
+        ])('keeps the "$" of the data of %s', async (type, data) => {
+            const { html } = await renderer.preRender(buildIdevice(type, data) + '<p>End</p>');
+            const [[formula], ...others] = Object.entries(data);
+            const saved = decodeJsonAttr(html);
+            expect(saved[formula]).toContain('exe-math-rendered');
+            for (const [key, value] of others) expect(saved[key]).toEqual(value);
+            expect(html).toEndWith('></div><p>End</p>');
+        });
+
         it('does not pre-render scrambled-list buttonText (rendered in an input value)', async () => {
             const html = buildIdevice('scrambled-list', {
                 options: ['\\(x^2\\)', 'plain'],

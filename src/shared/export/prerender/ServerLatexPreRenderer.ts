@@ -532,11 +532,12 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
                 const newJsonStr = JSON.stringify(await this.preRenderLatexInGameData(data));
                 if (newJsonStr === jsonStr) continue;
 
+                // Functions, so that "$" in the data is not taken as a replacement pattern.
                 const newTag = match[0].replace(
                     `data-idevice-json-data="${escapedJson}"`,
-                    `data-idevice-json-data="${escapeHtmlAttribute(newJsonStr)}"`,
+                    () => `data-idevice-json-data="${escapeHtmlAttribute(newJsonStr)}"`,
                 );
-                result = result.replace(match[0], newTag);
+                result = result.replace(match[0], () => newTag);
                 count++;
             } catch (error) {
                 console.warn('[ServerLatexPreRenderer] Failed to process JSON data attribute:', error);
