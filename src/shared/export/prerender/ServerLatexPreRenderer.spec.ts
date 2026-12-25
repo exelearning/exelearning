@@ -312,6 +312,15 @@ describe('ServerLatexPreRenderer', () => {
         });
     });
 
+    it('keeps the whole drawing of a formula with stretched pieces', async () => {
+        const { html } = await renderer.preRender('<p>\\[\\begin{pmatrix}1\\\\2\\\\3\\end{pmatrix}+B\\]</p><p>End</p>');
+        const count = (text: string) => html.split(text).length - 1;
+        expect(count('<svg')).toBeGreaterThan(1);
+        expect(count('</svg>')).toBe(count('<svg'));
+        expect(html).toContain('data-c="1D435"'); // B, after the matrix
+        expect(html).toEndWith('</svg></span></p><p>End</p>');
+    });
+
     describe('preRenderDataGameLatex', () => {
         it('should decrypt, pre-render, and re-encrypt DataGame content', async () => {
             // Create encrypted JSON with LaTeX
