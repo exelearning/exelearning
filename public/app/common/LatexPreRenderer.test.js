@@ -1768,6 +1768,79 @@ describe('LatexPreRenderer', () => {
         });
     });
 
+    describe('MathML blocks of eXeLearning 2.x (#2941)', () => {
+        let originalMathJax;
+        const interval = '<math><mfenced open="[" close=")"><mi>a</mi><mi>b</mi></mfenced></math>';
+        const block = (code) => `<div class="exe-math exe-math-engine"><p class="exe-math-code">${code}</p></div>`;
+        const rendered = (code, display = '') =>
+            `<span class="exe-math-rendered" data-latex=""${display}><svg><g></g></svg>${code}</span>`;
+
+        beforeEach(() => {
+            originalMathJax = globalThis.MathJax;
+            const draw = () => {
+                const node = document.createElement('div');
+                node.innerHTML = '<svg><g></g></svg>';
+                return node;
+            };
+            globalThis.MathJax = { tex2svg: draw, mathml2svgPromise: vi.fn(async () => draw()) };
+        });
+
+        afterEach(() => {
+            globalThis.MathJax = originalMathJax;
+        });
+
+        test('draws them and keeps the MathML for screen readers', async () => {
+            const result = await LatexPreRenderer.preRender(block(interval));
+            expect(result).toMatchObject({ html: block(rendered(interval)), latexRendered: true, count: 1 });
+            expect(globalThis.MathJax.mathml2svgPromise).toHaveBeenCalledWith(interval);
+
+            const mixed = await LatexPreRenderer.preRender(block('<math display="block"></math>') + '<p>\\(x\\)</p>');
+            expect(mixed.count).toBe(2);
+            expect(mixed.html).toContain(rendered('<math display="block"></math>', ' data-display="block"'));
+        });
+
+        test('leaves alone any other MathML, and the one in the data of a game', async () => {
+            for (const html of [
+                `<p>${interval}</p>`,
+                block('x') + `<p>${interval}</p>`,
+                `<div class="x-DataGame">${JSON.stringify({ instructions: block(interval) })}</div>`,
+            ]) {
+                expect(await LatexPreRenderer.preRender(html)).toMatchObject({ html, latexRendered: false, count: 0 });
+            }
+        });
+
+        test('leaves as it is the one that cannot be drawn', async () => {
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+            for (const mathml2svgPromise of [undefined, () => Promise.reject(new Error('no'))]) {
+                globalThis.MathJax.mathml2svgPromise = mathml2svgPromise;
+                expect(await LatexPreRenderer.preRender(block(interval))).toMatchObject({
+                    html: block(interval), latexRendered: false, count: 0,
+                });
+            }
+            warn.mockRestore();
+        });
+
+        test.each(['form', 'text'])('draws those in the properties of the iDevice %s', async (type) => {
+            const node = document.createElement('div');
+            node.className = 'idevice_node';
+            node.setAttribute('data-idevice-type', type);
+            node.setAttribute('data-idevice-json-data', JSON.stringify({ text: block(interval) }));
+            const result = await LatexPreRenderer.preRender(node.outerHTML);
+            expect(result.latexRendered).toBe(true);
+            node.innerHTML = result.html;
+            const data = node.firstElementChild.getAttribute('data-idevice-json-data');
+            expect(JSON.parse(data).text).toBe(block(rendered(interval)));
+        });
+
+        test('draws those of an encrypted game', async () => {
+            const data = LatexPreRenderer._encrypt(JSON.stringify({ instructions: block(interval) }));
+            const result = await LatexPreRenderer.preRenderDataGameLatex(`<div class="x-DataGame">${data}</div>`);
+            expect(result.count).toBe(1);
+            const saved = LatexPreRenderer._decrypt(result.html.replace(/^<div class="x-DataGame">|<\/div>$/g, ''));
+            expect(JSON.parse(saved).instructions).toBe(block(rendered(interval)));
+        });
+    });
+
     describe('JSON iDevice nested LaTeX (recursive gate by data-idevice-type)', () => {
         let originalMathJax;
 

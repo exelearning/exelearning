@@ -19,6 +19,11 @@
     // LaTeX detection patterns (for hasLatex quick check)
     const HAS_LATEX_PATTERN = /\\\(|\\\[|\$\$|\\begin\{|\\(?:eq)?ref\{/;
 
+    // MathML blocks of eXeLearning 2.x. Browsers ignore some of their elements, such as <mfenced>,
+    // so they are drawn too. Any other MathML is left to the browser.
+    const MATHML_BLOCK_PATTERN =
+        /(exe-math-engine[^>]*>(?:(?!exe-math-(?:engine|code))[\s\S])*exe-math-code[^>]*>(?:(?!<\/)[\s\S])*?)(<math[\s>][\s\S]*?<\/math>)/gi;
+
     // Patterns for matching LaTeX in innerHTML (may contain <br>, &nbsp;, etc.)
     const LATEX_PATTERNS = [
         // Display: \[...\] (may span multiple lines with <br>)
@@ -386,6 +391,43 @@
             console.error('[LatexPreRenderer] Render error:', error);
             throw error;
         }
+    }
+
+    /**
+     * Whether there is something to draw: LaTeX or an old MathML block
+     * @param {string} html
+     * @returns {boolean}
+     */
+    function hasMath(html) {
+        return HAS_LATEX_PATTERN.test(html) || html.includes('exe-math-engine');
+    }
+
+    /**
+     * Draw the MathML blocks of eXeLearning 2.x. The MathML stays next to the drawing for screen readers.
+     * @param {string} html - HTML without game data
+     * @returns {Promise<{ html: string, count: number }>}
+     */
+    async function preRenderMathmlBlocks(html) {
+        let result = '';
+        let cursor = 0;
+        let count = 0;
+        if (typeof MathJax === 'undefined' || !MathJax.mathml2svgPromise) return { html, count };
+        for (const match of html.matchAll(MATHML_BLOCK_PATTERN)) {
+            const mathml = match[2];
+            const start = match.index + match[1].length;
+            if (shouldSkipPosition(html, start)) continue; // In an attribute, for example
+            try {
+                const node = await MathJax.mathml2svgPromise(mathml);
+                const display = /^<math[^>]*\sdisplay\s*=\s*["']?block/i.test(mathml) ? 'block' : 'inline';
+                const svg = node.querySelector('svg').outerHTML;
+                result += html.slice(cursor, start) + createRenderedWrapperHtml('', '', display, svg, mathml);
+                cursor = start + mathml.length;
+                count++;
+            } catch (error) {
+                console.warn('[LatexPreRenderer] Failed to render MathML:', error);
+            }
+        }
+        return { html: result + html.slice(cursor), count };
     }
 
     /**
@@ -826,7 +868,7 @@
 
         for (const [key, value] of Object.entries(jsonData)) {
             // Only process string values that might contain LaTeX
-            if (typeof value !== 'string' || !HAS_LATEX_PATTERN.test(value)) {
+            if (typeof value !== 'string' || !hasMath(value)) {
                 continue;
             }
 
@@ -868,7 +910,7 @@
         const jsonDataElements = doc.querySelectorAll('[data-idevice-json-data]');
         for (const element of Array.from(jsonDataElements)) {
             const jsonStr = element.getAttribute('data-idevice-json-data');
-            if (!jsonStr || !HAS_LATEX_PATTERN.test(jsonStr)) {
+            if (!jsonStr || !hasMath(jsonStr)) {
                 continue;
             }
 
@@ -960,13 +1002,31 @@
     }
 
     /**
-     * Main pre-render function using DOM parsing
-     * @param {string} html - HTML content with LaTeX expressions
+     * Main pre-render function: old MathML blocks first, then LaTeX
+     * @param {string} html - HTML content with formulas
      * @returns {Promise<{html: string, hasLatex: boolean, latexRendered: boolean, count: number}>}
      */
     async function preRender(html) {
+        if (!html || !html.includes('exe-math-engine')) return await preRenderLatex(html);
+
+        const { html: safeHtml, preserved } = preserveSkipElementContent(html);
+        const blocks = await preRenderMathmlBlocks(safeHtml);
+        const result = await preRenderLatex(blocks.count ? restorePreservedContent(blocks.html, preserved) : html);
+        return {
+            ...result,
+            latexRendered: result.latexRendered || blocks.count > 0,
+            count: result.count + blocks.count,
+        };
+    }
+
+    /**
+     * Pre-render LaTeX using DOM parsing
+     * @param {string} html - HTML content with LaTeX expressions
+     * @returns {Promise<{html: string, hasLatex: boolean, latexRendered: boolean, count: number}>}
+     */
+    async function preRenderLatex(html) {
         // Quick check: any LaTeX at all?
-        if (!html || !HAS_LATEX_PATTERN.test(html)) {
+        if (!html || !hasMath(html)) {
             return {
                 html,
                 hasLatex: false,
@@ -991,7 +1051,7 @@
         const { html: safeHtml, preserved } = preserveSkipElementContent(html);
 
         // All the LaTeX was in game data, which preRenderDataGameLatex() takes care of.
-        if (!HAS_LATEX_PATTERN.test(safeHtml)) {
+        if (!hasMath(safeHtml)) {
             return {
                 html,
                 hasLatex: false,
@@ -1113,9 +1173,10 @@
      * @returns {Promise<string>} Text with pre-rendered LaTeX
      */
     async function preRenderString(text) {
-        if (!text || typeof text !== 'string' || !hasLatex(text)) {
+        if (!text || typeof text !== 'string' || !hasMath(text)) {
             return text;
         }
+        text = (await preRenderMathmlBlocks(text)).html;
 
         // Collect ALL matches from all patterns with their positions
         const allMatches = [];
@@ -1274,7 +1335,7 @@
      */
     async function preRenderEncryptedGame(block, content) {
         const decrypted = decrypt(content);
-        if (!hasLatex(decrypted)) return null;
+        if (!hasMath(decrypted)) return null;
 
         const data = await preRenderLatexInGameData(JSON.parse(decrypted));
         return block.replace(content, () => encrypt(JSON.stringify(data)));

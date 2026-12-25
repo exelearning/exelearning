@@ -573,7 +573,9 @@ var $exe = {
         init: function () {
             var math = $(".exe-math");
             if ($exe.math.isMathJaxDisabled()) {
-                $exe.math.createLinks(math);
+                // As when MathJax draws them, engine blocks only link to their image
+                $exe.math.createLinks(math.not(".exe-math-engine"));
+                $exe.math.createLinks();
                 return;
             }
             $("body").addClass("exe-auto-math");

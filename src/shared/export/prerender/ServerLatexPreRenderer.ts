@@ -16,6 +16,7 @@
 
 import { mathjax } from '@mathjax/src/js/mathjax.js';
 import { TeX } from '@mathjax/src/js/input/tex.js';
+import { MathML } from '@mathjax/src/js/input/mathml.js';
 import { SVG } from '@mathjax/src/js/output/svg.js';
 import { liteAdaptor } from '@mathjax/src/js/adaptors/liteAdaptor.js';
 import { RegisterHTMLHandler } from '@mathjax/src/js/handlers/html.js';
@@ -27,6 +28,11 @@ import { parseFragment } from 'parse5';
 
 // LaTeX detection patterns (for hasLatex quick check)
 const HAS_LATEX_PATTERN = /\\\(|\\\[|\$\$|\\begin\{|\\(?:eq)?ref\{/;
+
+// MathML blocks of eXeLearning 2.x. Browsers ignore some of their elements, such as <mfenced>,
+// so they are drawn too. Any other MathML is left to the browser.
+const MATHML_BLOCK_PATTERN =
+    /(exe-math-engine[^>]*>(?:(?!exe-math-(?:engine|code))[\s\S])*exe-math-code[^>]*>(?:(?!<\/)[\s\S])*?)(<math[\s>][\s\S]*?<\/math>)/gi;
 
 // Patterns for matching LaTeX in HTML (may contain <br>, &nbsp;, etc.)
 const LATEX_PATTERNS: Array<{ regex: RegExp; display: 'inline' | 'block' }> = [
@@ -353,6 +359,13 @@ function isNumberedEquationEnv(latex: string): boolean {
 }
 
 /**
+ * Whether there is something to draw: LaTeX or an old MathML block
+ */
+function hasMath(html: string): boolean {
+    return HAS_LATEX_PATTERN.test(html) || html.includes('exe-math-engine');
+}
+
+/**
  * Check if LaTeX contains a reference (\ref or \eqref)
  */
 function containsReference(latex: string): boolean {
@@ -413,7 +426,7 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
 
         // Create document for processing
         this.htmlDoc = mathjax.document('', {
-            InputJax: this.tex,
+            InputJax: [this.tex, new MathML()],
             OutputJax: this.svg,
         });
     }
@@ -474,6 +487,33 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
     }
 
     /**
+     * Draw the MathML blocks of eXeLearning 2.x. The MathML stays next to the drawing for screen readers.
+     *
+     * @param html - HTML without game data
+     */
+    private async preRenderMathmlBlocks(html: string): Promise<{ html: string; count: number }> {
+        let result = '';
+        let cursor = 0;
+        let count = 0;
+        for (const match of html.matchAll(MATHML_BLOCK_PATTERN)) {
+            const mathml = match[2];
+            const start = match.index + match[1].length;
+            if (shouldSkipPosition(html, start)) continue; // In an attribute, for example
+            try {
+                const node = await this.htmlDoc.convertPromise(mathml, { format: 'MathML' });
+                const display = /^<math[^>]*\sdisplay\s*=\s*["']?block/i.test(mathml) ? 'block' : 'inline';
+                const svg = this.adaptor.outerHTML(this.adaptor.tags(node, 'svg')[0]);
+                result += html.slice(cursor, start) + this.createRenderedWrapperHtml('', '', display, svg, mathml);
+                cursor = start + mathml.length;
+                count++;
+            } catch (error) {
+                console.warn('[ServerLatexPreRenderer] Failed to render MathML:', error);
+            }
+        }
+        return { html: result + html.slice(cursor), count };
+    }
+
+    /**
      * Create the rendered wrapper HTML string
      */
     private createRenderedWrapperHtml(
@@ -497,13 +537,15 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
     async preRender(html: string): Promise<LatexPreRenderResult> {
         const jsonPass = await this.preRenderJsonDataAttributes(html);
         const gameData = protectGameData(jsonPass.html || '');
-        const bodyResult = await this.preRenderHtmlBody(gameData.html);
+        const blocks = await this.preRenderMathmlBlocks(gameData.html);
+        const bodyResult = await this.preRenderHtmlBody(blocks.html);
+        const count = bodyResult.count + blocks.count + jsonPass.count;
 
         return {
             html: jsonPass.html ? gameData.restore(bodyResult.html) : jsonPass.html,
             hasLatex: bodyResult.hasLatex || jsonPass.count > 0,
-            latexRendered: bodyResult.latexRendered || jsonPass.count > 0,
-            count: bodyResult.count + jsonPass.count,
+            latexRendered: bodyResult.latexRendered || blocks.count + jsonPass.count > 0,
+            count,
         };
     }
 
@@ -537,7 +579,7 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
             if (!RECURSIVE_JSON_LATEX_IDEVICES.has(ideviceType)) continue;
 
             const jsonStr = decodeHtmlAttribute(escapedJson);
-            if (!this.hasLatex(jsonStr)) continue;
+            if (!hasMath(jsonStr)) continue;
 
             try {
                 const data = JSON.parse(jsonStr);
@@ -708,11 +750,12 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
      * Pre-render a single string value (for JSON properties)
      */
     private async preRenderString(text: string): Promise<string> {
-        if (!text || typeof text !== 'string' || !this.hasLatex(text)) {
+        if (!text || typeof text !== 'string' || !hasMath(text)) {
             return text;
         }
 
-        const result = await this.preRenderHtmlBody(text);
+        const blocks = await this.preRenderMathmlBlocks(text);
+        const result = await this.preRenderHtmlBody(blocks.html);
         return result.html;
     }
 
@@ -786,7 +829,7 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
      */
     private async preRenderEncryptedGame(block: string, content: string): Promise<string | null> {
         const decrypted = decryptDataGame(content);
-        if (!this.hasLatex(decrypted)) return null;
+        if (!hasMath(decrypted)) return null;
 
         const data = await this.preRenderLatexInGameData(JSON.parse(decrypted));
         return block.replace(content, () => encryptDataGame(JSON.stringify(data)));

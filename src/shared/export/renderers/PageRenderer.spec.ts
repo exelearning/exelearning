@@ -65,33 +65,6 @@ describe('PageRenderer', () => {
             }
         });
 
-        it('lets the pages with an old MathML block load MathJax, and only those', () => {
-            const block = (code: string) =>
-                `<div class="exe-math code-only exe-math-engine"><p class="exe-math-code">${code}</p></div>`;
-            const pageWith = (content: string) =>
-                createTestPage({
-                    blocks: [
-                        {
-                            id: 'b1',
-                            name: '',
-                            order: 0,
-                            components: [{ id: 'c1', type: 'text', order: 0, content, properties: {} }],
-                        },
-                    ],
-                });
-            const old = pageWith(block('<math><mfenced><mi>x</mi></mfenced></math>'));
-            const latex = pageWith(block('\\[x\\]'));
-            const options = createDefaultOptions({ addMathJax: false });
-            const single = (pages: ExportPage[]) => renderer.renderSinglePage(pages, options);
-            for (const html of [renderer.render(old, options), single([latex, old])]) {
-                expect(html).toContain('<meta name="exe-mathjax" content="true">');
-                expect(html).not.toContain('libs/exe_math/tex-mml-svg.js'); // common.js asks for it
-            }
-            for (const html of [renderer.render(latex, options), single([latex])]) {
-                expect(html).toContain('<meta name="exe-mathjax" content="false">');
-            }
-        });
-
         describe('pass score META', () => {
             it('should publish the project value so iDevices can read it at runtime', () => {
                 const page = createTestPage();

@@ -184,18 +184,34 @@ test.describe('Formulas of games with plain data, exported without MathJax', () 
         expect(errors).toEqual([]);
     });
 
-    test('an old MathML block keeps the brackets only MathJax draws', async ({ authenticatedPage: page }) => {
+    test('an old MathML block is drawn once, brackets included, next to other formulas', async ({
+        authenticatedPage: page,
+    }) => {
         const interval = '<math><mfenced open="[" close=")"><mi>a</mi><mi>b</mi></mfenced></math>';
-        const { web, errors } = await openExport(page, [
+        const { web, files, errors } = await openExport(page, [
             {
                 type: 'text',
                 html: `<div class="exe-math code-only exe-math-engine"><p class="exe-math-code">${interval}</p></div>`,
             },
+            { type: 'text', html: '<p class="other">\\(x^2\\)</p>' },
+            game('flipcards', 'flipcards', data => {
+                const card = { ...data.cardsGame[0], url: '', urlBk: '', audio: '', audioBk: '' };
+                // The browser does not take what is inside a <textarea> for a tag.
+                data.instructions = '<textarea></div></textarea>';
+                data.cardsGame = [{ ...card, eText: '\\(y^2\\)', eTextBk: '1' }];
+                data.type = 0;
+                data.percentajeCards = 100;
+            }),
         ]);
 
-        await expect(web.locator('.exe-math-code mjx-container')).toHaveCount(1);
-        await expect(web.locator('.exe-math-code mjx-container [data-c="5B"]')).toHaveCount(1);
-        expect(errors.filter(error => !error.startsWith('Unexpected MathJax request'))).toEqual([]);
+        await expect(web.locator('.FLCDSP-CardDraw svg')).toHaveCount(1);
+        await expect(web.locator('.exe-math-code svg')).toHaveCount(1);
+        await expect(web.locator('.exe-math-code [data-c="5B"]')).toHaveCount(1);
+        await expect(web.locator('.exe-math-links')).toHaveCount(0);
+        await expect(web.locator('.other svg')).toHaveCount(1);
+        await expect(web.locator('mjx-container')).toHaveCount(0);
+        expect(Object.keys(files).filter(name => name.includes('exe_math'))).toEqual([]);
+        expect(errors).toEqual([]);
     });
 
     test('Drag and drop and Before/After draw their formulas', async ({ authenticatedPage: page }) => {

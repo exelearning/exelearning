@@ -107,9 +107,8 @@ export class LibraryDetector {
                 continue;
             }
 
-            // An explicit opt-out applies even if some LaTeX could not be drawn. Old MathML
-            // blocks are the exception: nothing else draws them (see exe_math_mathml).
-            if (options.includeMathJax === false && lib.files.includes('exe_math') && lib.name !== 'exe_math_mathml') {
+            // An explicit opt-out applies even if some LaTeX could not be drawn.
+            if (options.includeMathJax === false && lib.files.includes('exe_math')) {
                 continue;
             }
 

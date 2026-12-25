@@ -522,26 +522,12 @@ describe('LibraryDetector', () => {
 
     describe('includeMathJax option', () => {
         it('respects an explicit opt-out for raw formulas, games and MathML', () => {
-            const html = '<div class="exe-fx"><math></math>\\(x\\)<div class="test-DataGame">{}</div></div>';
+            const html =
+                '<div class="exe-fx"><math></math>\\(x\\)<div class="test-DataGame">{}</div></div>' +
+                '<div class="exe-math exe-math-engine"><p class="exe-math-code"><math></math></p></div>';
             const result = detector.detectLibraries(html, { includeMathJax: false });
             expect(result.files).not.toContain('exe_math');
             expect(result.files).toContain('exe_effects/exe_effects.js');
-        });
-
-        it.each([
-            // As older versions wrote them: only the code, and the code next to its image.
-            '<div class="exe-math code-only exe-math-engine position-center"><p class="exe-math-code"><!-- x --> <math><mfenced></mfenced></math></p></div>',
-            '<span class="exe-math exe-math-engine"><span class="exe-math-img"><img src="a.gif" /></span><span class="exe-math-code"><math></math></span></span>',
-        ])('keeps MathJax for old MathML blocks, which nothing else draws: %s', html => {
-            expect(detector.detectLibraries(html, { includeMathJax: false }).files).toContain('exe_math');
-        });
-
-        it.each([
-            '<p><math></math></p>',
-            '<div class="exe-math show-image"><p class="exe-math-code"><math></math></p></div>',
-            '<div class="exe-math exe-math-engine"><p class="exe-math-code">\\[x\\]</p></div><p><math></math></p>',
-        ])('leaves MathJax out for any other MathML: %s', html => {
-            expect(detector.detectLibraries(html, { includeMathJax: false }).files).not.toContain('exe_math');
         });
 
         it('should include exe_math when includeMathJax=true even without LaTeX content', () => {
@@ -606,11 +592,13 @@ describe('LibraryDetector', () => {
             expect(result.libraries.some(l => l.name === 'exe_math_datagame')).toBe(false);
         });
 
-        it('should NOT skip exe_math_mathml when skipMathJax=true (old MathML blocks are not pre-rendered)', () => {
-            const html =
-                '<div class="exe-math exe-math-engine"><p class="exe-math-code"><math><mi>x</mi></math></p></div>';
+        it('should NOT skip exe_math_mathml when skipMathJax=true (MathML needs MathJax for accessibility)', () => {
+            // MathML content still needs MathJax for accessibility features (context menu, screen reader)
+            // skipMathJax only skips LaTeX detection, not pre-rendered MathML
+            const html = '<math><mi>x</mi><mo>=</mo><mn>5</mn></math>';
             const result = detector.detectLibraries(html, { skipMathJax: true });
 
+            // exe_math_mathml should still be detected for accessibility
             expect(result.libraries.some(l => l.name === 'exe_math_mathml')).toBe(true);
         });
 

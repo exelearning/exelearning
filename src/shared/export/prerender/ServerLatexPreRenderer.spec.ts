@@ -3,6 +3,7 @@
  */
 
 import { describe, it, expect, beforeAll, spyOn } from 'bun:test';
+import { decryptDataGame, encryptDataGame } from '../utils/dataGameCipher';
 import { ServerLatexPreRenderer } from './ServerLatexPreRenderer';
 
 describe('ServerLatexPreRenderer', () => {
@@ -319,6 +320,70 @@ describe('ServerLatexPreRenderer', () => {
         expect(count('</svg>')).toBe(count('<svg'));
         expect(html).toContain('data-c="1D435"'); // B, after the matrix
         expect(html).toEndWith('</svg></span></p><p>End</p>');
+    });
+
+    describe('MathML blocks of eXeLearning 2.x (#2941)', () => {
+        const interval = '<math><mfenced open="[" close=")"><mi>a</mi><mi>b</mi></mfenced></math>';
+        const block = (code: string, image = '') =>
+            `<div class="exe-math exe-math-engine">${image}<p class="exe-math-code">${code}</p></div>`;
+        const opening = '<span class="exe-math-rendered" data-latex="">';
+
+        it('draws them, brackets included, and keeps the MathML for screen readers', async () => {
+            const html = block(interval, '<div class="exe-math-img"><img src="a.gif"></div>') + '<p>\\(x\\)</p>';
+            const result = await renderer.preRender(html);
+            expect(result).toMatchObject({ latexRendered: true, count: 2 });
+            expect(result.html).toContain('<p class="exe-math-code">' + opening + '<svg');
+            expect(result.html).toContain('</svg>' + interval + '</span></p>');
+            expect(result.html).toContain('data-c="5B"');
+            // Exporters may draw a page twice
+            expect(await renderer.preRender(result.html)).toMatchObject({ html: result.html, count: 0 });
+        });
+
+        it('keeps the display style', async () => {
+            const { html } = await renderer.preRender(block('<math display="block"><mi>a</mi></math>'));
+            expect(html).toContain('<span class="exe-math-rendered" data-latex="" data-display="block"><svg');
+        });
+
+        it('leaves alone any other MathML, and the one in the data of a game', async () => {
+            for (const html of [
+                `<p>${interval}</p>`,
+                `<pre>${block(interval)}</pre><i title='${block(interval)}'></i>`,
+                `<div class="exe-math show-image"><p class="exe-math-code">${interval}</p></div>`,
+                block('x') + `<p>${interval}</p>`,
+                `<div class="x-DataGame">${JSON.stringify({ instructions: block(interval) })}</div>`,
+            ]) {
+                expect(await renderer.preRender(html)).toMatchObject({ html, latexRendered: false, count: 0 });
+            }
+        });
+
+        it('leaves as it is the one that cannot be drawn', async () => {
+            const warn = spyOn(console, 'warn').mockImplementation(() => {});
+            const broken = new ServerLatexPreRenderer();
+            (broken as any).htmlDoc.convertPromise = () => Promise.reject(new Error('no'));
+            try {
+                expect(await broken.preRender(block(interval))).toMatchObject({ html: block(interval), count: 0 });
+                expect(warn).toHaveBeenCalledTimes(1);
+            } finally {
+                warn.mockRestore();
+            }
+        });
+
+        it('draws those in the data of a JSON iDevice and of an encrypted game', async () => {
+            const json = JSON.stringify({ question: block(interval) });
+            const attribute = json.replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            const form = await renderer.preRender(
+                `<div data-idevice-type="form" data-idevice-json-data="${attribute}"></div>`,
+            );
+            expect(form.count).toBe(1);
+            expect(form.html).toContain('exe-math-rendered');
+
+            const game = await renderer.preRenderDataGameLatex(
+                `<div class="x-DataGame">${encryptDataGame(json)}</div>`,
+            );
+            expect(game.count).toBe(1);
+            const data = decryptDataGame(game.html.replace(/^<div class="x-DataGame">|<\/div>$/g, ''));
+            expect(JSON.parse(data).question).toContain(opening + '<svg');
+        });
     });
 
     describe('preRenderDataGameLatex', () => {

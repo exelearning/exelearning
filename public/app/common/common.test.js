@@ -1746,6 +1746,25 @@ describe('common.js $exe helpers', () => {
       }
     });
 
+    it('links to the image of an engine block, but not to its code, in a disabled export', () => {
+      const meta = document.createElement('meta');
+      meta.name = 'exe-mathjax';
+      meta.content = 'false';
+      document.head.appendChild(meta);
+      try {
+        const block = (engine, image) =>
+          `<div class="exe-math ${engine}">${image}<p class="exe-math-code"><math></math></p></div>`;
+        const image = '<div class="exe-math-img"><img src="a.gif"></div>';
+        document.body.innerHTML = block('exe-math-engine', '') + block('exe-math-engine', image) + block('', image);
+        global.$exe.math.init();
+        const links = [...document.querySelectorAll('.exe-math')].map(math =>
+          [...math.querySelectorAll('.exe-math-links a')].map(link => link.textContent));
+        expect(links).toEqual([[], ['GIF'], ['GIF', 'MathML']]);
+      } finally {
+        meta.remove();
+      }
+    });
+
     it('handles inline math with $ delimiters', () => {
       document.body.innerHTML = '<div class="exe-math exe-math-engine"><div class="exe-math-code">$x^2$</div></div>';
       expect(() => global.$exe.math.init()).not.toThrow();
