@@ -28,6 +28,19 @@ describe('ServerMermaidPreRenderer', () => {
         }
     });
 
+    it('can dispatch events on the window used by Mermaid', () => {
+        let received = false;
+        window.addEventListener(
+            'mermaid-ready',
+            () => {
+                received = true;
+            },
+            { once: true },
+        );
+        window.dispatchEvent(new window.Event('mermaid-ready'));
+        expect(received).toBe(true);
+    });
+
     describe('hasMermaid', () => {
         it('should detect <pre class="mermaid">', () => {
             expect(renderer.hasMermaid('<pre class="mermaid">graph TD; A-->B</pre>')).toBe(true);

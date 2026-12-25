@@ -253,7 +253,8 @@ export class ServerMermaidPreRenderer implements ServerMermaidPreRendererInterfa
             mermaidDom = new jsdom.JSDOM(
                 '<!DOCTYPE html><html><head></head><body><div id="mermaid-container"></div></body></html>',
                 {
-                    runScripts: 'dangerously',
+                    // Mermaid runs in this process. A separate script context breaks jsdom's
+                    // Window event dispatch on Bun, even for an export without diagrams.
                     pretendToBeVisual: true,
                     url: 'http://localhost',
                 },
