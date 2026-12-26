@@ -40,6 +40,17 @@ describe('MathJax configuration', () => {
     }
   });
 
+  it('leaves alone the hidden data of the games, whose JSON a drawn formula would break (#2941)', () => {
+    // As MathJax reads the option: one of the classes has to match the whole expression.
+    const ignored = new RegExp('(?:^| )(?:' + global.window.MathJax.options.ignoreHtmlClass + ')(?: |$)');
+    for (const name of ['flipcards-DataGame js-hidden', 'exe-rubrics-DataGame', 'js-hidden mapa-DataGame', 'modal']) {
+      expect(name).toMatch(ignored);
+    }
+    for (const name of ['flipcards-IDevice', 'flipcards-instructions gameQP-instructions', 'idevice_node flipcards']) {
+      expect(name).not.toMatch(ignored);
+    }
+  });
+
   it('renders in-line formulas as one SVG: no browser line breaking (issue #2440)', () => {
     // MathJax 4 turns in-line line breaking on by default and, with SVG output,
     // emits one <svg> per break opportunity. LatexPreRenderer keeps the first <svg>

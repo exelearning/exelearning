@@ -154,7 +154,8 @@ window.MathJax = window.MathJax || (function() {
         options: {
             // Exclude navbar dropdown menus from MathJax processing (File, Edit, etc.)
             // Note: nav-element is NOT excluded - page titles with LaTeX must be processed
-            ignoreHtmlClass: 'tex2jax_ignore|dropdown-menu|dropdown-item|modal',
+            // A formula drawn inside the hidden data of a game (*-DataGame) breaks its JSON
+            ignoreHtmlClass: 'tex2jax_ignore|dropdown-menu|dropdown-item|modal|\\S*-DataGame',
             // Skip processing inside these HTML tags
             skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'],
             enableAssistiveMml: true,

@@ -350,3 +350,41 @@ test.describe('Formulas of games with plain data, exported without MathJax', () 
         expect(errors).toEqual([]);
     });
 });
+
+test('games with plain data and formulas also start in the page of the editor', async ({
+    authenticatedPage: page,
+    createProject,
+}) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await gotoWorkarea(page, await createProject(page, 'Plain games in the editor'));
+    await waitForAppReady(page);
+
+    const games = [
+        game('flipcards', 'flipcards', data => {
+            const card = { ...data.cardsGame[0], url: '', urlBk: '', audio: '', audioBk: '' };
+            data.cardsGame = [{ ...card, eText: '\\(\\frac{1}{2}\\)', eTextBk: '0.5' }];
+            data.type = 0;
+            data.percentajeCards = 100;
+        }),
+        game('dragdrop', 'dragdrop', data => {
+            data.cardsGame = [{ ...data.cardsGame[0], definition: '\\(a^2\\)', url: IMAGE, audio: '' }];
+        }),
+    ];
+    const pageId = await page.evaluate(games => {
+        const { structureBinding } = (window as any).eXeLearning.app.project._yjsBridge;
+        const { id } = structureBinding.createPage('Games');
+        for (const { type, html } of games) {
+            structureBinding.createComponent(id, structureBinding.createBlock(id, type), type, { htmlContent: html });
+        }
+        return id;
+    }, games);
+    await page.locator(`.nav-element[nav-id="${pageId}"] > .nav-element-text`).click();
+
+    // MathJax draws the formulas where they are shown, not inside the hidden data.
+    const content = page.locator('#node-content');
+    await expect(content.locator('.FLCDSP-CardDraw mjx-container')).toHaveCount(1);
+    await expect(content.locator('[id^="dadPDragTargetsContainer-"] mjx-container')).toHaveCount(1);
+    await expect(content.locator('[class*="-DataGame"] mjx-container')).toHaveCount(0);
+    expect(errors).toEqual([]);
+});
