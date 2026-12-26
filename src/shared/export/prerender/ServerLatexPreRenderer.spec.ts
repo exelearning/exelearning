@@ -322,6 +322,65 @@ describe('ServerLatexPreRenderer', () => {
         expect(html).toEndWith('</svg></span></p><p>End</p>');
     });
 
+    describe('LaTeX blocks of eXeLearning 2.x without delimiters (#2941)', () => {
+        const block = (code: string) =>
+            `<span class="exe-math code-only exe-math-engine"><span class="exe-math-code">${code}</span></span>`;
+
+        it('draws the whole code as a display formula', async () => {
+            for (const code of [
+                'P(A)=\\frac{a}{b}',
+                ' x &lt; 1<br /> y ',
+                'A=\\begin{pmatrix}a \\\\[2pt] b\\end{pmatrix}^{-1}',
+            ]) {
+                const { html, count } = await renderer.preRender(block(code));
+                expect(count).toBe(1);
+                expect(html).toMatch(
+                    /^<span class="exe-math code-only exe-math-engine"><span class="exe-math-code"><span class="exe-math-rendered" data-latex="\\\[[^"]*\\\]" data-display="block"><svg/,
+                );
+                expect(html).toEndWith('</svg></span></span></span>');
+                // Exporters may draw a page twice
+                expect(await renderer.preRender(html)).toMatchObject({ html, count: 0 });
+            }
+        });
+
+        it('does not add delimiters to the code that has them or does not need them', async () => {
+            for (const [code, latex] of [
+                ['\\[x\\]', '\\[x\\]'],
+                ['\\(x\\)', '\\(x\\)'],
+                ['$$x$$', '$$x$$'],
+                ['a \\(x\\) b', '\\(x\\)'],
+                ['\\begin{align*}x\\end{align*}', '\\begin{align*}x\\end{align*}'],
+            ]) {
+                const { html, count } = await renderer.preRender(block(code));
+                expect(count).toBe(1);
+                expect(html).toContain(`data-latex="${latex}"`);
+            }
+        });
+
+        it('leaves alone empty blocks, other blocks and the ones that are not elements of the page', async () => {
+            for (const html of [
+                block(' '),
+                block('$x$'),
+                block('<em>x</em>'),
+                '<span class="exe-math show-image"><span class="exe-math-code">x</span></span>',
+                `<pre>${block('x')}</pre><i title='${block('x')}'></i>`,
+                `<div class="x-DataGame">${JSON.stringify({ instructions: block('x') })}</div>`,
+            ]) {
+                expect(await renderer.preRender(html)).toMatchObject({ html, latexRendered: false, count: 0 });
+            }
+        });
+
+        it('draws those in the data of a JSON iDevice', async () => {
+            const json = JSON.stringify({ question: block('x') });
+            const attribute = json.replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            const { html, count } = await renderer.preRender(
+                `<div data-idevice-type="form" data-idevice-json-data="${attribute}"></div>`,
+            );
+            expect(count).toBe(1);
+            expect(html).toContain('exe-math-rendered');
+        });
+    });
+
     describe('MathML blocks of eXeLearning 2.x (#2941)', () => {
         const interval = '<math><mfenced open="[" close=")"><mi>a</mi><mi>b</mi></mfenced></math>';
         const block = (code: string, image = '') =>
@@ -349,7 +408,7 @@ describe('ServerLatexPreRenderer', () => {
                 `<p>${interval}</p>`,
                 `<pre>${block(interval)}</pre><i title='${block(interval)}'></i>`,
                 `<div class="exe-math show-image"><p class="exe-math-code">${interval}</p></div>`,
-                block('x') + `<p>${interval}</p>`,
+                block('$x$') + `<p>${interval}</p>`,
                 `<div class="x-DataGame">${JSON.stringify({ instructions: block(interval) })}</div>`,
             ]) {
                 expect(await renderer.preRender(html)).toMatchObject({ html, latexRendered: false, count: 0 });

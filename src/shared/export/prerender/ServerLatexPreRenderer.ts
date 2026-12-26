@@ -29,10 +29,19 @@ import { parseFragment } from 'parse5';
 // LaTeX detection patterns (for hasLatex quick check)
 const HAS_LATEX_PATTERN = /\\\(|\\\[|\$\$|\\begin\{|\\(?:eq)?ref\{/;
 
+// Up to the code of a formula inserted with the button of eXeLearning 2.x
+const ENGINE_CODE = /exe-math-engine[^>]*>(?:(?!exe-math-(?:engine|code))[\s\S])*exe-math-code[^>]*>/.source;
+
 // MathML blocks of eXeLearning 2.x. Browsers ignore some of their elements, such as <mfenced>,
 // so they are drawn too. Any other MathML is left to the browser.
-const MATHML_BLOCK_PATTERN =
-    /(exe-math-engine[^>]*>(?:(?!exe-math-(?:engine|code))[\s\S])*exe-math-code[^>]*>(?:(?!<\/)[\s\S])*?)(<math[\s>][\s\S]*?<\/math>)/gi;
+const MATHML_BLOCK_PATTERN = new RegExp(`(${ENGINE_CODE}(?:(?!</)[\\s\\S])*?)(<math[\\s>][\\s\\S]*?</math>)`, 'gi');
+
+// That button also accepted LaTeX without delimiters. The code may have <br>, but no other tag.
+const LATEX_BLOCK_PATTERN = new RegExp(`(${ENGINE_CODE})([^<]*(?:<br\\b[^>]*>[^<]*)*)(?=</)`, 'gi');
+
+// LaTeX with delimiters, or with an environment that does not need them
+const DELIMITED_LATEX_PATTERN =
+    /^\s*\$|\$\$|(?<!\\)\\[[\]()]|\\begin\{(?:equation|align|gather|multline|flalign|alignat|eqnarray|tikzpicture|circuitikz)\*?\}/;
 
 // Patterns for matching LaTeX in HTML (may contain <br>, &nbsp;, etc.)
 const LATEX_PATTERNS: Array<{ regex: RegExp; display: 'inline' | 'block' }> = [
@@ -347,6 +356,17 @@ function shouldSkipPosition(html: string, position: number): boolean {
 }
 
 /**
+ * Delimit the LaTeX blocks of eXeLearning 2.x that have no delimiters, as $exe.math.init() does for MathJax
+ */
+function delimitLatexBlocks(html: string): string {
+    return html.replace(LATEX_BLOCK_PATTERN, (block, opening, code, position) => {
+        const delimited = !code.trim() || DELIMITED_LATEX_PATTERN.test(code);
+        if (delimited || shouldSkipPosition(html, position + opening.length)) return block;
+        return `${opening}\\[${code.trim()}\\]`;
+    });
+}
+
+/**
  * Check if LaTeX is a numbered equation environment
  */
 function isNumberedEquationEnv(latex: string): boolean {
@@ -538,7 +558,7 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
         const jsonPass = await this.preRenderJsonDataAttributes(html);
         const gameData = protectGameData(jsonPass.html || '');
         const blocks = await this.preRenderMathmlBlocks(gameData.html);
-        const bodyResult = await this.preRenderHtmlBody(blocks.html);
+        const bodyResult = await this.preRenderHtmlBody(delimitLatexBlocks(blocks.html));
         const count = bodyResult.count + blocks.count + jsonPass.count;
 
         return {
@@ -755,7 +775,7 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
         }
 
         const blocks = await this.preRenderMathmlBlocks(text);
-        const result = await this.preRenderHtmlBody(blocks.html);
+        const result = await this.preRenderHtmlBody(delimitLatexBlocks(blocks.html));
         return result.html;
     }
 

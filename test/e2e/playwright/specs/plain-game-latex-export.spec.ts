@@ -191,7 +191,7 @@ test.describe('Formulas of games with plain data, exported without MathJax', () 
         expect(errors).toEqual([]);
     });
 
-    test('an old MathML block is drawn once, brackets included, next to other formulas', async ({
+    test('the formula blocks of eXeLearning 2.x are drawn once, next to other formulas', async ({
         authenticatedPage: page,
     }) => {
         const interval = '<math><mfenced open="[" close=")"><mi>a</mi><mi>b</mi></mfenced></math>';
@@ -199,6 +199,11 @@ test.describe('Formulas of games with plain data, exported without MathJax', () 
             {
                 type: 'text',
                 html: `<div class="exe-math code-only exe-math-engine"><p class="exe-math-code">${interval}</p></div>`,
+            },
+            {
+                // LaTeX without delimiters, as the formula button of that version saved it.
+                type: 'text',
+                html: '<p class="latex"><span class="exe-math code-only exe-math-engine"><span class="exe-math-code">P(A)=\\frac{1}{2}</span></span></p>',
             },
             { type: 'text', html: '<p class="other">\\(x^2\\)</p>' },
             game('flipcards', 'flipcards', data => {
@@ -212,7 +217,9 @@ test.describe('Formulas of games with plain data, exported without MathJax', () 
         ]);
 
         await expect(web.locator('.FLCDSP-CardDraw svg')).toHaveCount(1);
-        await expect(web.locator('.exe-math-code svg')).toHaveCount(1);
+        await expect(web.locator('.exe-math-code svg')).toHaveCount(2);
+        await expect(web.locator('.latex [data-latex="\\\\[P(A)=\\\\frac{1}{2}\\\\]"] > svg')).toBeVisible();
+        await expect(web.locator('.latex')).not.toContainText('frac');
         await expect(web.locator('.exe-math-code [data-c="5B"]')).toHaveCount(1);
         await expect(web.locator('.exe-math-links')).toHaveCount(0);
         await expect(web.locator('.other svg')).toHaveCount(1);

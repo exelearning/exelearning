@@ -19,10 +19,22 @@
     // LaTeX detection patterns (for hasLatex quick check)
     const HAS_LATEX_PATTERN = /\\\(|\\\[|\$\$|\\begin\{|\\(?:eq)?ref\{/;
 
+    // Up to the code of a formula inserted with the button of eXeLearning 2.x
+    const ENGINE_CODE = /exe-math-engine[^>]*>(?:(?!exe-math-(?:engine|code))[\s\S])*exe-math-code[^>]*>/.source;
+
     // MathML blocks of eXeLearning 2.x. Browsers ignore some of their elements, such as <mfenced>,
     // so they are drawn too. Any other MathML is left to the browser.
-    const MATHML_BLOCK_PATTERN =
-        /(exe-math-engine[^>]*>(?:(?!exe-math-(?:engine|code))[\s\S])*exe-math-code[^>]*>(?:(?!<\/)[\s\S])*?)(<math[\s>][\s\S]*?<\/math>)/gi;
+    const MATHML_BLOCK_PATTERN = new RegExp(
+        `(${ENGINE_CODE}(?:(?!</)[\\s\\S])*?)(<math[\\s>][\\s\\S]*?</math>)`,
+        'gi',
+    );
+
+    // That button also accepted LaTeX without delimiters. The code may have <br>, but no other tag.
+    const LATEX_BLOCK_PATTERN = new RegExp(`(${ENGINE_CODE})([^<]*(?:<br\\b[^>]*>[^<]*)*)(?=</)`, 'gi');
+
+    // LaTeX with delimiters, or with an environment that does not need them
+    const DELIMITED_LATEX_PATTERN =
+        /^\s*\$|\$\$|(?<!\\)\\[[\]()]|\\begin\{(?:equation|align|gather|multline|flalign|alignat|eqnarray|tikzpicture|circuitikz)\*?\}/;
 
     // Patterns for matching LaTeX in innerHTML (may contain <br>, &nbsp;, etc.)
     const LATEX_PATTERNS = [
@@ -428,6 +440,19 @@
             }
         }
         return { html: result + html.slice(cursor), count };
+    }
+
+    /**
+     * Delimit the LaTeX blocks of eXeLearning 2.x that have no delimiters, as $exe.math.init() does for MathJax
+     * @param {string} html - HTML without game data
+     * @returns {string}
+     */
+    function delimitLatexBlocks(html) {
+        return html.replace(LATEX_BLOCK_PATTERN, (block, opening, code, position) => {
+            const delimited = !code.trim() || DELIMITED_LATEX_PATTERN.test(code);
+            if (delimited || shouldSkipPosition(html, position + opening.length)) return block;
+            return `${opening}\\[${code.trim()}\\]`;
+        });
     }
 
     /**
@@ -1002,7 +1027,7 @@
     }
 
     /**
-     * Main pre-render function: old MathML blocks first, then LaTeX
+     * Main pre-render function: blocks of eXeLearning 2.x first, then LaTeX
      * @param {string} html - HTML content with formulas
      * @returns {Promise<{html: string, hasLatex: boolean, latexRendered: boolean, count: number}>}
      */
@@ -1011,7 +1036,8 @@
 
         const { html: safeHtml, preserved } = preserveSkipElementContent(html);
         const blocks = await preRenderMathmlBlocks(safeHtml);
-        const result = await preRenderLatex(blocks.count ? restorePreservedContent(blocks.html, preserved) : html);
+        const drawable = delimitLatexBlocks(blocks.html);
+        const result = await preRenderLatex(drawable === safeHtml ? html : restorePreservedContent(drawable, preserved));
         return {
             ...result,
             latexRendered: result.latexRendered || blocks.count > 0,
@@ -1176,7 +1202,7 @@
         if (!text || typeof text !== 'string' || !hasMath(text)) {
             return text;
         }
-        text = (await preRenderMathmlBlocks(text)).html;
+        text = delimitLatexBlocks((await preRenderMathmlBlocks(text)).html);
 
         // Collect ALL matches from all patterns with their positions
         const allMatches = [];
