@@ -1,5 +1,6 @@
 import { format } from '../format';
-import { button, h, hiddenText } from './dom';
+import { confirmLoss } from './confirm';
+import { button, h } from './dom';
 import { fieldError } from './fields';
 import { type EditionForm, REVEAL_EVENT } from './form';
 import { type IconName, icon } from './icons';
@@ -11,6 +12,10 @@ export interface ItemListOptions<T, I extends { id: string }> {
     /** Name of the item in that position, from 1, e.g. `n => format(_('Question %s'), n)`. */
     itemName(position: number): string;
     addLabel: string;
+    /** Question to confirm that an item is deleted. */
+    deleteQuestion: string;
+    /** Whether nothing has been written in the item: it is deleted without asking. */
+    isBlank(item: I): boolean;
     create(): I;
     duplicate(item: I): I;
     /** One line that tells the item apart when it is folded, e.g. the start of the statement. */
@@ -53,12 +58,16 @@ export function itemList<T, I extends { id: string }>(form: EditionForm<T>, opti
         form.announce(format(_('%1 of %2'), nameOf(to), items.length));
     };
     const remove = (position: number) => {
-        const [item] = items.splice(position, 1);
+        items.splice(position, 1);
         form.render();
         const neighbour = items[Math.min(position, items.length - 1)];
         if (neighbour) document.getElementById(`${form.fieldId(pathOf(neighbour))}-title`)?.focus();
         else form.focus(options.path);
-        form.notify(format(_('Deleted: %s'), nameOf(position)), () => items.splice(position, 0, item));
+        form.announce(format(_('Deleted: %s'), nameOf(position)));
+    };
+    const askToRemove = (position: number) => {
+        if (options.isBlank(items[position])) return remove(position);
+        confirmLoss(format(_('Delete: %s'), nameOf(position)), options.deleteQuestion, () => remove(position));
     };
 
     const foldAll = button({
@@ -208,7 +217,7 @@ export function itemList<T, I extends { id: string }>(form: EditionForm<T>, opti
                     position === items.length - 1,
                 ),
                 action('copy', _('Duplicate: %s'), 'duplicate', () => insert(position + 1, options.duplicate(item))),
-                action('delete', _('Delete: %s'), 'delete', () => remove(position)),
+                action('delete', _('Delete: %s'), 'delete', () => askToRemove(position)),
             ),
             body,
         );

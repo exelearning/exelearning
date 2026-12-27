@@ -1,4 +1,5 @@
-import { escapeHtml, paragraphs } from '../../runtime/html';
+import type { RichText } from '../../richText';
+import { escapeHtml, paragraphs, richHtml } from '../../runtime/html';
 import type { ActiveQuestion, QuestionResult, QuestionRuntime, QuestionTexts } from '../runtime';
 import type { ChoiceQuestion } from './data';
 
@@ -18,10 +19,10 @@ function renderChoice(question: ChoiceQuestion, control: Control, texts: Questio
         ? `<details class="exe-activity-hint"><summary>${escapeHtml(texts.hint)}</summary><div class="exe-activity-text exe-activity-hint-content">${paragraphs(question.hint)}</div></details>`
         : '';
     // In the page from the start, hidden: the exports turn the formulas of the page into images.
-    const result = (name: QuestionResult, title: string, feedback = '') =>
-        `<div data-result="${name}" hidden="hidden"><p><strong>${escapeHtml(title)}</strong></p>${paragraphs(feedback)}</div>`;
+    const result = (name: QuestionResult, title: string, feedback: RichText = '') =>
+        `<div data-result="${name}" hidden="hidden"><p><strong>${escapeHtml(title)}</strong></p>${richHtml(feedback)}</div>`;
     return `<fieldset class="exe-activity-question" data-question="${escapeHtml(question.id)}">
-<legend class="exe-activity-text">${paragraphs(question.text)}</legend>
+<legend class="exe-activity-text">${richHtml(question.text)}</legend>
 ${hint}
 <ul class="exe-activity-options">
 ${options}

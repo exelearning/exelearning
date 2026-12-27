@@ -3,6 +3,7 @@ import { selectField } from '../editor/fields';
 import type { EditionForm } from '../editor/form';
 import { itemList } from '../editor/itemList';
 import { format } from '../format';
+import { plainTextOf } from '../richText';
 import type { Question, QuestionData } from './data';
 
 /** How one type of question is edited. The statement goes in the field `path.text`. */
@@ -50,6 +51,10 @@ function typeField<T>(
     });
 }
 
+/** What a question says, to tell whether the author has written anything in it. */
+const withoutIds = (question: Question): string =>
+    JSON.stringify(question, (key, value) => (key === 'id' ? undefined : value));
+
 /** List of questions of any of the given types. With more than one, the author chooses the type in each question. */
 export const questionList = <T>(
     form: EditionForm<T>,
@@ -62,9 +67,11 @@ export const questionList = <T>(
         path,
         itemName: questionName,
         addLabel: _('Add question'),
+        deleteQuestion: _("Are you sure you want to delete this question? This can't be undone."),
+        isBlank: question => withoutIds(question) === withoutIds(editorOf(editors, question).data.create()),
         create: () => (items.length ? editorOf(editors, items[items.length - 1]) : editors[0]).data.create(),
         duplicate: question => editorOf(editors, question).data.duplicate(question),
-        summary: question => question.text,
+        summary: question => plainTextOf(question.text),
         renderItem: (question, itemPath) => [
             ...(editors.length > 1 ? [typeField(form, items, question, itemPath, editors)] : []),
             ...editorOf(editors, question).render(form, question, itemPath),

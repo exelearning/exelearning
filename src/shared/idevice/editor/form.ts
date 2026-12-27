@@ -4,6 +4,9 @@ import { button, h, hiddenText } from './dom';
 import { requiredMark } from './fields';
 import { icon } from './icons';
 
+/** Event sent to a field that is to take the focus. A field covered by an editor cancels it and focuses the editor. */
+export const FOCUS_EVENT = 'exe-kit-focus';
+
 /** Event sent to a folded container so that it unfolds before the focus goes to a field inside it. */
 export const REVEAL_EVENT = 'exe-kit-reveal';
 
@@ -38,7 +41,6 @@ export class EditionForm<T> {
     private readonly root = h('div', { class: 'exe-kit' });
     // Bootstrap alerts, told apart from the others by a class of the kit.
     private readonly summary = h('div', { class: 'alert alert-danger exe-kit-alert', hidden: true });
-    private readonly notice = h('div', { class: 'alert alert-info exe-kit-alert', hidden: true });
     private readonly tabs = h('div', { class: 'exe-kit-tabs', role: 'tablist' });
     private readonly panel = h('div', { class: 'exe-kit-panel', id: 'exe-kit-panel', tabindex: '-1' });
     private readonly live = h('div', { class: 'exe-kit-sr', role: 'status' });
@@ -66,7 +68,7 @@ export class EditionForm<T> {
             this.buildTabs();
             this.panel.setAttribute('role', 'tabpanel');
         }
-        this.root.append(this.summary, this.notice, ...(tabbed ? [this.tabs] : []), this.panel, this.live);
+        this.root.append(this.summary, ...(tabbed ? [this.tabs] : []), this.panel, this.live);
         host.replaceChildren(this.root);
 
         const { signal } = this.events;
@@ -107,8 +109,17 @@ export class EditionForm<T> {
         if (this.panel.querySelector('[aria-required="true"]')) {
             this.panel.prepend(h('p', { class: 'exe-kit-legend' }, requiredMark(), ' ', _('Required field')));
         }
-        // A notice is about the last change; the next one leaves it behind.
-        this.notice.hidden = true;
+        this.refresh();
+        if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
+    }
+
+    /**
+     * Rebuild only the inside of an element of the section, which must not start anything released with `signal`. The
+     * rest stays as it is: a text editor in another field is not closed and opened again.
+     */
+    redraw(element: HTMLElement, children: Node[]): void {
+        const focused = document.activeElement?.id;
+        element.replaceChildren(...children);
         this.refresh();
         if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
     }
@@ -140,33 +151,9 @@ export class EditionForm<T> {
         if (!issues.length) return true;
         for (const issue of issues) this.touched.add(issue.path);
         this.summaryShown = true;
-        this.notice.hidden = true;
         this.goTo(issues[0]);
         this.announce(format(_('The iDevice has not been saved. Fields to fix: %s'), issues.length));
         return false;
-    }
-
-    /**
-     * Tell the author what has just happened, with a way back if there is one. It has no close button: it goes away
-     * with the next change.
-     */
-    notify(text: string, undo?: () => void): void {
-        const actions = undo
-            ? [
-                  button({
-                      label: _('Undo'),
-                      kind: 'quiet',
-                      onClick: () => {
-                          undo();
-                          this.render();
-                          this.panel.focus({ preventScroll: true });
-                      },
-                  }),
-              ]
-            : [];
-        this.notice.replaceChildren(h('p', {}, text), ...actions);
-        this.notice.hidden = false;
-        this.announce(text);
     }
 
     announce(text: string): void {
@@ -184,8 +171,9 @@ export class EditionForm<T> {
         );
         const target = control?.matches('fieldset') ? control.querySelector<HTMLElement>('input') : control;
         target?.closest('[hidden][data-kit-reveal]')?.dispatchEvent(new Event(REVEAL_EVENT));
-        target?.scrollIntoView({ block: 'center' });
-        target?.focus({ preventScroll: true });
+        if (!target?.dispatchEvent(new Event(FOCUS_EVENT, { cancelable: true }))) return;
+        target.scrollIntoView({ block: 'center' });
+        target.focus({ preventScroll: true });
     }
 
     private issues(): SectionIssue[] {

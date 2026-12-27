@@ -24,6 +24,8 @@ export function installDom(): () => void {
         const value = name === 'window' ? window : name.endsWith('_') ? (text: string) => text : source[name];
         Object.defineProperty(globals, name, { value, configurable: true, writable: true });
     }
+    // The author accepts whatever the form asks.
+    Object.assign(window, { confirm: () => true });
     // Not implemented by happy-dom.
     window.HTMLElement.prototype.scrollIntoView = () => {};
     return () => {

@@ -3,6 +3,9 @@ import { buttonNamed, installDom, query, type } from '../../shared/idevice/testi
 import { type FormBuilderData, TEXT_KEYS } from './data';
 import { formBuilderEdition, formBuilderForStorage } from './editor';
 
+/** The statement is the only text of a question that is required. */
+const STATEMENT = 'textarea[aria-required]';
+
 const stored = () => ({
     version: 1,
     instructions: 'Read',
@@ -101,7 +104,7 @@ describe('form-builder edition', () => {
         expect(feedback().open).toBe(true);
     });
 
-    it('adds, removes and restores options', () => {
+    it('adds and removes options, asking first only when they have text', () => {
         edition.init(host, stored());
         expect(document.querySelectorAll('.exe-kit-option .is-danger')).toHaveLength(0);
         buttonNamed('Add new option').click();
@@ -109,10 +112,11 @@ describe('form-builder edition', () => {
         expect(edition.validateBeforeSave()).toBe(false);
         expect(query('.exe-kit-alert li').textContent).toBe('Question 1: Option C is empty.');
 
+        Object.assign(window, { confirm: () => false });
         buttonNamed('Delete: Option A').click();
-        expect(fields().map(field => field.value)).toEqual(['No', '']);
-        buttonNamed('Undo').click();
         expect(fields().map(field => field.value)).toEqual(['Yes', 'No', '']);
+        buttonNamed('Delete: Option C').click();
+        expect(fields().map(field => field.value)).toEqual(['Yes', 'No']);
     });
 
     it('turns a question into multiple choice, keeps what was written and stores every right option', () => {
@@ -163,11 +167,11 @@ describe('form-builder edition', () => {
         expect(two.options[0].id).not.toBe(one.options[0].id);
     });
 
-    it('moves and deletes questions, and offers to undo it', () => {
+    it('moves and deletes questions, asking first only when something is written in them', () => {
         edition.init(host, stored());
         buttonNamed('Add question').click();
-        const texts = () => [...document.querySelectorAll('textarea')].map(item => item.value);
-        expect(document.activeElement).toBe(document.querySelectorAll('textarea')[1]);
+        const texts = () => [...document.querySelectorAll<HTMLTextAreaElement>(STATEMENT)].map(item => item.value);
+        expect(document.activeElement).toBe(document.querySelectorAll(STATEMENT)[1]);
         buttonNamed('Move up: Question 1').click();
         expect(texts()).toEqual(['One?', '']);
         buttonNamed('Move up: Question 2').click();
@@ -181,19 +185,17 @@ describe('form-builder edition', () => {
         expect(second.classList.contains('has-errors')).toBe(true);
         expect(second.querySelector('.exe-kit-item-error')?.textContent).toBe('Errors');
 
+        Object.assign(window, { confirm: () => false });
         buttonNamed('Delete: Question 2').click();
         expect(document.activeElement?.id).toBe(first.id);
+        buttonNamed('Delete: Question 1').click();
+        expect(items()).toHaveLength(1);
+        Object.assign(window, { confirm: () => true });
         buttonNamed('Delete: Question 1').click();
         expect(items()).toHaveLength(0);
         expect(edition.validateBeforeSave()).toBe(false);
         expect(query('[data-kit-error="questions"]').textContent).toContain('Add at least one question.');
         expect(document.activeElement).toBe(buttonNamed('Add question'));
-
-        // The last deletion can be undone: the question comes back with its id.
-        buttonNamed('Undo').click();
-        expect(items()).toHaveLength(1);
-        expect(texts()).toEqual(['One?']);
-        expect(save().questions[0].id).toBe('q1');
     });
 
     it('stores the ids given to questions read without them, and they travel with each question', () => {
@@ -252,7 +254,7 @@ describe('form-builder edition', () => {
             expect(toggles()[0].getAttribute('aria-expanded')).toBe('true');
             expect(buttonNamed('Collapse all')).toBeDefined();
 
-            type(document.querySelectorAll<HTMLTextAreaElement>('textarea')[1], 'Second?');
+            type(document.querySelectorAll<HTMLTextAreaElement>(STATEMENT)[1], 'Second?');
             expect(toggles()[1].getAttribute('aria-label')).toBe('Question 2: Second?');
             toggles()[0].click();
             buttonNamed('Expand all').click();
@@ -267,7 +269,7 @@ describe('form-builder edition', () => {
             edition.init(host, data);
             expect(edition.validateBeforeSave()).toBe(false);
             expect(bodies().map(body => body.hidden)).toEqual([true, false]);
-            expect(document.activeElement).toBe(document.querySelectorAll('textarea')[1]);
+            expect(document.activeElement).toBe(document.querySelectorAll(STATEMENT)[1]);
         });
 
         it('moves a question by dragging it by its handle', () => {
@@ -318,7 +320,7 @@ describe('form-builder edition', () => {
         expect(tabs.map(tab => tab.classList.contains('is-secondary'))).toEqual([false, false, false, false, true]);
         buttonNamed('Instructions').click();
         type(query<HTMLTextAreaElement>('textarea'), 'New');
-        expect(save()).toMatchObject({ instructions: 'New' });
+        expect(save()).toMatchObject({ instructions: { format: 'html', value: 'New' } });
     });
 
     it('groups the settings, all open', () => {

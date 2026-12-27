@@ -338,27 +338,33 @@ Usability study from the layout proposed in #2700 (review of 10 November 2026).
   `${}`; and the build stops if an export bundle calls them with a literal, since exported pages have neither:
   their texts come in the data. Joining two variables that hold translations is not detected.
 
-### D18. Plain text by default, a simple editor when the author asks for it
+### D18. Plain text by default, the editor when the author asks for it
 
-Chosen on 2026-12-23, not yet implemented.
+Chosen on 2026-12-23, implemented on 2026-12-27.
 
-- Statement and feedback are plain text in a textarea; the author can turn on a simple editor for each one. Hint and
-  options are plain text. Instructions use the full editor.
+- Statement and feedback are plain text in a textarea; the author can turn on the editor for each one. Hint and
+  options are plain text. Instructions use it from the start.
 - **Why:** a normal quiz needs no rich text. An editor everywhere makes the form heavy and lets in pasted formatting;
   a textarea only would force authors to lose an image or a table to fix a typo in older content.
 - Older HTML, in any of these fields, is never lost without asking:
   - Only paragraphs and line breaks: read as plain text, since nothing is lost.
   - Anything else (bold, links, images, tables): the field opens with the editor.
-  - Going back to plain text is up to the author, with a notice of what is lost and Undo.
+  - Going back to plain text is up to the author, who confirms it when something would be lost.
 - The format is stored, not guessed: a string is plain text and `{ format: 'html', value }` is HTML. In a question
   about HTML, `<b>` may be the content itself. Data already stored as strings stays valid.
-- Two modes. Simple: bold, italic, subscript, superscript, link and perhaps lists. Full: the current one. HTML that
-  the simple mode does not admit opens in the full one.
-- One module of the kit starts, reads, writes and closes the editor, and no iDevice names TinyMCE. A common class is
+- One editor, with the settings of the rest of the application. A reduced mode was tried and removed on 2026-12-27: it
+  was a second editor in practice, and in a new question it did not allow an image or a table. The common toolbar
+  already starts reduced and unfolds. Replacing the editor is another task.
+- What the author would lose is confirmed in the dialog of the application (`eXe.app.confirm`), as in the other iDevices:
+  Enter accepts and Escape cancels. It is asked before removing format and before deleting a question or an option,
+  and only if something is written there. The first version showed a notice with Undo above the form: it was out of
+  sight and lasted until the next change.
+- One module of the kit (`editor/textEditor.ts`) starts, reads and closes the editor, and no iDevice names TinyMCE. A common class is
   not enough to replace the editor later: `exe-html-editor` is already started in one place (`common_edition.js`),
   but most classic iDevices also call `tinymce` directly to read and write.
-- The form is redrawn when items are added or moved, which would break an open editor: fields need to release what
-  they use in the edition too, not only in the export.
+- The form is redrawn when items are added or moved: each editor is closed with the signal of the form and opened
+  again. Marking, adding or deleting an option redraws only the options (`form.redraw`), so it closes no editor.
+- An editor is opened when its field is about to be seen, not for every question of a long folded list.
 - Plain text and HTML look the same: the export wraps the plain text in paragraphs too, and every text of the author
   has the class `exe-activity-text`, which sets the space between them. Checked on 2026-12-27 for the statement, in the
   editor and in the 11 base styles. To be decided with the editor: HTML does not allow `<p>` inside `<legend>`

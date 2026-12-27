@@ -1,8 +1,9 @@
 import { type ClassicEdition, createEdition } from '../../shared/idevice/editor/bridge';
-import { checkboxField, selectField, textField } from '../../shared/idevice/editor/fields';
+import { checkboxField, selectField } from '../../shared/idevice/editor/fields';
 import type { Section } from '../../shared/idevice/editor/form';
 import { completeGrading, gradingSection, gradingTextDefinitions } from '../../shared/idevice/editor/grading';
 import { group } from '../../shared/idevice/editor/group';
+import { richTextField } from '../../shared/idevice/editor/richText';
 import { defaultTexts, type TextDefinition, textsSection } from '../../shared/idevice/editor/texts';
 import { normalizeForStorage } from '../../shared/idevice/data';
 import { type QuestionEditors, questionList, validateQuestions } from '../../shared/idevice/questions/editor';
@@ -45,13 +46,13 @@ const instructions = (): FormBuilderSection => ({
     id: 'instructions',
     title: _('Instructions'),
     render: form => [
-        textField(form, {
+        richTextField(form, {
             target: form.data,
             key: 'instructions',
             path: 'instructions',
             label: _('Instructions'),
             help: _('Learners read this text before they start.'),
-            multiline: true,
+            editor: 'always',
         }),
     ],
 });

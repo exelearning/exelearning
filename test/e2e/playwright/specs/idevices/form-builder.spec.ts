@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { test, expect } from '../../fixtures/auth.fixture';
+import { test, expect, isStaticProject } from '../../fixtures/auth.fixture';
 import {
     addIdevice,
     editIdevice,
@@ -29,7 +29,7 @@ test.describe('form-builder iDevice', () => {
     test('explains errors in the form, saves once fixed and works for learners', async ({
         authenticatedPage: page,
         createProject,
-    }) => {
+    }, testInfo) => {
         const projectUuid = await createProject(page, 'Form builder');
         await openWorkarea(page, projectUuid);
         await addIdevice(page, 'form-builder');
@@ -62,9 +62,11 @@ test.describe('form-builder iDevice', () => {
         const activity = page.locator(NODE).first().locator('.exe-form-builder');
         await expect(activity.locator('legend')).toHaveText('Capital of Italy?');
 
-        // What was saved survives a reload and can be edited again.
-        await saveProject(page);
-        await openWorkarea(page, projectUuid);
+        // What was saved survives a reload, where there is a server to keep it, and can be edited again.
+        if (!isStaticProject(testInfo)) {
+            await saveProject(page);
+            await openWorkarea(page, projectUuid);
+        }
         await editIdevice(page, id);
         await expect(page.locator(`${NODE} textarea`).first()).toHaveValue('Capital of Italy?');
         await expect(page.locator(`${NODE} input[type="radio"]`).first()).toBeChecked();
@@ -267,5 +269,51 @@ test.describe('form-builder iDevice', () => {
 
         expect(await waitForPreviewContent(page)).toBe(true);
         await expect(getPreviewFrame(page).locator('.exe-form-builder')).toHaveText(notice);
+    });
+
+    test('asks before losing what the author wrote, and answers with the keyboard', async ({
+        authenticatedPage: page,
+        createProject,
+    }) => {
+        await gotoWorkarea(page, await createProject(page, 'Form builder confirm'));
+        await waitForAppReady(page);
+        await selectFirstPage(page);
+        await addIdevice(page, 'form-builder');
+        const form = page.locator('.idevice_node.form-builder .exe-kit');
+        const dialog = page.getByTestId('modal-confirm');
+        const statement = form.getByRole('textbox', { name: 'Statement' });
+        await statement.fill('One');
+        await form.getByRole('button', { name: 'Statement: Editor' }).click();
+        const body = form.frameLocator('iframe').locator('body');
+        await expect(body).toBeVisible();
+        await page.waitForFunction(() => (window as any).tinymce.activeEditor?.initialized);
+        await body.press('Control+a');
+        await page.keyboard.press('Control+b');
+        await expect(body.locator('strong')).toHaveText('One');
+
+        const plain = form.getByRole('button', { name: 'Statement: Plain text' });
+        await plain.click();
+        await expect(dialog.getByTestId('confirm-action')).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+        await expect(plain).toBeFocused();
+        await expect(body.locator('strong')).toHaveText('One');
+
+        await plain.click();
+        await expect(dialog.getByTestId('confirm-action')).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(dialog).toBeHidden();
+        await expect(statement).toHaveValue('One');
+        await expect(statement).toBeFocused();
+
+        // Nothing is asked for an empty question, and one that is written goes away with Enter.
+        await form.getByRole('button', { name: 'Add question' }).click();
+        await form.getByRole('button', { name: 'Delete: Question 2' }).click();
+        await expect(form.locator('.exe-kit-item')).toHaveCount(1);
+        await form.getByRole('button', { name: 'Delete: Question 1' }).click();
+        await expect(dialog.getByTestId('confirm-action')).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(form.locator('.exe-kit-item')).toHaveCount(0);
+        await expect(form.getByRole('button', { name: 'Add question' })).toBeFocused();
     });
 });

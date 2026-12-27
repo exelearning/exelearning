@@ -1,6 +1,7 @@
 import type { DataContract } from '../../shared/idevice/contract';
-import { asBoolean, asOneOf, asString, isRecord, parseList } from '../../shared/idevice/data';
+import { asBoolean, asOneOf, isRecord, parseList } from '../../shared/idevice/data';
 import { createGrading, GRADING_TEXT_KEYS, type GradingData, parseGrading } from '../../shared/idevice/grading';
+import { asRichText, type RichText } from '../../shared/idevice/richText';
 import { knowsQuestions, type Question, type QuestionTypes, questionParser } from '../../shared/idevice/questions/data';
 import { multipleChoiceData } from '../../shared/idevice/questions/multiple-choice/data';
 import { singleChoiceData } from '../../shared/idevice/questions/single-choice/data';
@@ -19,7 +20,7 @@ export type Texts = TextValues<TextKey>;
 /** The grading keys sit at the top, where the shared code of the export looks for them. */
 export interface FormBuilderData extends GradingData, TextData<TextKey> {
     version: 1;
-    instructions: string;
+    instructions: RichText;
     questions: Question[];
     behaviour: {
         /** `each`: every question has its own button. `end`: all of them are corrected at once. */
@@ -51,7 +52,7 @@ export const formBuilderData: DataContract<FormBuilderData> = {
         const behaviour = isRecord(raw.behaviour) ? raw.behaviour : {};
         return {
             version: 1,
-            instructions: asString(raw.instructions),
+            instructions: asRichText(raw.instructions),
             questions: parseList(raw.questions, questionParser(QUESTION_TYPES), 'q'),
             behaviour: {
                 feedback: asOneOf(behaviour.feedback, ['each', 'end']),

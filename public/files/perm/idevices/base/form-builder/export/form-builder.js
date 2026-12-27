@@ -21,6 +21,7 @@
   var ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
   var escapeHtml = (text) => text.replace(/[&<>"']/g, (char) => ENTITIES[char]);
   var paragraphs = (text) => text.split(/\n\s*\n/).map((part) => part.trim()).filter((part) => part !== "").map((part) => `<p>${escapeHtml(part).replace(/\n/g, "<br />")}</p>`).join("");
+  var richHtml = (text) => typeof text === "string" ? paragraphs(text) : text.value;
 
   // src/shared/idevice/questions/choice/runtime.ts
   function renderChoice(question, control, texts, actions) {
@@ -30,9 +31,9 @@
 </label></li>`).join(`
 `);
     const hint = question.hint.trim() ? `<details class="exe-activity-hint"><summary>${escapeHtml(texts.hint)}</summary><div class="exe-activity-text exe-activity-hint-content">${paragraphs(question.hint)}</div></details>` : "";
-    const result = (name, title, feedback = "") => `<div data-result="${name}" hidden="hidden"><p><strong>${escapeHtml(title)}</strong></p>${paragraphs(feedback)}</div>`;
+    const result = (name, title, feedback = "") => `<div data-result="${name}" hidden="hidden"><p><strong>${escapeHtml(title)}</strong></p>${richHtml(feedback)}</div>`;
     return `<fieldset class="exe-activity-question" data-question="${escapeHtml(question.id)}">
-<legend class="exe-activity-text">${paragraphs(question.text)}</legend>
+<legend class="exe-activity-text">${richHtml(question.text)}</legend>
 ${hint}
 <ul class="exe-activity-options">
 ${options}
@@ -381,6 +382,9 @@ ${actions}
     });
   }
 
+  // src/shared/idevice/richText.ts
+  var asRichText = (raw) => isRecord(raw) && raw.format === "html" ? { format: "html", value: asString(raw.value) } : asString(raw);
+
   // src/shared/idevice/questions/data.ts
   var findType = (types, raw) => {
     const type = asString(raw.type);
@@ -415,10 +419,10 @@ ${actions}
       question: {
         id: asId(source.id),
         type,
-        text: asString(source.text),
+        text: asRichText(source.text),
         options,
-        feedbackRight: asString(source.feedbackRight),
-        feedbackWrong: asString(source.feedbackWrong),
+        feedbackRight: asRichText(source.feedbackRight),
+        feedbackWrong: asRichText(source.feedbackWrong),
         hint: asString(source.hint)
       },
       isStored: (id) => options.some((option, position) => option.id === id && stored[position].id === id)
@@ -523,7 +527,7 @@ ${actions}
       const behaviour = isRecord(raw.behaviour) ? raw.behaviour : {};
       return {
         version: 1,
-        instructions: asString(raw.instructions),
+        instructions: asRichText(raw.instructions),
         questions: parseList(raw.questions, questionParser(QUESTION_TYPES), "q"),
         behaviour: {
           feedback: asOneOf(behaviour.feedback, ["each", "end"]),
@@ -553,7 +557,7 @@ ${actions}
     const button = (className, key) => `<button type="button" class="exe-activity-button ${key === "check" ? "is-primary" : "is-secondary"} ${className}" hidden>${escapeHtml(textOf(data, key))}</button>`;
     const each = data.behaviour.feedback === "each";
     const actions = `${each ? button(CHECK, "check") : ""}${data.behaviour.retry ? button(RETRY, "retry") : ""}`;
-    const instructions = paragraphs(data.instructions);
+    const instructions = richHtml(data.instructions);
     return `${instructions ? `<div class="exe-activity-text exe-activity-instructions">${instructions}</div>` : ""}
 <div class="exe-activity-questions">
 ${renderQuestions(QUESTION_RUNTIMES, data.questions, questionTexts(data), actions)}

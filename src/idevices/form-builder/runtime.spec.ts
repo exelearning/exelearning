@@ -82,6 +82,23 @@ describe('form-builder runtime', () => {
         expect(query('.t', host).firstElementChild?.className).toBe('exe-activity exe-form-builder');
     });
 
+    it('shows the format of the texts that have it, in the page and in the result', () => {
+        const html = (value: string) => ({ format: 'html', value });
+        const rich = {
+            ...question('q1'),
+            text: html('<p>H<sub>2</sub>O?</p>'),
+            feedbackWrong: html('<p><em>Read</em> $& again</p>'),
+        };
+        const data = { ...sample(), instructions: html('<p><b>Go</b></p>'), questions: [rich] };
+        const host = show(data as unknown as ReturnType<typeof sample>);
+        expect(query('.exe-activity-instructions', host).innerHTML).toBe('<p><b>Go</b></p>');
+        expect(query('legend', host).innerHTML).toBe('<p>H<sub>2</sub>O?</p>');
+        const first = card(host, 0);
+        first.answer('b');
+        first.check().click();
+        expect(first.result().innerHTML).toContain('<p><em>Read</em> $&amp; again</p>');
+    });
+
     it('is complete without JavaScript, and does not offer buttons that would not work', () => {
         const html = runtime.renderView(sample(), null, '') as string;
         expect(html.match(/<button/g)?.length).toBe(html.match(/<button[^>]* hidden>/g)?.length);

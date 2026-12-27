@@ -6,6 +6,7 @@ import { test, expect, isStaticProject } from '../../fixtures/auth.fixture';
 import {
     addIdevice,
     addPage,
+    editIdevice,
     gotoWorkarea,
     saveIdevice,
     selectFirstPage,
@@ -47,7 +48,7 @@ async function addActivity(page: Page, statement: string, right = 'Yes & <right>
     await options.nth(1).fill('No');
     await form.locator('input[type="radio"]').first().check();
     await form.locator('summary', { hasText: 'Feedback (optional)' }).click();
-    await form.getByLabel('Message shown when answer is correct').fill(feedback);
+    await form.getByLabel('Message shown when answer is correct', { exact: true }).fill(feedback);
     await form.getByRole('tab', { name: 'Grading' }).click();
     await form.getByLabel('Automatically save the score').check();
     await form.getByLabel('Progress report', { exact: true }).check();
@@ -284,6 +285,79 @@ test('shows formulas wherever the author writes them', async ({
                 await view.goto(`${ORIGIN}/${path}`);
                 await expectFormulas(view);
                 // Opened without an LMS here; the test above has one.
+                expect(problems.filter(problem => !problem.includes('SCORM API not available'))).toEqual([]);
+            } finally {
+                await context.close();
+            }
+        });
+    }
+});
+
+test('carries the format and the images of the texts to every package', async ({
+    authenticatedPage: page,
+    createProject,
+    browser,
+}) => {
+    test.setTimeout(90000);
+    await gotoWorkarea(page, await createProject(page, 'Form builder format'));
+    await waitForAppReady(page);
+    await selectFirstPage(page);
+    await addActivity(page, 'Water is', 'Yes', 'Because');
+
+    const node = page.locator('.idevice_node.form-builder').first();
+    const id = (await node.getAttribute('id')) as string;
+    await editIdevice(page, id);
+    const form = node.locator('.exe-kit');
+    const editorOf = async (field: string) => {
+        const body = form.locator('.exe-kit-rich').filter({ hasText: field }).frameLocator('iframe').locator('body');
+        await expect(body).toBeVisible();
+        // The body is there before the editor listens to the keyboard.
+        await page.waitForFunction(() => (window as any).tinymce.editors.every((editor: any) => editor.initialized));
+        return body;
+    };
+    await form.getByRole('button', { name: 'Statement: Editor' }).click();
+    const statement = await editorOf('Statement');
+    await statement.press('Control+End');
+    await page.keyboard.type(' H');
+    await page.evaluate(() => (window as any).tinymce.activeEditor.execCommand('Subscript'));
+    await page.keyboard.type('2');
+    // Marking an option does not close the editor nor lose what is in it.
+    await form.locator('.exe-kit-option input[type="radio"]').first().check();
+    await expect(statement.locator('sub')).toHaveText('2');
+
+    await form.getByRole('tab', { name: 'Instructions' }).click();
+    await (await editorOf('Instructions')).click();
+    await page.evaluate(async () => {
+        const canvas = Object.assign(document.createElement('canvas'), { width: 40, height: 20 });
+        const blob = await new Promise<Blob>(done => canvas.toBlob(image => done(image as Blob), 'image/png'));
+        const { assetManager } = (window as any).eXeLearning.app.project._yjsBridge;
+        const url = await assetManager.insertImage(new File([blob], 'water.png', { type: 'image/png' }));
+        (window as any).tinymce.activeEditor.insertContent(`<p>Look: <img src="${url}" alt="Water"></p>`);
+    });
+    await saveIdevice(page, id);
+
+    const expectFormat = async (view: Page | ReturnType<Page['locator']>) => {
+        await expect(view.locator('.exe-form-builder legend sub')).toHaveText('2');
+        const image = view.locator('.exe-activity-instructions img');
+        await expect(image).toHaveAttribute('alt', 'Water');
+        await expect.poll(() => image.evaluate((item: HTMLImageElement) => item.naturalWidth)).toBe(40);
+    };
+    await expectFormat(node);
+
+    // Opened again, the text is still in its editor.
+    await editIdevice(page, id);
+    await expect((await editorOf('Statement')).locator('sub')).toHaveText('2');
+    await saveIdevice(page, id);
+
+    for (const [format, entry] of Object.entries(PACKAGES)) {
+        await test.step(format, async () => {
+            const files = await exportAs(page, format);
+            const context = await browser.newContext();
+            try {
+                const view = await context.newPage();
+                const problems = await serve(view, files);
+                await view.goto(`${ORIGIN}/${entry}`);
+                await expectFormat(view);
                 expect(problems.filter(problem => !problem.includes('SCORM API not available'))).toEqual([]);
             } finally {
                 await context.close();

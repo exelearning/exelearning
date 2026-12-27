@@ -1,4 +1,5 @@
 import { asArray, asId, asString, isRecord, newId, withUniqueIds } from '../../data';
+import { asRichText, type RichText } from '../../richText';
 import type { Question } from '../data';
 
 export interface ChoiceOption {
@@ -6,11 +7,11 @@ export interface ChoiceOption {
     text: string;
 }
 
-/** What the questions with options share. Each type adds how it stores the right answer. Every text is plain text. */
+/** What the questions with options share. Each type adds how it stores the right answer. Options and hint are plain text. */
 export interface ChoiceQuestion extends Question {
     options: ChoiceOption[];
-    feedbackRight: string;
-    feedbackWrong: string;
+    feedbackRight: RichText;
+    feedbackWrong: RichText;
     hint: string;
 }
 
@@ -21,10 +22,10 @@ export const createOption = (): ChoiceOption => ({ id: newId(), text: '' });
 export const createChoice = <T extends string>(type: T) => ({
     id: newId(),
     type,
-    text: '',
+    text: '' as RichText,
     options: Array.from({ length: MIN_OPTIONS }, createOption),
-    feedbackRight: '',
-    feedbackWrong: '',
+    feedbackRight: '' as RichText,
+    feedbackWrong: '' as RichText,
     hint: '',
 });
 
@@ -42,10 +43,10 @@ export function parseChoice<T extends string>(type: T, source: Record<string, un
         question: {
             id: asId(source.id),
             type,
-            text: asString(source.text),
+            text: asRichText(source.text),
             options,
-            feedbackRight: asString(source.feedbackRight),
-            feedbackWrong: asString(source.feedbackWrong),
+            feedbackRight: asRichText(source.feedbackRight),
+            feedbackWrong: asRichText(source.feedbackWrong),
             hint: asString(source.hint),
         },
         /**

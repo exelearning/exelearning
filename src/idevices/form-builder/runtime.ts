@@ -9,7 +9,7 @@ import { multipleChoiceRuntime } from '../../shared/idevice/questions/multiple-c
 import { singleChoiceRuntime } from '../../shared/idevice/questions/single-choice/runtime';
 import { type ClassicRuntime, createRuntime } from '../../shared/idevice/runtime/bridge';
 import { ActivityGrading, type GradingPage } from '../../shared/idevice/runtime/grading';
-import { escapeHtml, paragraphs } from '../../shared/idevice/runtime/html';
+import { escapeHtml, richHtml } from '../../shared/idevice/runtime/html';
 import { format } from '../../shared/idevice/format';
 import { gradingMessages } from '../../shared/idevice/grading';
 import { type FormBuilderData, formBuilderData, textFor } from './data';
@@ -39,7 +39,7 @@ function render(data: FormBuilderData): string {
         `<button type="button" class="exe-activity-button ${key === 'check' ? 'is-primary' : 'is-secondary'} ${className}" hidden>${escapeHtml(textFor(data, key))}</button>`;
     const each = data.behaviour.feedback === 'each';
     const actions = `${each ? button(CHECK, 'check') : ''}${data.behaviour.retry ? button(RETRY, 'retry') : ''}`;
-    const instructions = paragraphs(data.instructions);
+    const instructions = richHtml(data.instructions);
     return `${instructions ? `<div class="exe-activity-text exe-activity-instructions">${instructions}</div>` : ''}
 <div class="exe-activity-questions">
 ${renderQuestions(QUESTION_RUNTIMES, data.questions, questionTexts(data), actions)}

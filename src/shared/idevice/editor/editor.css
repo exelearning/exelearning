@@ -137,21 +137,10 @@
     border-radius: var(--kit-radius);
     font-size: 15px;
 }
-#node-content-container .exe-kit-alert.alert-info:not([hidden]) {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 12px;
-}
 #node-content-container .exe-kit-alert.alert-danger {
     border-color: #f4c7c3;
     background: var(--kit-error-tint);
     color: #8a1c12;
-}
-#node-content-container .exe-kit-alert.alert-info {
-    border-color: #c4e6e8;
-    background: var(--brand-primary-25, #f3fbfc);
-    color: var(--kit-ink);
 }
 #node-content-container .exe-kit-alert ul {
     margin-top: 4px;
@@ -367,6 +356,49 @@
 #node-content-container .exe-kit .exe-kit-check.is-answer:checked {
     border-color: var(--kit-right);
     background-color: var(--kit-right);
+}
+/* Text with format: the way to the editor and back goes at the end of the line of the label. */
+#node-content-container .exe-kit-rich-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 12px;
+}
+#node-content-container .exe-kit-rich-head > label {
+    display: block !important;
+    margin: 0 !important;
+    color: var(--kit-soft);
+    font-size: 15px !important;
+    font-weight: 600;
+    line-height: 1.5;
+}
+#node-content-container .exe-kit-rich-head {
+    margin-bottom: 6px;
+}
+/* An option of the field, not an action of the form: smaller than the other buttons. */
+#node-content-container .exe-kit-rich-head .exe-kit-button {
+    min-height: 26px;
+    height: 26px;
+    padding: 0 8px;
+    font-size: 14px;
+    font-weight: 400;
+}
+/* Until the editor opens over it, the source would only flash. */
+#node-content-container .exe-kit .exe-kit-input.is-opening:not(:focus) {
+    color: transparent;
+}
+#node-content-container .exe-kit-rich .tox-tinymce {
+    width: 100% !important;
+    border-color: var(--kit-edge);
+    border-radius: var(--kit-radius);
+}
+/* The focused edition makes every editor as tall as a page. That suits a text alone in its tab, not one of many. */
+#node-content-container .exe-kit-rich.is-optional .tox-tinymce {
+    min-height: 0;
+}
+#node-content-container .exe-kit-rich [aria-invalid="true"] ~ .tox-tinymce {
+    border-color: var(--kit-error);
 }
 /* Same chevron as the items of a list, instead of the marker of the browser. */
 #node-content-container .exe-kit-optional summary {

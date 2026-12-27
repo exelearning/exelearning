@@ -1,4 +1,5 @@
 import { asArray, asString, isRecord } from '../data';
+import type { RichText } from '../richText';
 
 /**
  * What every question has. Its type says how it is read, edited and answered; each side of an iDevice (data, editor and
@@ -8,7 +9,7 @@ export interface Question {
     id: string;
     type: string;
     /** The statement. */
-    text: string;
+    text: RichText;
 }
 
 /** How one type of question is stored. */

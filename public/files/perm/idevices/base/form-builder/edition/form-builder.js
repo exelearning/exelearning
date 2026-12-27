@@ -271,6 +271,7 @@
   var sectionIntro = (text) => h("p", { class: "exe-kit-intro" }, text);
 
   // src/shared/idevice/editor/form.ts
+  var FOCUS_EVENT = "exe-kit-focus";
   var REVEAL_EVENT = "exe-kit-reveal";
   var errorMark = () => h("span", { class: "exe-kit-item-error" }, icon("alert"), hiddenText(_("Errors")));
 
@@ -281,7 +282,6 @@
     drawn = new AbortController;
     root = h("div", { class: "exe-kit" });
     summary = h("div", { class: "alert alert-danger exe-kit-alert", hidden: true });
-    notice = h("div", { class: "alert alert-info exe-kit-alert", hidden: true });
     tabs = h("div", { class: "exe-kit-tabs", role: "tablist" });
     panel = h("div", { class: "exe-kit-panel", id: "exe-kit-panel", tabindex: "-1" });
     live = h("div", { class: "exe-kit-sr", role: "status" });
@@ -302,7 +302,7 @@
         this.buildTabs();
         this.panel.setAttribute("role", "tabpanel");
       }
-      this.root.append(this.summary, this.notice, ...tabbed ? [this.tabs] : [], this.panel, this.live);
+      this.root.append(this.summary, ...tabbed ? [this.tabs] : [], this.panel, this.live);
       host.replaceChildren(this.root);
       const { signal } = this.events;
       this.root.addEventListener("pointerdown", () => this.pointerDown = true, { signal, capture: true });
@@ -332,7 +332,13 @@
       if (this.panel.querySelector('[aria-required="true"]')) {
         this.panel.prepend(h("p", { class: "exe-kit-legend" }, requiredMark(), " ", _("Required field")));
       }
-      this.notice.hidden = true;
+      this.refresh();
+      if (focused)
+        document.getElementById(focused)?.focus({ preventScroll: true });
+    }
+    redraw(element, children) {
+      const focused = document.activeElement?.id;
+      element.replaceChildren(...children);
       this.refresh();
       if (focused)
         document.getElementById(focused)?.focus({ preventScroll: true });
@@ -356,26 +362,9 @@
       for (const issue of issues)
         this.touched.add(issue.path);
       this.summaryShown = true;
-      this.notice.hidden = true;
       this.goTo(issues[0]);
       this.announce(format(_("The iDevice has not been saved. Fields to fix: %s"), issues.length));
       return false;
-    }
-    notify(text, undo) {
-      const actions = undo ? [
-        button({
-          label: _("Undo"),
-          kind: "quiet",
-          onClick: () => {
-            undo();
-            this.render();
-            this.panel.focus({ preventScroll: true });
-          }
-        })
-      ] : [];
-      this.notice.replaceChildren(h("p", {}, text), ...actions);
-      this.notice.hidden = false;
-      this.announce(text);
     }
     announce(text) {
       this.live.textContent = "";
@@ -387,8 +376,10 @@
       const control = [...this.panel.querySelectorAll("[data-kit-path]")].find((item) => item.dataset.kitPath === path);
       const target = control?.matches("fieldset") ? control.querySelector("input") : control;
       target?.closest("[hidden][data-kit-reveal]")?.dispatchEvent(new Event(REVEAL_EVENT));
-      target?.scrollIntoView({ block: "center" });
-      target?.focus({ preventScroll: true });
+      if (!target?.dispatchEvent(new Event(FOCUS_EVENT, { cancelable: true })))
+        return;
+      target.scrollIntoView({ block: "center" });
+      target.focus({ preventScroll: true });
     }
     issues() {
       return this.sections.flatMap((section) => (section.validate?.(this.data) ?? []).map((issue) => ({ ...issue, section: section.id })));
@@ -786,6 +777,215 @@
     ];
   };
 
+  // src/shared/idevice/richText.ts
+  var asRichText = (raw) => isRecord(raw) && raw.format === "html" ? { format: "html", value: asString(raw.value) } : asString(raw);
+  var ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+  var decode = (text) => text.replace(/&(?:#(\d+)|#x([\da-f]+)|(\w+));/gi, (entity, decimal, hex, name) => {
+    if (name)
+      return ENTITIES[name] ?? entity;
+    const code = decimal ? Number(decimal) : Number.parseInt(hex, 16);
+    return code <= 1114111 ? String.fromCodePoint(code) : entity;
+  });
+  var plainTextOf = (text) => typeof text === "string" ? text : decode(text.value.replace(/[ \t\r\n]+/g, " ").replace(/ ?<(?:br\b[^>]*|\/li|\/tr)> ?/gi, `
+`).replace(/ ?<\/(?:p|div|h[1-6]|blockquote|pre|ul|ol|table)> ?/gi, `
+
+`).replace(/<[^>]*>/g, "")).replace(/\n{3,}/g, `
+
+`).trim();
+  var SHOWN = /<(?:img|audio|video|iframe|object|embed|svg|math|canvas|hr|table)\b/i;
+  var isBlank = (text) => !plainTextOf(text).trim() && (typeof text === "string" || !SHOWN.test(text.value));
+  var isPlainHtml = (html) => !/<(?!\/?p>|br\s*\/?>)[a-z/!]/i.test(html) && !/&\w+;/.test(decode(html));
+
+  // src/shared/idevice/runtime/html.ts
+  var ENTITIES2 = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  var escapeHtml = (text) => text.replace(/[&<>"']/g, (char) => ENTITIES2[char]);
+  var paragraphs = (text) => text.split(/\n\s*\n/).map((part) => part.trim()).filter((part) => part !== "").map((part) => `<p>${escapeHtml(part).replace(/\n/g, "<br />")}</p>`).join("");
+  var richHtml = (text) => typeof text === "string" ? paragraphs(text) : text.value;
+
+  // src/shared/idevice/editor/confirm.ts
+  var asking = false;
+  function confirmLoss(title, question, action) {
+    const dialog = document.getElementById("modalConfirm");
+    const confirm = window.eXe?.app?.confirm;
+    if (!dialog || !confirm) {
+      if (window.confirm(question))
+        action();
+      return;
+    }
+    if (asking)
+      return;
+    asking = true;
+    let accepted = false;
+    const opener = document.activeElement;
+    dialog.addEventListener("hidden.bs.modal", () => {
+      asking = false;
+      if (accepted)
+        action();
+      else if (opener instanceof HTMLElement)
+        opener.focus();
+    }, { once: true });
+    confirm(title, question, () => {
+      accepted = true;
+    });
+  }
+
+  // src/shared/idevice/editor/textEditor.ts
+  var CHANGES = "input change undo redo ExecCommand";
+  function whenSeen(element, signal, start) {
+    if (typeof IntersectionObserver === "undefined") {
+      queueMicrotask(() => {
+        if (!signal.aborted)
+          start();
+      });
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting))
+        return;
+      observer.disconnect();
+      start();
+    }, { rootMargin: "300px" });
+    observer.observe(element);
+    signal.addEventListener("abort", () => observer.disconnect());
+  }
+  function openTextEditor(control, options) {
+    if (!window.$exeTinyMCE || !window.tinymce)
+      return null;
+    const closing = new AbortController;
+    const { signal } = closing;
+    let editor = null;
+    let wantsFocus = false;
+    control.classList.add("is-opening");
+    const focusWhenReady = (opened) => {
+      if (wantsFocus || document.activeElement === control)
+        opened.focus();
+    };
+    whenSeen(control, signal, () => {
+      window.$exeTinyMCE?.init("multiple-visible", `#${control.id}`);
+      const opened = window.tinymce?.get(control.id);
+      if (!opened)
+        return;
+      editor = opened;
+      const read = () => {
+        if (opened.initialized && !signal.aborted)
+          options.onInput(opened.getContent());
+      };
+      opened.on(CHANGES, read);
+      opened.on("blur", () => {
+        read();
+        options.onBlur();
+      });
+      if (opened.initialized)
+        focusWhenReady(opened);
+      else
+        opened.on("init", () => focusWhenReady(opened));
+    });
+    const close = () => {
+      if (signal.aborted)
+        return;
+      closing.abort();
+      editor?.remove();
+    };
+    options.signal.addEventListener("abort", close, { signal });
+    return {
+      focus() {
+        wantsFocus = true;
+        if (editor?.initialized)
+          editor.focus();
+        return true;
+      },
+      close
+    };
+  }
+
+  // src/shared/idevice/editor/richText.ts
+  function richTextField(form, options) {
+    const { target, key, path } = options;
+    const read = () => target[key];
+    const write = (text) => {
+      target[key] = text;
+      form.refresh();
+    };
+    const id = form.fieldId(path);
+    const element = h("div", { class: `exe-kit-field exe-kit-rich is-${options.editor}` });
+    let editor = null;
+    const change = (text) => {
+      editor?.close();
+      write(text);
+      form.redraw(element, draw());
+    };
+    const toPlain = () => {
+      const text = read();
+      const remove = () => {
+        change(plainTextOf(text));
+        document.getElementById(id)?.focus();
+      };
+      if (typeof text === "string" || isBlank(text) || isPlainHtml(text.value))
+        return remove();
+      confirmLoss(_("Plain text"), _("Only the text will be kept, without format, images or other elements. This can't be undone. Continue?"), remove);
+    };
+    function draw() {
+      const text = read();
+      const formatted = options.editor === "always" || typeof text !== "string";
+      const control = h("textarea", { ...controlAttributes(form, options), rows: "2" });
+      const label = h("label", { for: id }, options.label, options.required && requiredMark());
+      editor = null;
+      if (formatted) {
+        const html = richHtml(text);
+        control.value = html;
+        const save = (value) => {
+          const next = { format: "html", value };
+          write(options.editor === "always" && isBlank(next) ? "" : next);
+        };
+        control.addEventListener("input", () => save(control.value));
+        editor = openTextEditor(control, {
+          onInput: (value) => {
+            control.value = value;
+            control.dispatchEvent(new Event("input", { bubbles: true }));
+          },
+          onBlur: () => form.touch(path),
+          signal: form.signal
+        });
+        label.addEventListener("click", (event) => {
+          if (editor?.focus())
+            event.preventDefault();
+        });
+        control.addEventListener(FOCUS_EVENT, (event) => {
+          if (!editor?.focus())
+            return;
+          event.preventDefault();
+          element.scrollIntoView({ block: "center" });
+        });
+      } else {
+        control.value = text;
+        control.addEventListener("input", () => write(control.value));
+      }
+      control.addEventListener("blur", () => form.touch(path));
+      const toggle = options.editor === "optional" && button({
+        id: `${id}-format`,
+        label: formatted ? _("Plain text") : _("Editor"),
+        kind: "quiet",
+        onClick: () => {
+          if (formatted)
+            return toPlain();
+          change({ format: "html", value: richHtml(read()) });
+          editor?.focus();
+        }
+      });
+      if (toggle)
+        toggle.setAttribute("aria-label", format(_("%1: %2"), options.label, toggle.textContent ?? ""));
+      const help = helpText(form, options);
+      return [
+        h("div", { class: "exe-kit-rich-head" }, label, toggle),
+        ...help ? [help] : [],
+        control,
+        fieldError(form, path)
+      ];
+    }
+    element.append(...draw());
+    return element;
+  }
+
   // src/shared/idevice/editor/texts.ts
   var defaultTexts = (definitions) => ({
     ...Object.fromEntries(definitions.map((definition) => [definition.key, definition.default])),
@@ -845,14 +1045,19 @@
       form.announce(format(_("%1 of %2"), nameOf(to), items.length));
     };
     const remove = (position) => {
-      const [item] = items.splice(position, 1);
+      items.splice(position, 1);
       form.render();
       const neighbour = items[Math.min(position, items.length - 1)];
       if (neighbour)
         document.getElementById(`${form.fieldId(pathOf(neighbour))}-title`)?.focus();
       else
         form.focus(options.path);
-      form.notify(format(_("Deleted: %s"), nameOf(position)), () => items.splice(position, 0, item));
+      form.announce(format(_("Deleted: %s"), nameOf(position)));
+    };
+    const askToRemove = (position) => {
+      if (options.isBlank(items[position]))
+        return remove(position);
+      confirmLoss(format(_("Delete: %s"), nameOf(position)), options.deleteQuestion, () => remove(position));
     };
     const foldAll = button({
       id: `${form.fieldId(options.path)}-fold`,
@@ -969,7 +1174,7 @@
       showSummary();
       const body = h("div", { class: "exe-kit-item-body", id: `${id}-body`, "data-kit-reveal": true, hidden: !unfoldedNow }, ...options.renderItem(item, pathOf(item)));
       const handle = h("span", { class: "exe-kit-drag" }, icon("drag"));
-      const section = h("section", { class: `exe-kit-item${unfoldedNow ? " is-open" : ""}`, "aria-labelledby": `${id}-title` }, h("div", { class: "exe-kit-item-head" }, handle, h("h3", {}, toggle), action("up", _("Move up: %s"), "arrowUp", () => move(position, position - 1), position === 0), action("down", _("Move down: %s"), "arrowDown", () => move(position, position + 1), position === items.length - 1), action("copy", _("Duplicate: %s"), "duplicate", () => insert(position + 1, options.duplicate(item))), action("delete", _("Delete: %s"), "delete", () => remove(position))), body);
+      const section = h("section", { class: `exe-kit-item${unfoldedNow ? " is-open" : ""}`, "aria-labelledby": `${id}-title` }, h("div", { class: "exe-kit-item-head" }, handle, h("h3", {}, toggle), action("up", _("Move up: %s"), "arrowUp", () => move(position, position - 1), position === 0), action("down", _("Move down: %s"), "arrowDown", () => move(position, position + 1), position === items.length - 1), action("copy", _("Duplicate: %s"), "duplicate", () => insert(position + 1, options.duplicate(item))), action("delete", _("Delete: %s"), "delete", () => askToRemove(position))), body);
       const setOpen = (value) => {
         if (value)
           open.add(item.id);
@@ -1025,14 +1230,17 @@
       }
     });
   }
+  var withoutIds = (question) => JSON.stringify(question, (key, value) => key === "id" ? undefined : value);
   var questionList = (form, items, path, editors) => itemList(form, {
     items,
     path,
     itemName: questionName,
     addLabel: _("Add question"),
+    deleteQuestion: _("Are you sure you want to delete this question? This can't be undone."),
+    isBlank: (question) => withoutIds(question) === withoutIds(editorOf(editors, question).data.create()),
     create: () => (items.length ? editorOf(editors, items[items.length - 1]) : editors[0]).data.create(),
     duplicate: (question) => editorOf(editors, question).data.duplicate(question),
-    summary: (question) => question.text,
+    summary: (question) => plainTextOf(question.text),
     renderItem: (question, itemPath) => [
       ...editors.length > 1 ? [typeField(form, items, question, itemPath, editors)] : [],
       ...editorOf(editors, question).render(form, question, itemPath)
@@ -1062,10 +1270,10 @@
       question: {
         id: asId(source.id),
         type,
-        text: asString(source.text),
+        text: asRichText(source.text),
         options,
-        feedbackRight: asString(source.feedbackRight),
-        feedbackWrong: asString(source.feedbackWrong),
+        feedbackRight: asRichText(source.feedbackRight),
+        feedbackWrong: asRichText(source.feedbackWrong),
         hint: asString(source.hint)
       },
       isStored: (id) => options.some((option, position) => option.id === id && stored[position].id === id)
@@ -1096,7 +1304,7 @@
   var letter = (position) => String.fromCharCode(65 + position);
   function validateChoice(question, path, marks) {
     const issues = [];
-    if (!question.text.trim())
+    if (isBlank(question.text))
       issues.push({ path: `${path}.text`, message: _("Please write the question.") });
     question.options.forEach((option, position) => {
       if (option.text.trim())
@@ -1114,11 +1322,16 @@
   function renderChoice(form, question, path, marks) {
     const correctPath = `${path}.correct`;
     const removeOption = (position) => {
-      const [removed] = question.options.splice(position, 1);
-      form.render();
+      question.options.splice(position, 1);
+      redraw();
       const neighbour = question.options[Math.min(position, question.options.length - 1)];
       form.focus(`${path}.options.${neighbour.id}`);
-      form.notify(format(_("Deleted: %s"), format(_("Option %s"), letter(position))), () => question.options.splice(position, 0, removed));
+      form.announce(format(_("Deleted: %s"), format(_("Option %s"), letter(position))));
+    };
+    const askToRemoveOption = (position) => {
+      if (!question.options[position].text.trim())
+        return removeOption(position);
+      confirmLoss(format(_("Delete: %s"), format(_("Option %s"), letter(position))), _("Are you sure you want to delete this option? This can't be undone."), () => removeOption(position));
     };
     const renderOption = (option, position) => {
       const optionPath = `${path}.options.${option.id}`;
@@ -1134,9 +1347,9 @@
       control.checked = correct;
       control.addEventListener("change", () => {
         marks.mark(question, option.id, control.checked);
-        form.render();
+        redraw();
       });
-      const text2 = h("input", {
+      const text = h("input", {
         type: "text",
         class: "exe-kit-input",
         id,
@@ -1145,53 +1358,61 @@
         "aria-required": "true",
         "aria-describedby": `${id}-error`
       });
-      bindText(form, optionPath, text2, option, "text");
-      return h("div", { class: `exe-kit-option${correct ? " is-correct" : ""}` }, h("label", { class: "exe-kit-option-pick" }, control, hiddenText(format(_("Correct answer: %s"), letter(position))), h("span", { "aria-hidden": "true" }, letter(position))), h("div", { class: "exe-kit-option-text" }, text2, correct && h("span", { class: "exe-kit-option-mark", "aria-hidden": "true" }, icon("check"), _("Correct"))), question.options.length > MIN_OPTIONS && button({
+      bindText(form, optionPath, text, option, "text");
+      return h("div", { class: `exe-kit-option${correct ? " is-correct" : ""}` }, h("label", { class: "exe-kit-option-pick" }, control, hiddenText(format(_("Correct answer: %s"), letter(position))), h("span", { "aria-hidden": "true" }, letter(position))), h("div", { class: "exe-kit-option-text" }, text, correct && h("span", { class: "exe-kit-option-mark", "aria-hidden": "true" }, icon("check"), _("Correct"))), question.options.length > MIN_OPTIONS && button({
         id: `${id}-delete`,
         label: format(_("Delete: %s"), name),
         icon: "delete",
         kind: "icon",
         danger: true,
-        onClick: () => removeOption(position)
+        onClick: () => askToRemoveOption(position)
       }), fieldError(form, optionPath));
     };
+    const drawOptions = () => [
+      h("legend", {}, _("Options"), requiredMark()),
+      helpFor(correctPath, marks.help()),
+      fieldError(form, correctPath, true),
+      ...question.options.map(renderOption),
+      h("div", { class: "exe-kit-option is-add" }, button({
+        id: `${form.fieldId(path)}-add-option`,
+        label: _("Add new option"),
+        icon: "add",
+        kind: "add",
+        onClick: () => {
+          const option = createOption();
+          question.options.push(option);
+          redraw();
+          form.focus(`${path}.options.${option.id}`);
+        }
+      }))
+    ];
     const options = h("fieldset", {
       class: "exe-kit-field",
       "data-kit-path": correctPath,
       "aria-describedby": `${form.fieldId(correctPath)}-error`
-    }, h("legend", {}, _("Options"), requiredMark()), helpFor(correctPath, marks.help()), fieldError(form, correctPath, true), ...question.options.map(renderOption), h("div", { class: "exe-kit-option is-add" }, button({
-      id: `${form.fieldId(path)}-add-option`,
-      label: _("Add new option"),
-      icon: "add",
-      kind: "add",
-      onClick: () => {
-        const option = createOption();
-        question.options.push(option);
-        form.render();
-        form.focus(`${path}.options.${option.id}`);
-      }
-    })));
+    }, ...drawOptions());
+    const redraw = () => form.redraw(options, drawOptions());
     options.addEventListener("focusout", (event) => {
       const next = event.relatedTarget;
       if (next && !options.contains(next))
         form.touch(correctPath);
     });
-    const text = (key, label) => textField(form, { target: question, key, path: `${path}.${key}`, label });
+    const feedback = (key, label) => richTextField(form, { target: question, key, path: `${path}.${key}`, label, editor: "optional" });
     return [
-      textField(form, {
+      richTextField(form, {
         target: question,
         key: "text",
         path: `${path}.text`,
         label: _("Statement"),
         required: true,
-        multiline: true
+        editor: "optional"
       }),
       options,
       optionalFields(form, {
         path: `${path}.feedback`,
         title: _("Feedback (optional)"),
         open: Boolean(question.feedbackRight || question.feedbackWrong || question.hint)
-      }, text("feedbackRight", _("Message shown when answer is correct")), text("feedbackWrong", _("Message shown when answer is wrong")), text("hint", _("Hint")))
+      }, feedback("feedbackRight", _("Message shown when answer is correct")), feedback("feedbackWrong", _("Message shown when answer is wrong")), textField(form, { target: question, key: "hint", path: `${path}.hint`, label: _("Hint") }))
     ];
   }
 
@@ -1325,7 +1546,7 @@
       const behaviour = isRecord(raw.behaviour) ? raw.behaviour : {};
       return {
         version: 1,
-        instructions: asString(raw.instructions),
+        instructions: asRichText(raw.instructions),
         questions: parseList(raw.questions, questionParser(QUESTION_TYPES), "q"),
         behaviour: {
           feedback: asOneOf(behaviour.feedback, ["each", "end"]),
@@ -1367,13 +1588,13 @@
     id: "instructions",
     title: _("Instructions"),
     render: (form) => [
-      textField(form, {
+      richTextField(form, {
         target: form.data,
         key: "instructions",
         path: "instructions",
         label: _("Instructions"),
         help: _("Learners read this text before they start."),
-        multiline: true
+        editor: "always"
       })
     ]
   });

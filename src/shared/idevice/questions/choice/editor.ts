@@ -1,8 +1,11 @@
 import type { Issue } from '../../contract';
 import { format } from '../../format';
+import { confirmLoss } from '../../editor/confirm';
 import { button, h, hiddenText } from '../../editor/dom';
 import { bindText, fieldError, helpFor, optionalFields, requiredMark, textField } from '../../editor/fields';
 import type { EditionForm } from '../../editor/form';
+import { richTextField } from '../../editor/richText';
+import { isBlank } from '../../richText';
 import { icon } from '../../editor/icons';
 import { type ChoiceOption, type ChoiceQuestion, createOption, MIN_OPTIONS } from './data';
 
@@ -22,7 +25,7 @@ const letter = (position: number): string => String.fromCharCode(65 + position);
 /** What stops learners from answering. Feedback and hint are possibilities, not something missing. */
 export function validateChoice<Q extends ChoiceQuestion>(question: Q, path: string, marks: ChoiceMarks<Q>): Issue[] {
     const issues: Issue[] = [];
-    if (!question.text.trim()) issues.push({ path: `${path}.text`, message: _('Please write the question.') });
+    if (isBlank(question.text)) issues.push({ path: `${path}.text`, message: _('Please write the question.') });
     question.options.forEach((option, position) => {
         if (option.text.trim()) return;
         issues.push({
@@ -45,12 +48,18 @@ export function renderChoice<T, Q extends ChoiceQuestion>(
     const correctPath = `${path}.correct`;
 
     const removeOption = (position: number) => {
-        const [removed] = question.options.splice(position, 1);
-        form.render();
+        question.options.splice(position, 1);
+        redraw();
         const neighbour = question.options[Math.min(position, question.options.length - 1)];
         form.focus(`${path}.options.${neighbour.id}`);
-        form.notify(format(_('Deleted: %s'), format(_('Option %s'), letter(position))), () =>
-            question.options.splice(position, 0, removed),
+        form.announce(format(_('Deleted: %s'), format(_('Option %s'), letter(position))));
+    };
+    const askToRemoveOption = (position: number) => {
+        if (!question.options[position].text.trim()) return removeOption(position);
+        confirmLoss(
+            format(_('Delete: %s'), format(_('Option %s'), letter(position))),
+            _("Are you sure you want to delete this option? This can't be undone."),
+            () => removeOption(position),
         );
     };
 
@@ -69,7 +78,7 @@ export function renderChoice<T, Q extends ChoiceQuestion>(
         control.checked = correct;
         control.addEventListener('change', () => {
             marks.mark(question, option.id, control.checked);
-            form.render();
+            redraw();
         });
 
         const text = h('input', {
@@ -107,19 +116,13 @@ export function renderChoice<T, Q extends ChoiceQuestion>(
                     icon: 'delete',
                     kind: 'icon',
                     danger: true,
-                    onClick: () => removeOption(position),
+                    onClick: () => askToRemoveOption(position),
                 }),
             fieldError(form, optionPath),
         );
     };
 
-    const options = h(
-        'fieldset',
-        {
-            class: 'exe-kit-field',
-            'data-kit-path': correctPath,
-            'aria-describedby': `${form.fieldId(correctPath)}-error`,
-        },
+    const drawOptions = (): Node[] => [
         h('legend', {}, _('Options'), requiredMark()),
         helpFor(correctPath, marks.help()),
         fieldError(form, correctPath, true),
@@ -136,28 +139,38 @@ export function renderChoice<T, Q extends ChoiceQuestion>(
                 onClick: () => {
                     const option = createOption();
                     question.options.push(option);
-                    form.render();
+                    redraw();
                     form.focus(`${path}.options.${option.id}`);
                 },
             }),
         ),
+    ];
+    const options = h(
+        'fieldset',
+        {
+            class: 'exe-kit-field',
+            'data-kit-path': correctPath,
+            'aria-describedby': `${form.fieldId(correctPath)}-error`,
+        },
+        ...drawOptions(),
     );
+    const redraw = () => form.redraw(options, drawOptions());
     options.addEventListener('focusout', event => {
         const next = event.relatedTarget as Node | null;
         if (next && !options.contains(next)) form.touch(correctPath);
     });
 
-    const text = (key: 'feedbackRight' | 'feedbackWrong' | 'hint', label: string) =>
-        textField(form, { target: question, key, path: `${path}.${key}`, label });
+    const feedback = (key: 'feedbackRight' | 'feedbackWrong', label: string) =>
+        richTextField(form, { target: question, key, path: `${path}.${key}`, label, editor: 'optional' });
 
     return [
-        textField(form, {
+        richTextField(form, {
             target: question,
             key: 'text',
             path: `${path}.text`,
             label: _('Statement'),
             required: true,
-            multiline: true,
+            editor: 'optional',
         }),
         options,
         optionalFields(
@@ -167,9 +180,9 @@ export function renderChoice<T, Q extends ChoiceQuestion>(
                 title: _('Feedback (optional)'),
                 open: Boolean(question.feedbackRight || question.feedbackWrong || question.hint),
             },
-            text('feedbackRight', _('Message shown when answer is correct')),
-            text('feedbackWrong', _('Message shown when answer is wrong')),
-            text('hint', _('Hint')),
+            feedback('feedbackRight', _('Message shown when answer is correct')),
+            feedback('feedbackWrong', _('Message shown when answer is wrong')),
+            textField(form, { target: question, key: 'hint', path: `${path}.hint`, label: _('Hint') }),
         ),
     ];
 }

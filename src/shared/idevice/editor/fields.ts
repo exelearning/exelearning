@@ -4,9 +4,9 @@ import type { EditionForm } from './form';
 import { icon } from './icons';
 
 /** What a field needs of its form, whatever the data of the iDevice. */
-export type FieldForm = Pick<EditionForm<unknown>, 'fieldId' | 'touch' | 'refresh' | 'render' | 'signal'>;
+export type FieldForm = Pick<EditionForm<unknown>, 'fieldId' | 'touch' | 'refresh' | 'render' | 'redraw' | 'signal'>;
 
-interface FieldOptions {
+export interface FieldOptions {
     path: string;
     label: string;
     /** Short explanation, always visible. */
@@ -39,7 +39,7 @@ export const requiredMark = (): HTMLElement => h('span', { class: 'exe-kit-requi
 export const helpFor = (path: string, text: string): HTMLElement =>
     h('p', { class: 'exe-kit-help', 'data-kit-help': path }, text);
 
-const controlAttributes = (form: FieldForm, { path, help, required }: FieldOptions) => ({
+export const controlAttributes = (form: FieldForm, { path, help, required }: FieldOptions) => ({
     id: form.fieldId(path),
     class: 'exe-kit-input',
     'data-kit-path': path,
@@ -47,7 +47,7 @@ const controlAttributes = (form: FieldForm, { path, help, required }: FieldOptio
     'aria-required': required ? 'true' : undefined,
 });
 
-const helpText = (form: FieldForm, { path, help }: FieldOptions) =>
+export const helpText = (form: FieldForm, { path, help }: FieldOptions) =>
     help && h('p', { class: 'exe-kit-help', id: `${form.fieldId(path)}-help` }, help);
 
 const field = (form: FieldForm, options: FieldOptions, control: HTMLElement): HTMLElement =>

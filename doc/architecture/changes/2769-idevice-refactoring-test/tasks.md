@@ -18,8 +18,8 @@ findings in [research.md](research.md). Update this file as work lands.
 
 1. Review the adjusted version (D9–D11, D13, D14) in the application.
 2. Grading: wrap the existing shared SCORM code with types.
-3. Rich text (D18): full editor for instructions, simple and optional for statement and feedback; feedback per
-   option (D2).
+3. Done except the feedback per option: rich text (D18): the editor in the instructions and, optional,
+   in statement and feedback; feedback per option (D2).
 4. Try the SCORM packages in a real LMS and the ePub in real readers. The exports are checked by
    `form-builder-export.spec.ts`.
 
@@ -55,7 +55,7 @@ Only if the proposal is approved:
 
 ### Phase 2 — Shared sections
 
-- [ ] Instructions (plain text done, rich text pending; still inside the iDevice).
+- [x] Instructions, with the full editor (still inside the iDevice).
 - [ ] Grading (including score registration in the export).
 - [ ] Custom texts (done, still inside the iDevice).
 - [ ] Tests: data round-trip, validation, defaults.

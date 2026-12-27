@@ -195,23 +195,6 @@ describe('EditionForm', () => {
         expect(errorOf('map').hidden).toBe(false);
     });
 
-    it('offers a way back in its notices', () => {
-        form.notify('Deleted', () => {
-            data.title = 'Back';
-        });
-        const notice = query('.exe-kit-alert.alert-info');
-        expect(notice.hidden).toBe(false);
-        buttonNamed('Undo').click();
-        expect(title().value).toBe('Back');
-        expect(notice.hidden).toBe(true);
-
-        form.notify('Copied');
-        expect(notice.textContent).not.toContain('Undo');
-        expect(notice.querySelector('button')).toBeNull();
-        form.render();
-        expect(notice.hidden).toBe(true);
-    });
-
     it('marks required fields beforehand, and explains their errors only to assistive technology', () => {
         expect(query('.exe-kit-legend').textContent).toContain('Required field');
         expect(query('label .exe-kit-required').getAttribute('aria-hidden')).toBe('true');
