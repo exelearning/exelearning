@@ -14,7 +14,7 @@
     "build": "bun build src/index.ts --outdir dist --target bun --external kysely --external 'kysely/*' --external jsdom && bun build src/cli/index.ts --outfile dist/cli.js --target bun --external kysely --external 'kysely/*' --external jsdom",
     "build:standalone": "bun scripts/build-standalone.js",
     "bundle:vendor": "bun scripts/build-yjs-shims.js && bun scripts/copy-vendor-libs.js",
-    "build:all": "bun run vendor:edicuatex && bun run build && bun run bundle:vendor && bun run --parallel css:node bundle:resources bundle:i18n bundle:app bundle:importers bundle:exporters bundle:slide-editor bundle:idevices",
+    "build:all": "bun run vendor:edicuatex && bun run bundle:idevices && bun run build && bun run bundle:vendor && bun run --parallel css:node bundle:resources bundle:i18n bundle:app bundle:importers bundle:exporters bundle:slide-editor",
     "vendor:edicuatex": "bun scripts/vendor-edicuatex.ts",
     "bundle:i18n": "bun scripts/build-i18n-bundles.js",
     "generate:truefalse-messages": "bun scripts/generate-truefalse-messages.ts",
