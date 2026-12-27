@@ -120,6 +120,30 @@ describe('form-builder runtime', () => {
         expect(score(host)).toBe('');
     });
 
+    it('takes a multiple choice as right with every right option marked and no other', () => {
+        const several = {
+            ...question('q1'),
+            type: 'multiple-choice',
+            options: ['a', 'b', 'c'].map(id => ({ id, text: id })),
+            correctOptionIds: ['a', 'c'],
+        };
+        const first = card(show({ ...sample(), questions: [several] } as ReturnType<typeof sample>), 0);
+        first.check().click();
+        expect(first.result().textContent).toBe('Select an answer.');
+        for (const [marked, right] of [
+            [['a'], false],
+            [['a', 'b'], false],
+            [['a', 'b', 'c'], false],
+            [['a', 'c'], true],
+        ] as const) {
+            for (const id of marked) first.answer(id);
+            first.check().click();
+            expect(first.result().classList.contains('is-right')).toBe(right);
+            if (!right) first.retry().click();
+        }
+        expect(first.element.querySelectorAll('input[type="checkbox"]:disabled')).toHaveLength(3);
+    });
+
     it('can correct all the questions at the end', () => {
         const host = show(sample({ feedback: 'end', retry: false }));
         const all = query<HTMLButtonElement>('.exe-activity-check', host);

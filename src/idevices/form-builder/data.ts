@@ -2,11 +2,12 @@ import type { DataContract } from '../../shared/idevice/contract';
 import { asBoolean, asOneOf, asString, isRecord, parseList } from '../../shared/idevice/data';
 import { createGrading, GRADING_TEXT_KEYS, type GradingData, parseGrading } from '../../shared/idevice/grading';
 import { knowsQuestions, type Question, type QuestionTypes, questionParser } from '../../shared/idevice/questions/data';
+import { multipleChoiceData } from '../../shared/idevice/questions/multiple-choice/data';
 import { singleChoiceData } from '../../shared/idevice/questions/single-choice/data';
 import { parseTextValues, type TextData, type TextValues } from '../../shared/idevice/texts';
 
 /** Types of question. A new one goes here, in the editors (`editor.ts`) and in the export (`runtime.ts`). */
-const QUESTION_TYPES: QuestionTypes = [singleChoiceData];
+const QUESTION_TYPES: QuestionTypes = [singleChoiceData, multipleChoiceData];
 
 /** Texts of the activity itself. */
 export const ACTIVITY_TEXT_KEYS = ['check', 'right', 'wrong', 'retry', 'hint', 'choose', 'score'] as const;

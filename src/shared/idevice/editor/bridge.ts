@@ -1,5 +1,5 @@
 import type { DataContract, VersionedData } from '../contract';
-import { isUnsupported, loadData } from '../data';
+import { isUnsupported, loadData, normalizeForStorage } from '../data';
 import { h } from './dom';
 import { EditionForm, type Section } from './form';
 
@@ -61,8 +61,8 @@ export function createEdition<T extends VersionedData>(definition: EditionDefini
 
         save() {
             if (!form?.validate()) return false;
-            const data = copy(form.data);
-            return definition.beforeSave ? definition.beforeSave(data) : data;
+            // Through the same door as any other source: what is stored is what will be read, without leftovers.
+            return normalizeForStorage(definition.data, copy(form.data), definition.beforeSave ?? (data => data));
         },
 
         destroyEdition() {

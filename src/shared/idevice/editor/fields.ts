@@ -100,6 +100,8 @@ export interface SelectFieldOptions<T extends object, K extends StringKey<T>> ex
     target: T;
     key: K;
     options: { value: T[K]; label: string }[];
+    /** Runs after the value changes and before the section is drawn again. */
+    onChange?(): void;
 }
 
 export function selectField<T extends object, K extends StringKey<T>>(
@@ -114,6 +116,7 @@ export function selectField<T extends object, K extends StringKey<T>>(
     control.value = String(options.target[options.key]);
     control.addEventListener('change', () => {
         options.target[options.key] = options.options[control.selectedIndex].value;
+        options.onChange?.();
         // Other fields may depend on the choice.
         form.render();
     });

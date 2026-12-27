@@ -6,12 +6,13 @@ import { group } from '../../shared/idevice/editor/group';
 import { defaultTexts, type TextDefinition, textsSection } from '../../shared/idevice/editor/texts';
 import { normalizeForStorage } from '../../shared/idevice/data';
 import { type QuestionEditors, questionList, validateQuestions } from '../../shared/idevice/questions/editor';
+import { multipleChoiceEditor } from '../../shared/idevice/questions/multiple-choice/editor';
 import { singleChoiceEditor } from '../../shared/idevice/questions/single-choice/editor';
 import { type FormBuilderData, formBuilderData, type TextKey } from './data';
 
 type FormBuilderSection = Section<FormBuilderData>;
 
-const QUESTION_EDITORS: QuestionEditors = [singleChoiceEditor];
+const QUESTION_EDITORS: QuestionEditors = [singleChoiceEditor, multipleChoiceEditor];
 
 /** Texts of the activity the learner reads. Each one can be changed in the Texts tab. */
 const activityTexts = (): TextDefinition<TextKey>[] => [

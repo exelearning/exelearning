@@ -16,6 +16,7 @@ const data = (type: string): QuestionData => ({
 });
 const editor = (type: string): QuestionEditor => ({
     data: data(type),
+    name: () => `Type ${type}`,
     render: (_form, _question, path) => [h('input', { class: type, 'data-kit-path': `${path}.text` })],
     validate: (question, path): Issue[] => (question.text ? [] : [{ path: `${path}.text`, message: `${type} empty` }]),
 });
@@ -67,6 +68,37 @@ describe('types of question', () => {
         buttonNamed('Duplicate: Question 1').click();
         buttonNamed('Add question').click();
         expect(items.map(item => item.text)).toEqual(['A', 'copy of A', '', 'new one']);
+        form.destroy();
+    });
+
+    it('lets the author choose the type of each question, and adds the next one of the last type', () => {
+        const items = stored();
+        const form = new EditionForm(document.body, items, [
+            { id: 'questions', title: 'Questions', render: form => questionList(form, items, 'questions', editors) },
+        ]);
+        const select = () => document.querySelectorAll('select')[1];
+        expect([...select().options].map(option => option.textContent)).toEqual(['Type one', 'Type two']);
+        items[1].text = 'B';
+        select().value = 'two';
+        select().dispatchEvent(new Event('change'));
+        // The statement is what every type has.
+        expect(items[1]).toEqual({ id: 'b', type: 'two', text: 'B' });
+        expect(select().value).toBe('two');
+        buttonNamed('Add question').click();
+        expect(items[2].type).toBe('two');
+        form.destroy();
+    });
+
+    it('does not offer to choose when there is only one type', () => {
+        const items: Question[] = [{ id: 'b', type: 'one', text: '' }];
+        const form = new EditionForm(document.body, items, [
+            {
+                id: 'questions',
+                title: 'Questions',
+                render: form => questionList(form, items, 'questions', [editors[0]]),
+            },
+        ]);
+        expect(document.querySelector('select')).toBeNull();
         form.destroy();
     });
 

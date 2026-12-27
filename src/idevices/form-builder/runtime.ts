@@ -5,6 +5,7 @@ import {
     type QuestionTexts,
     renderQuestions,
 } from '../../shared/idevice/questions/runtime';
+import { multipleChoiceRuntime } from '../../shared/idevice/questions/multiple-choice/runtime';
 import { singleChoiceRuntime } from '../../shared/idevice/questions/single-choice/runtime';
 import { type ClassicRuntime, createRuntime } from '../../shared/idevice/runtime/bridge';
 import { ActivityGrading, type GradingPage } from '../../shared/idevice/runtime/grading';
@@ -16,7 +17,7 @@ import { type FormBuilderData, formBuilderData, textFor } from './data';
 const CHECK = 'exe-activity-check';
 const RETRY = 'exe-activity-retry';
 
-const QUESTION_RUNTIMES: readonly QuestionRuntime[] = [singleChoiceRuntime];
+const QUESTION_RUNTIMES: readonly QuestionRuntime[] = [singleChoiceRuntime, multipleChoiceRuntime];
 
 const questionTexts = (data: FormBuilderData): QuestionTexts => ({
     right: textFor(data, 'right'),

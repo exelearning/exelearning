@@ -33,6 +33,7 @@
       items.push(parseItem({}));
     return withUniqueIds(items, prefix);
   }
+  var normalizeForStorage = (contract, raw, complete) => complete(loadData(contract, raw));
   var versionOf = (raw) => typeof raw.version === "number" ? raw.version : 1;
   function isUnsupported(contract, stored) {
     if (!isRecord(stored))
@@ -192,6 +193,7 @@
     control.value = String(options.target[options.key]);
     control.addEventListener("change", () => {
       options.target[options.key] = options.options[control.selectedIndex].value;
+      options.onChange?.();
       form.render();
     });
     return field(form, options, control);
@@ -527,8 +529,7 @@
       save() {
         if (!form?.validate())
           return false;
-        const data = copy(form.data);
-        return definition.beforeSave ? definition.beforeSave(data) : data;
+        return normalizeForStorage(definition.data, copy(form.data), definition.beforeSave ?? ((data) => data));
       },
       destroyEdition() {
         form?.destroy();
@@ -1010,66 +1011,90 @@
     return editor;
   }
   var questionName = (position) => format(_("Question %s"), position);
+  var changeType = (question, { data }) => data.from?.(question) ?? { ...data.create(), id: question.id, text: question.text };
+  function typeField(form, items, question, path, editors) {
+    const target = { type: question.type };
+    return selectField(form, {
+      target,
+      key: "type",
+      path: `${path}.type`,
+      label: _("Question type"),
+      options: editors.map((editor) => ({ value: editor.data.type, label: editor.name() })),
+      onChange: () => {
+        items[items.indexOf(question)] = changeType(question, editorOf(editors, { ...question, ...target }));
+      }
+    });
+  }
   var questionList = (form, items, path, editors) => itemList(form, {
     items,
     path,
     itemName: questionName,
     addLabel: _("Add question"),
-    create: () => editors[0].data.create(),
+    create: () => (items.length ? editorOf(editors, items[items.length - 1]) : editors[0]).data.create(),
     duplicate: (question) => editorOf(editors, question).data.duplicate(question),
     summary: (question) => question.text,
-    renderItem: (question, itemPath) => editorOf(editors, question).render(form, question, itemPath),
+    renderItem: (question, itemPath) => [
+      ...editors.length > 1 ? [typeField(form, items, question, itemPath, editors)] : [],
+      ...editorOf(editors, question).render(form, question, itemPath)
+    ],
     firstField: (itemPath) => `${itemPath}.text`
   });
   var validateQuestions = (questions, path, editors) => questions.length ? questions.flatMap((question, position) => editorOf(editors, question).validate(question, `${path}.${question.id}`).map((issue) => ({ ...issue, where: questionName(position + 1) }))) : [{ path, message: _("Add at least one question.") }];
 
-  // src/shared/idevice/questions/single-choice/data.ts
+  // src/shared/idevice/questions/choice/data.ts
   var MIN_OPTIONS = 2;
   var createOption = () => ({ id: newId(), text: "" });
-  var createSingleChoice = () => ({
+  var createChoice = (type) => ({
     id: newId(),
-    type: "single-choice",
+    type,
     text: "",
     options: Array.from({ length: MIN_OPTIONS }, createOption),
-    correctOptionId: "",
     feedbackRight: "",
     feedbackWrong: "",
     hint: ""
   });
-  function parseSingleChoice(raw) {
-    const source = isRecord(raw) ? raw : {};
+  function parseChoice(type, source) {
     const stored = asArray(source.options).filter(isRecord).map((option) => ({ id: asId(option.id), text: asString(option.text) }));
     while (stored.length < MIN_OPTIONS)
       stored.push({ id: "", text: "" });
     const options = withUniqueIds(stored, "o");
-    const correct = asId(source.correctOptionId);
-    const answer = options.find((option, position) => option.id === correct && stored[position].id === correct);
     return {
-      id: asId(source.id),
-      type: "single-choice",
-      text: asString(source.text),
-      options,
-      correctOptionId: answer ? correct : "",
-      feedbackRight: asString(source.feedbackRight),
-      feedbackWrong: asString(source.feedbackWrong),
-      hint: asString(source.hint)
+      question: {
+        id: asId(source.id),
+        type,
+        text: asString(source.text),
+        options,
+        feedbackRight: asString(source.feedbackRight),
+        feedbackWrong: asString(source.feedbackWrong),
+        hint: asString(source.hint)
+      },
+      isStored: (id) => options.some((option, position) => option.id === id && stored[position].id === id)
     };
   }
-  function duplicateSingleChoice(question) {
+  function copyChoice(question) {
     const options = question.options.map((option) => ({ ...option, id: newId() }));
-    const correct = question.options.findIndex((option) => option.id === question.correctOptionId);
-    return { ...question, id: newId(), options, correctOptionId: options[correct]?.id ?? "" };
+    return {
+      copy: { ...question, id: newId(), options },
+      idOf: (id) => options[question.options.findIndex((option) => option.id === id)]?.id ?? ""
+    };
   }
-  var singleChoiceData = {
-    type: "single-choice",
-    create: createSingleChoice,
-    parse: parseSingleChoice,
-    duplicate: duplicateSingleChoice
-  };
+  function choiceFrom(type, question) {
+    const source = question;
+    const empty = createChoice(type);
+    return {
+      ...empty,
+      id: source.id,
+      text: source.text,
+      options: source.options ?? empty.options,
+      feedbackRight: source.feedbackRight ?? "",
+      feedbackWrong: source.feedbackWrong ?? "",
+      hint: source.hint ?? ""
+    };
+  }
 
-  // src/shared/idevice/questions/single-choice/editor.ts
+  // src/shared/idevice/questions/choice/editor.ts
   var letter = (position) => String.fromCharCode(65 + position);
-  function validateSingleChoice(question, path) {
+  function validateChoice(question, path, marks) {
     const issues = [];
     if (!question.text.trim())
       issues.push({ path: `${path}.text`, message: _("Please write the question.") });
@@ -1081,12 +1106,12 @@
         message: format(_("Option %s is empty."), letter(position))
       });
     });
-    if (!question.options.some((option) => option.id === question.correctOptionId)) {
-      issues.push({ path: `${path}.correct`, message: _("Mark which option is the correct answer.") });
+    if (!question.options.some((option) => marks.isRight(question, option.id))) {
+      issues.push({ path: `${path}.correct`, message: marks.missing() });
     }
     return issues;
   }
-  function renderSingleChoice(form, question, path) {
+  function renderChoice(form, question, path, marks) {
     const correctPath = `${path}.correct`;
     const removeOption = (position) => {
       const [removed] = question.options.splice(position, 1);
@@ -1098,17 +1123,17 @@
     const renderOption = (option, position) => {
       const optionPath = `${path}.options.${option.id}`;
       const id = form.fieldId(optionPath);
-      const correct = option.id === question.correctOptionId;
+      const correct = marks.isRight(question, option.id);
       const name = format(_("Option %s"), letter(position));
-      const radio = h("input", {
-        type: "radio",
-        class: "exe-kit-radio",
+      const control = h("input", {
+        type: marks.control,
+        class: marks.control === "radio" ? "exe-kit-radio" : "exe-kit-check is-answer",
         name: form.fieldId(correctPath),
         id: `${id}-correct`
       });
-      radio.checked = correct;
-      radio.addEventListener("change", () => {
-        question.correctOptionId = option.id;
+      control.checked = correct;
+      control.addEventListener("change", () => {
+        marks.mark(question, option.id, control.checked);
         form.render();
       });
       const text2 = h("input", {
@@ -1121,7 +1146,7 @@
         "aria-describedby": `${id}-error`
       });
       bindText(form, optionPath, text2, option, "text");
-      return h("div", { class: `exe-kit-option${correct ? " is-correct" : ""}` }, h("label", { class: "exe-kit-option-pick" }, radio, hiddenText(format(_("Correct answer: %s"), letter(position))), h("span", { "aria-hidden": "true" }, letter(position))), h("div", { class: "exe-kit-option-text" }, text2, correct && h("span", { class: "exe-kit-option-mark", "aria-hidden": "true" }, icon("check"), _("Correct"))), question.options.length > MIN_OPTIONS && button({
+      return h("div", { class: `exe-kit-option${correct ? " is-correct" : ""}` }, h("label", { class: "exe-kit-option-pick" }, control, hiddenText(format(_("Correct answer: %s"), letter(position))), h("span", { "aria-hidden": "true" }, letter(position))), h("div", { class: "exe-kit-option-text" }, text2, correct && h("span", { class: "exe-kit-option-mark", "aria-hidden": "true" }, icon("check"), _("Correct"))), question.options.length > MIN_OPTIONS && button({
         id: `${id}-delete`,
         label: format(_("Delete: %s"), name),
         icon: "delete",
@@ -1134,7 +1159,7 @@
       class: "exe-kit-field",
       "data-kit-path": correctPath,
       "aria-describedby": `${form.fieldId(correctPath)}-error`
-    }, h("legend", {}, _("Options"), requiredMark()), helpFor(correctPath, _("Mark the circle of the correct answer.")), fieldError(form, correctPath, true), ...question.options.map(renderOption), h("div", { class: "exe-kit-option is-add" }, button({
+    }, h("legend", {}, _("Options"), requiredMark()), helpFor(correctPath, marks.help()), fieldError(form, correctPath, true), ...question.options.map(renderOption), h("div", { class: "exe-kit-option is-add" }, button({
       id: `${form.fieldId(path)}-add-option`,
       label: _("Add new option"),
       icon: "add",
@@ -1169,10 +1194,101 @@
       }, text("feedbackRight", _("Message shown when answer is correct")), text("feedbackWrong", _("Message shown when answer is wrong")), text("hint", _("Hint")))
     ];
   }
+
+  // src/shared/idevice/questions/multiple-choice/data.ts
+  function parseMultipleChoice(source) {
+    const { question, isStored } = parseChoice("multiple-choice", source);
+    const correct = new Set(asArray(source.correctOptionIds).map(asId).filter(isStored));
+    return {
+      ...question,
+      correctOptionIds: question.options.map((option) => option.id).filter((id) => correct.has(id))
+    };
+  }
+  function multipleChoiceFrom(question) {
+    const { correctOptionId } = question;
+    return {
+      ...choiceFrom("multiple-choice", question),
+      correctOptionIds: correctOptionId ? [correctOptionId] : []
+    };
+  }
+  var multipleChoiceData = {
+    type: "multiple-choice",
+    create: () => ({ ...createChoice("multiple-choice"), correctOptionIds: [] }),
+    parse: parseMultipleChoice,
+    duplicate(question) {
+      const { copy: copy2, idOf } = copyChoice(question);
+      return { ...copy2, correctOptionIds: question.correctOptionIds.map(idOf).filter(Boolean) };
+    },
+    from: multipleChoiceFrom
+  };
+
+  // src/shared/idevice/questions/multiple-choice/editor.ts
+  var marks = {
+    control: "checkbox",
+    help: () => _("Mark the boxes of all the correct answers."),
+    missing: () => _("Mark at least one correct answer."),
+    isRight: (question, id) => question.correctOptionIds.includes(id),
+    mark: (question, id, right) => {
+      const marked = new Set(question.correctOptionIds);
+      if (right)
+        marked.add(id);
+      else
+        marked.delete(id);
+      question.correctOptionIds = question.options.map((option) => option.id).filter((item) => marked.has(item));
+    }
+  };
+  var multipleChoiceEditor = {
+    data: multipleChoiceData,
+    name: () => _("Multiple choice"),
+    render: (form, question, path) => renderChoice(form, question, path, marks),
+    validate: (question, path) => validateChoice(question, path, marks)
+  };
+
+  // src/shared/idevice/questions/single-choice/data.ts
+  var createSingleChoice = () => ({
+    ...createChoice("single-choice"),
+    correctOptionId: ""
+  });
+  function parseSingleChoice(raw) {
+    const source = isRecord(raw) ? raw : {};
+    const { question, isStored } = parseChoice("single-choice", source);
+    const correct = asId(source.correctOptionId);
+    return { ...question, correctOptionId: isStored(correct) ? correct : "" };
+  }
+  function duplicateSingleChoice(question) {
+    const { copy: copy2, idOf } = copyChoice(question);
+    return { ...copy2, correctOptionId: idOf(question.correctOptionId) };
+  }
+  function singleChoiceFrom(question) {
+    const { correctOptionIds = [] } = question;
+    return {
+      ...choiceFrom("single-choice", question),
+      correctOptionId: correctOptionIds.length === 1 ? correctOptionIds[0] : ""
+    };
+  }
+  var singleChoiceData = {
+    type: "single-choice",
+    create: createSingleChoice,
+    parse: parseSingleChoice,
+    duplicate: duplicateSingleChoice,
+    from: singleChoiceFrom
+  };
+
+  // src/shared/idevice/questions/single-choice/editor.ts
+  var marks2 = {
+    control: "radio",
+    help: () => _("Mark the circle of the correct answer."),
+    missing: () => _("Mark which option is the correct answer."),
+    isRight: (question, id) => id === question.correctOptionId,
+    mark: (question, id) => {
+      question.correctOptionId = id;
+    }
+  };
   var singleChoiceEditor = {
     data: singleChoiceData,
-    render: renderSingleChoice,
-    validate: validateSingleChoice
+    name: () => _("Single choice"),
+    render: (form, question, path) => renderChoice(form, question, path, marks2),
+    validate: (question, path) => validateChoice(question, path, marks2)
   };
 
   // src/shared/idevice/questions/data.ts
@@ -1189,7 +1305,7 @@
   };
 
   // src/idevices/form-builder/data.ts
-  var QUESTION_TYPES = [singleChoiceData];
+  var QUESTION_TYPES = [singleChoiceData, multipleChoiceData];
   var ACTIVITY_TEXT_KEYS = ["check", "right", "wrong", "retry", "hint", "choose", "score"];
   var TEXT_KEYS = [...ACTIVITY_TEXT_KEYS, ...GRADING_TEXT_KEYS];
   var parseTexts = (raw) => parseTextValues(TEXT_KEYS, raw);
@@ -1225,7 +1341,7 @@
   };
 
   // src/idevices/form-builder/editor.ts
-  var QUESTION_EDITORS = [singleChoiceEditor];
+  var QUESTION_EDITORS = [singleChoiceEditor, multipleChoiceEditor];
   var activityTexts = () => [
     { key: "check", label: _("Button to check the answer"), default: c_("Check") },
     { key: "right", label: _("Correct answer"), default: c_("Correct") },

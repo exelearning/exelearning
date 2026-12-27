@@ -115,6 +115,44 @@ describe('form-builder edition', () => {
         expect(fields().map(field => field.value)).toEqual(['Yes', 'No', '']);
     });
 
+    it('turns a question into multiple choice, keeps what was written and stores every right option', () => {
+        edition.init(host, stored());
+        const typeOf = () => query<HTMLSelectElement>('.exe-kit-item select');
+        typeOf().value = 'multiple-choice';
+        typeOf().dispatchEvent(new Event('change'));
+        const boxes = () => [...document.querySelectorAll<HTMLInputElement>('.exe-kit-option input[type="checkbox"]')];
+        expect(boxes().map(box => box.checked)).toEqual([true, false]);
+        boxes()[1].click();
+        const { correctOptionId: _single, ...shared } = stored().questions[0];
+        expect(save().questions[0]).toMatchObject({
+            ...shared,
+            type: 'multiple-choice',
+            correctOptionIds: ['a', 'b'],
+        });
+
+        boxes()[0].click();
+        boxes()[1].click();
+        expect(edition.validateBeforeSave()).toBe(false);
+        expect(document.body.textContent).toContain('Mark at least one correct answer.');
+    });
+
+    it('forgets a right option that was deleted', () => {
+        const [question] = stored().questions;
+        edition.init(host, {
+            ...stored(),
+            questions: [
+                {
+                    ...question,
+                    type: 'multiple-choice',
+                    options: [...question.options, { id: 'c', text: 'Maybe' }],
+                    correctOptionIds: ['a', 'c'],
+                },
+            ],
+        });
+        buttonNamed('Delete: Option C').click();
+        expect(save().questions[0]).toMatchObject({ correctOptionIds: ['a'] });
+    });
+
     it('duplicates a question with ids of its own', () => {
         edition.init(host, stored());
         buttonNamed('Duplicate: Question 1').click();

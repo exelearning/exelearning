@@ -123,6 +123,51 @@ test.describe('form-builder iDevice', () => {
         await expect(view.locator('.exe-activity-status img')).toBeHidden();
     });
 
+    test('mixes single and multiple choice, changing the type of a question', async ({
+        authenticatedPage: page,
+        createProject,
+    }) => {
+        await openWorkarea(page, await createProject(page, 'Form builder types'));
+        await addIdevice(page, 'form-builder');
+        const node = page.locator(NODE).first();
+        const id = (await node.getAttribute('id')) as string;
+        const item = (position: number) => node.locator('.exe-kit-item').nth(position);
+        const fill = async (position: number, statement: string, options: string[]) => {
+            await item(position).locator('textarea').first().fill(statement);
+            for (const [index, text] of options.entries()) {
+                await item(position).locator('.exe-kit-option .exe-kit-input').nth(index).fill(text);
+            }
+        };
+        await fill(0, 'Capital of Italy?', ['Rome', 'Venice']);
+        await item(0).locator('input[type="radio"]').first().check();
+
+        await node.getByRole('button', { name: 'Add question' }).click();
+        await item(1).getByRole('button', { name: 'Add new option' }).click();
+        await fill(1, 'Which are even?', ['2', '3', '4']);
+        await item(1).locator('input[type="radio"]').first().check();
+        // What was written and marked stays.
+        await item(1).getByLabel('Question type').selectOption({ label: 'Multiple choice' });
+        const boxes = item(1).locator('.exe-kit-option input[type="checkbox"]');
+        await expect(boxes.nth(0)).toBeChecked();
+        await expect(item(1).locator('textarea').first()).toHaveValue('Which are even?');
+        await boxes.nth(2).check();
+        await saveIdevice(page, id);
+
+        const activity = page.locator(NODE).first().locator('.exe-form-builder');
+        const question = activity.locator('.exe-activity-question').nth(1);
+        await question.getByRole('checkbox', { name: '2' }).check();
+        await question.locator('.exe-activity-check').click();
+        await expect(question.locator('.exe-activity-result')).toHaveClass(/is-wrong/);
+        await question.locator('.exe-activity-retry').click();
+        await question.getByRole('checkbox', { name: '2' }).check();
+        await question.getByRole('checkbox', { name: '4' }).check();
+        await question.locator('.exe-activity-check').click();
+        await expect(question.locator('.exe-activity-result')).toHaveClass(/is-right/);
+        await activity.getByRole('radio', { name: 'Rome' }).check();
+        await activity.locator('.exe-activity-question').first().locator('.exe-activity-check').click();
+        await expect(activity.locator('.exe-activity-score')).toContainText('2 / 2');
+    });
+
     test('lets the author change the texts of learners in the Texts tab, laid out in columns', async ({
         authenticatedPage: page,
         createProject,

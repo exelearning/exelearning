@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { createSingleChoice, MIN_OPTIONS, parseSingleChoice } from './data';
+import { MIN_OPTIONS } from '../choice/data';
+import { createSingleChoice, parseSingleChoice } from './data';
 
 describe('single-choice data', () => {
     it('creates an empty question with the minimum of options', () => {

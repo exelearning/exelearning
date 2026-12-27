@@ -22,10 +22,10 @@
   var escapeHtml = (text) => text.replace(/[&<>"']/g, (char) => ENTITIES[char]);
   var paragraphs = (text) => text.split(/\n\s*\n/).map((part) => part.trim()).filter((part) => part !== "").map((part) => `<p>${escapeHtml(part).replace(/\n/g, "<br />")}</p>`).join("");
 
-  // src/shared/idevice/questions/single-choice/runtime.ts
-  function renderChoice(question, texts, actions) {
+  // src/shared/idevice/questions/choice/runtime.ts
+  function renderChoice(question, control, texts, actions) {
     const options = question.options.map((option) => `<li><label class="exe-activity-option">
-<input type="radio" name="${escapeHtml(question.id)}" value="${escapeHtml(option.id)}">
+<input type="${control}" name="${escapeHtml(question.id)}" value="${escapeHtml(option.id)}">
 <span>${escapeHtml(option.text)}</span>
 </label></li>`).join(`
 `);
@@ -45,26 +45,26 @@ ${actions}
 </fieldset>`;
   }
 
-  class ChoiceQuestion {
+  class ActiveChoice {
     element;
-    question;
+    isRight;
     result;
     inputs;
-    constructor(element, question, instanceId) {
+    constructor(element, name, isRight) {
       this.element = element;
-      this.question = question;
+      this.isRight = isRight;
       this.result = element.querySelector(".exe-activity-result");
-      this.inputs = [...element.querySelectorAll('input[type="radio"]')];
+      this.inputs = [...element.querySelectorAll(".exe-activity-option input")];
       for (const input of this.inputs)
-        input.name = `${instanceId}-${question.id}`;
+        input.name = name;
     }
     check() {
-      const answer = this.inputs.find((input) => input.checked)?.value;
-      if (answer === undefined) {
+      const marked = this.inputs.filter((input) => input.checked).map((input) => input.value);
+      if (!marked.length) {
         this.show("unanswered");
         return "unanswered";
       }
-      const right = answer === this.question.correctOptionId;
+      const right = this.isRight(marked);
       this.show(right ? "right" : "wrong");
       for (const input of this.inputs)
         input.disabled = true;
@@ -79,7 +79,7 @@ ${actions}
       this.result.innerHTML = "";
     }
     focusAnswer() {
-      this.element.querySelector('input[type="radio"]')?.focus();
+      this.element.querySelector(".exe-activity-option input")?.focus();
     }
     focusResult() {
       this.result.focus();
@@ -95,11 +95,17 @@ ${actions}
       this.result.replaceChildren(...content?.childNodes ?? []);
     }
   }
-  var singleChoiceRuntime = {
-    type: "single-choice",
-    render: renderChoice,
-    mount: (element, question, _texts, instanceId) => new ChoiceQuestion(element, question, instanceId)
-  };
+  var choiceRuntime = (type, control, isRight) => ({
+    type,
+    render: (question, texts, actions) => renderChoice(question, control, texts, actions),
+    mount: (element, question, _texts, instanceId) => new ActiveChoice(element, `${instanceId}-${question.id}`, (marked) => isRight(question, marked))
+  });
+
+  // src/shared/idevice/questions/multiple-choice/runtime.ts
+  var multipleChoiceRuntime = choiceRuntime("multiple-choice", "checkbox", ({ correctOptionIds }, marked) => marked.length === correctOptionIds.length && marked.every((id) => correctOptionIds.includes(id)));
+
+  // src/shared/idevice/questions/single-choice/runtime.ts
+  var singleChoiceRuntime = choiceRuntime("single-choice", "radio", (question, [marked]) => marked === question.correctOptionId);
 
   // src/shared/idevice/data.ts
   var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -388,52 +394,116 @@ ${actions}
     return type.parse(raw);
   };
 
-  // src/shared/idevice/questions/single-choice/data.ts
+  // src/shared/idevice/questions/choice/data.ts
   var MIN_OPTIONS = 2;
   var createOption = () => ({ id: newId(), text: "" });
-  var createSingleChoice = () => ({
+  var createChoice = (type) => ({
     id: newId(),
-    type: "single-choice",
+    type,
     text: "",
     options: Array.from({ length: MIN_OPTIONS }, createOption),
-    correctOptionId: "",
     feedbackRight: "",
     feedbackWrong: "",
     hint: ""
   });
-  function parseSingleChoice(raw) {
-    const source = isRecord(raw) ? raw : {};
+  function parseChoice(type, source) {
     const stored = asArray(source.options).filter(isRecord).map((option) => ({ id: asId(option.id), text: asString(option.text) }));
     while (stored.length < MIN_OPTIONS)
       stored.push({ id: "", text: "" });
     const options = withUniqueIds(stored, "o");
-    const correct = asId(source.correctOptionId);
-    const answer = options.find((option, position) => option.id === correct && stored[position].id === correct);
     return {
-      id: asId(source.id),
-      type: "single-choice",
-      text: asString(source.text),
-      options,
-      correctOptionId: answer ? correct : "",
-      feedbackRight: asString(source.feedbackRight),
-      feedbackWrong: asString(source.feedbackWrong),
-      hint: asString(source.hint)
+      question: {
+        id: asId(source.id),
+        type,
+        text: asString(source.text),
+        options,
+        feedbackRight: asString(source.feedbackRight),
+        feedbackWrong: asString(source.feedbackWrong),
+        hint: asString(source.hint)
+      },
+      isStored: (id) => options.some((option, position) => option.id === id && stored[position].id === id)
     };
   }
-  function duplicateSingleChoice(question) {
+  function copyChoice(question) {
     const options = question.options.map((option) => ({ ...option, id: newId() }));
-    const correct = question.options.findIndex((option) => option.id === question.correctOptionId);
-    return { ...question, id: newId(), options, correctOptionId: options[correct]?.id ?? "" };
+    return {
+      copy: { ...question, id: newId(), options },
+      idOf: (id) => options[question.options.findIndex((option) => option.id === id)]?.id ?? ""
+    };
+  }
+  function choiceFrom(type, question) {
+    const source = question;
+    const empty = createChoice(type);
+    return {
+      ...empty,
+      id: source.id,
+      text: source.text,
+      options: source.options ?? empty.options,
+      feedbackRight: source.feedbackRight ?? "",
+      feedbackWrong: source.feedbackWrong ?? "",
+      hint: source.hint ?? ""
+    };
+  }
+
+  // src/shared/idevice/questions/multiple-choice/data.ts
+  function parseMultipleChoice(source) {
+    const { question, isStored } = parseChoice("multiple-choice", source);
+    const correct = new Set(asArray(source.correctOptionIds).map(asId).filter(isStored));
+    return {
+      ...question,
+      correctOptionIds: question.options.map((option) => option.id).filter((id) => correct.has(id))
+    };
+  }
+  function multipleChoiceFrom(question) {
+    const { correctOptionId } = question;
+    return {
+      ...choiceFrom("multiple-choice", question),
+      correctOptionIds: correctOptionId ? [correctOptionId] : []
+    };
+  }
+  var multipleChoiceData = {
+    type: "multiple-choice",
+    create: () => ({ ...createChoice("multiple-choice"), correctOptionIds: [] }),
+    parse: parseMultipleChoice,
+    duplicate(question) {
+      const { copy, idOf } = copyChoice(question);
+      return { ...copy, correctOptionIds: question.correctOptionIds.map(idOf).filter(Boolean) };
+    },
+    from: multipleChoiceFrom
+  };
+
+  // src/shared/idevice/questions/single-choice/data.ts
+  var createSingleChoice = () => ({
+    ...createChoice("single-choice"),
+    correctOptionId: ""
+  });
+  function parseSingleChoice(raw) {
+    const source = isRecord(raw) ? raw : {};
+    const { question, isStored } = parseChoice("single-choice", source);
+    const correct = asId(source.correctOptionId);
+    return { ...question, correctOptionId: isStored(correct) ? correct : "" };
+  }
+  function duplicateSingleChoice(question) {
+    const { copy, idOf } = copyChoice(question);
+    return { ...copy, correctOptionId: idOf(question.correctOptionId) };
+  }
+  function singleChoiceFrom(question) {
+    const { correctOptionIds = [] } = question;
+    return {
+      ...choiceFrom("single-choice", question),
+      correctOptionId: correctOptionIds.length === 1 ? correctOptionIds[0] : ""
+    };
   }
   var singleChoiceData = {
     type: "single-choice",
     create: createSingleChoice,
     parse: parseSingleChoice,
-    duplicate: duplicateSingleChoice
+    duplicate: duplicateSingleChoice,
+    from: singleChoiceFrom
   };
 
   // src/idevices/form-builder/data.ts
-  var QUESTION_TYPES = [singleChoiceData];
+  var QUESTION_TYPES = [singleChoiceData, multipleChoiceData];
   var ACTIVITY_TEXT_KEYS = ["check", "right", "wrong", "retry", "hint", "choose", "score"];
   var TEXT_KEYS = [...ACTIVITY_TEXT_KEYS, ...GRADING_TEXT_KEYS];
   var parseTexts = (raw) => parseTextValues(TEXT_KEYS, raw);
@@ -471,7 +541,7 @@ ${actions}
   // src/idevices/form-builder/runtime.ts
   var CHECK = "exe-activity-check";
   var RETRY = "exe-activity-retry";
-  var QUESTION_RUNTIMES = [singleChoiceRuntime];
+  var QUESTION_RUNTIMES = [singleChoiceRuntime, multipleChoiceRuntime];
   var questionTexts = (data) => ({
     right: textOf(data, "right"),
     wrong: textOf(data, "wrong"),

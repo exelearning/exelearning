@@ -1,0 +1,110 @@
+import { escapeHtml, paragraphs } from '../../runtime/html';
+import type { ActiveQuestion, QuestionResult, QuestionRuntime, QuestionTexts } from '../runtime';
+import type { ChoiceQuestion } from './data';
+
+type Control = 'radio' | 'checkbox';
+
+/** Markup of one question. `actions` goes after the options. */
+function renderChoice(question: ChoiceQuestion, control: Control, texts: QuestionTexts, actions: string): string {
+    const options = question.options
+        .map(
+            option => `<li><label class="exe-activity-option">
+<input type="${control}" name="${escapeHtml(question.id)}" value="${escapeHtml(option.id)}">
+<span>${escapeHtml(option.text)}</span>
+</label></li>`,
+        )
+        .join('\n');
+    const hint = question.hint.trim()
+        ? `<details class="exe-activity-hint"><summary>${escapeHtml(texts.hint)}</summary><div class="exe-activity-text exe-activity-hint-content">${paragraphs(question.hint)}</div></details>`
+        : '';
+    // In the page from the start, hidden: the exports turn the formulas of the page into images.
+    const result = (name: QuestionResult, title: string, feedback = '') =>
+        `<div data-result="${name}" hidden="hidden"><p><strong>${escapeHtml(title)}</strong></p>${paragraphs(feedback)}</div>`;
+    return `<fieldset class="exe-activity-question" data-question="${escapeHtml(question.id)}">
+<legend class="exe-activity-text">${paragraphs(question.text)}</legend>
+${hint}
+<ul class="exe-activity-options">
+${options}
+</ul>
+${result('right', texts.right, question.feedbackRight)}
+${result('wrong', texts.wrong, question.feedbackWrong)}
+${result('unanswered', texts.choose)}
+<div class="exe-activity-result" role="status" tabindex="-1"></div>
+${actions}
+</fieldset>`;
+}
+
+/** Behaviour of one question already in the page. */
+class ActiveChoice implements ActiveQuestion {
+    private readonly result: HTMLElement;
+    private readonly inputs: HTMLInputElement[];
+
+    constructor(
+        readonly element: HTMLElement,
+        name: string,
+        private readonly isRight: (marked: string[]) => boolean,
+    ) {
+        this.result = element.querySelector<HTMLElement>('.exe-activity-result')!;
+        this.inputs = [...element.querySelectorAll<HTMLInputElement>('.exe-activity-option input')];
+        // Radio buttons with the same name are one group in the whole page, and a duplicated iDevice repeats the ids
+        // of its questions.
+        for (const input of this.inputs) input.name = name;
+    }
+
+    /** Correct the answer, show the result and close the question. Without an answer, ask for one. */
+    check(): QuestionResult {
+        const marked = this.inputs.filter(input => input.checked).map(input => input.value);
+        if (!marked.length) {
+            this.show('unanswered');
+            return 'unanswered';
+        }
+        const right = this.isRight(marked);
+        this.show(right ? 'right' : 'wrong');
+        for (const input of this.inputs) input.disabled = true;
+        return right ? 'right' : 'wrong';
+    }
+
+    reset(): void {
+        for (const input of this.inputs) {
+            input.checked = false;
+            input.disabled = false;
+        }
+        this.result.className = 'exe-activity-result';
+        this.result.innerHTML = '';
+    }
+
+    /** Focus the first option as it is seen, which may not be the first one written if they were shuffled. */
+    focusAnswer(): void {
+        this.element.querySelector<HTMLInputElement>('.exe-activity-option input')?.focus();
+    }
+
+    /** Focus the result, so that the learner goes on from there and a screen reader reads it. */
+    focusResult(): void {
+        this.result.focus();
+    }
+
+    shuffleOptions(shuffle: (elements: Element[]) => Element[]): void {
+        const list = this.element.querySelector('.exe-activity-options')!;
+        list.append(...shuffle([...list.children]));
+    }
+
+    private show(result: QuestionResult): void {
+        // Bootstrap alert, which every export carries; the class of the kit lets a style tell it apart.
+        const alert = { right: 'alert-success', wrong: 'alert-danger', unanswered: 'alert-warning' }[result];
+        this.result.className = `exe-activity-result exe-activity-text alert ${alert} exe-activity-alert is-${result}`;
+        const content = this.element.querySelector(`[data-result="${result}"]`)?.cloneNode(true);
+        this.result.replaceChildren(...(content?.childNodes ?? []));
+    }
+}
+
+/** A type of question with options. `isRight` corrects the ids of the options marked, at least one. */
+export const choiceRuntime = <Q extends ChoiceQuestion>(
+    type: Q['type'],
+    control: Control,
+    isRight: (question: Q, marked: string[]) => boolean,
+): QuestionRuntime<Q> => ({
+    type,
+    render: (question, texts, actions) => renderChoice(question, control, texts, actions),
+    mount: (element, question, _texts, instanceId) =>
+        new ActiveChoice(element, `${instanceId}-${question.id}`, marked => isRight(question, marked)),
+});

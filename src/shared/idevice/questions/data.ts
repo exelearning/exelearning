@@ -20,6 +20,11 @@ export interface QuestionData<Q extends Question = Question> {
     parse(raw: Record<string, unknown>): Q;
     /** A copy with ids of its own. */
     duplicate(question: Q): Q;
+    /**
+     * The same question, with its id, when the author changes it from another type to this one. It keeps what both
+     * types have. Without this, only the statement is kept.
+     */
+    from?(question: Question): Q;
 }
 
 /** The types an iDevice offers. The first one is that of new questions and of those stored without a type. */

@@ -36,10 +36,10 @@ branch are what will confirm, adjust or discard them. Findings that support them
 
 ## Starting choices
 
-### D1. The pilot is a question builder with one question type
+### D1. The pilot is a question builder with typed questions
 
 - iDevice id `form-builder`, title "Form builder".
-- It contains a list of questions. Version 1 supports one question type: **single choice**.
+- It contains a list of questions of two types: **single choice** and, since 2026-12-27, **multiple choice**.
 - **Why:** the most reusable unit across iDevices is the *question type* (single choice, true/false, fill in
   the blanks, dropdown…), currently reimplemented by `form`, `quick-questions`, `trueorfalse`,
   `adaptative-quiz` and others. A standalone single-choice iDevice would not exercise that second contract
@@ -47,9 +47,22 @@ branch are what will confirm, adjust or discard them. Findings that support them
 - `form` cannot be reused as is (inline HTML, 3,351 + 2,004 lines). Its data can be converted later; ids do
   not need to match.
 
+- Goal if the proposal is approved, not a requirement of the pilot: that `form-builder` replaces `form`, which needs a
+  complete review anyway. It would take rich text (D18), the missing types (true/false, fill in the blanks, dropdown),
+  a review of its other options (such as time and score per question) and a converter that loses nothing. Existing
+  projects must still open, and the 2.9 import, which creates `form` activities, would change too.
+
 - Types are registered in the kit (`questions/`): each one gives its data, its editor and its behaviour in the export,
   in three lists so that the export carries no editor code. Every question stores its `type`; without one it is of the
   first type. Every type has a statement in `text`.
+- Multiple choice is the second type because it defines what the contract lacked (choosing the type, mixing types,
+  sharing pieces between them) without inventing a type that `form` does not have. It is corrected as in `form`: right
+  with every right option marked and no other. What both types share is in `questions/choice/`; each one only adds how
+  it stores the right answer. It does not prove the contract with a very different question: fill in the blanks would,
+  and needs rich text first (D18), because `form` keeps the blanks in the HTML of the statement.
+- The author chooses the type in each question, with a select, shown only when there is more than one. Changing it
+  keeps what both types have (`from`), and at least the statement. A new question is of the type of the last one.
+- Saving reads the data as opening does (`normalizeForStorage`), so nothing is stored that would not be read.
 
 ### D2. Single-choice data model: superset of 2.9 Multichoice and `form`
 

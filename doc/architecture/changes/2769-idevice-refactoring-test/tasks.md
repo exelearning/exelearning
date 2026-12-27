@@ -70,6 +70,7 @@ Only if the proposal is approved:
 ### Phase 4 — `form-builder` iDevice
 
 - [x] Data model v1 and single-choice question type.
+- [x] Second question type, multiple choice, chosen in each question (D1).
 - [x] Edition (Questions and Behaviour options sections, instructions and custom texts).
 - [ ] Export: render, behaviour, feedback and score on screen done; registering the score pending.
 - [x] Generic build script (`scripts/build-idevices.ts`); bundles in `public/files/perm/idevices/base/form-builder/`.

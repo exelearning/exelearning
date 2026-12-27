@@ -1,4 +1,5 @@
 import type { Issue } from '../contract';
+import { selectField } from '../editor/fields';
 import type { EditionForm } from '../editor/form';
 import { itemList } from '../editor/itemList';
 import { format } from '../format';
@@ -7,12 +8,14 @@ import type { Question, QuestionData } from './data';
 /** How one type of question is edited. The statement goes in the field `path.text`. */
 export interface QuestionEditor<Q extends Question = Question> {
     data: QuestionData<Q>;
+    /** Name of the type, for the author. */
+    name(): string;
     render<T>(form: EditionForm<T>, question: Q, path: string): Node[];
     /** What stops learners from answering it. */
     validate(question: Q, path: string): Issue[];
 }
 
-/** The types an iDevice offers. New questions are of the first one. */
+/** The types an iDevice offers. The first question is of the first one; the next ones, like the last in the list. */
 export type QuestionEditors = readonly [QuestionEditor, ...QuestionEditor[]];
 
 function editorOf(editors: QuestionEditors, question: Question): QuestionEditor {
@@ -23,7 +26,31 @@ function editorOf(editors: QuestionEditors, question: Question): QuestionEditor 
 
 const questionName = (position: number): string => format(_('Question %s'), position);
 
-/** List of questions of any of the given types. */
+const changeType = (question: Question, { data }: QuestionEditor): Question =>
+    data.from?.(question) ?? { ...data.create(), id: question.id, text: question.text };
+
+/** Field to choose the type of a question. */
+function typeField<T>(
+    form: EditionForm<T>,
+    items: Question[],
+    question: Question,
+    path: string,
+    editors: QuestionEditors,
+): HTMLElement {
+    const target = { type: question.type };
+    return selectField(form, {
+        target,
+        key: 'type',
+        path: `${path}.type`,
+        label: _('Question type'),
+        options: editors.map(editor => ({ value: editor.data.type, label: editor.name() })),
+        onChange: () => {
+            items[items.indexOf(question)] = changeType(question, editorOf(editors, { ...question, ...target }));
+        },
+    });
+}
+
+/** List of questions of any of the given types. With more than one, the author chooses the type in each question. */
 export const questionList = <T>(
     form: EditionForm<T>,
     items: Question[],
@@ -35,10 +62,13 @@ export const questionList = <T>(
         path,
         itemName: questionName,
         addLabel: _('Add question'),
-        create: () => editors[0].data.create(),
+        create: () => (items.length ? editorOf(editors, items[items.length - 1]) : editors[0]).data.create(),
         duplicate: question => editorOf(editors, question).data.duplicate(question),
         summary: question => question.text,
-        renderItem: (question, itemPath) => editorOf(editors, question).render(form, question, itemPath),
+        renderItem: (question, itemPath) => [
+            ...(editors.length > 1 ? [typeField(form, items, question, itemPath, editors)] : []),
+            ...editorOf(editors, question).render(form, question, itemPath),
+        ],
         firstField: itemPath => `${itemPath}.text`,
     });
 
