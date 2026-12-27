@@ -672,7 +672,10 @@ describe('Epub3Exporter', () => {
             const asHtml = (page: string) =>
                 `<!DOCTYPE html>\n${page.slice(page.indexOf('<html')).replace(/\s*\/>/g, '>')}`;
             const latex = (page: string) =>
-                asHtml(page).replace('</body>', '<p>A<br>B&nbsp;<svg xmlns="http://www.w3.org/2000/svg"></svg></p></body>');
+                asHtml(page).replace(
+                    '</body>',
+                    '<p>A<br>B&nbsp;<svg xmlns="http://www.w3.org/2000/svg"></svg></p></body>',
+                );
 
             for (const hook of ['preRenderLatex', 'preRenderMermaid']) {
                 zip.files.clear();
