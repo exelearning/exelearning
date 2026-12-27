@@ -5239,6 +5239,19 @@ describe('common.js $exeDevices', () => {
       expect(timeParts.length).toBe(3);
     });
 
+    // The pages of an ePub are XHTML: a tag left open there is an exception, and
+    // the learner gets no icon.
+    it('showEvaluationIcon writes markup that is valid XML', () => {
+      document.body.innerHTML = '<div class="game-IDevice"><div id="game-xml"></div></div>';
+      const prepend = vi.spyOn($.fn, 'prepend');
+      const msgs = { msgSuccessfulActivity: 'Passed: %s' };
+      getReport().showEvaluationIcon({ main: 'game-xml', idevice: 'game-IDevice', idevicePath: 'p/', msgs }, 2, 10);
+      const [markup] = prepend.mock.calls[0];
+      prepend.mockRestore();
+      expect(markup).toContain('p/exequexthits.svg');
+      expect(markup).toMatch(/<img [^>]*\/>/);
+    });
+
     // showEvaluationIcon builds its image from the iDevice's own export folder:
     // exequextsq.svg until there is a mark, then exequextrerrors.svg or
     // exequexthits.svg. interactive-video shipped only the first, so once the
