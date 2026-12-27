@@ -1833,6 +1833,26 @@ describe('common.js $exe helpers', () => {
       loadMathJaxSpy.mockRestore();
     });
 
+    it('init tells rendered formulas in the data of a JSON iDevice from pending ones', () => {
+      const show = (text) => {
+        const rendered = '<span class="exe-math-rendered" data-latex="\\(x^2\\)"><svg></svg></span>';
+        document.body.innerHTML = `<div class="idevice_node">${rendered}</div>`;
+        const data = JSON.stringify({ questions: [{ text: rendered + text }] });
+        document.querySelector('.idevice_node').setAttribute('data-idevice-json-data', data);
+      };
+      const loadMathJaxSpy = vi.spyOn(global.$exe.math, 'loadMathJax').mockImplementation(() => {});
+
+      show('');
+      global.$exe.math.init();
+      expect(loadMathJaxSpy).not.toHaveBeenCalled();
+
+      show(' \\(y\\)');
+      global.$exe.math.init();
+      expect(loadMathJaxSpy).toHaveBeenCalled();
+
+      loadMathJaxSpy.mockRestore();
+    });
+
     it('init loads MathJax for mixed content (pre-rendered + pending raw LaTeX)', () => {
       document.body.innerHTML = `
         <span class="exe-math-rendered" data-latex="\\(x^2\\)">

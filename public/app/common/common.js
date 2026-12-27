@@ -587,6 +587,10 @@ var $exe = {
                 var htmlWithoutRendered = bodyHtml.replace(
                     /<span\b[^>]*class\s*=\s*["'][^"']*\bexe-math-rendered\b[^"']*["'][^>]*>[\s\S]*?<\/span>/gi,
                     ''
+                ).replace(
+                    // The same formulas in the data of the JSON iDevices, with their quotes escaped.
+                    /data-latex=(\\?(?:&quot;|"))[\s\S]*?\1/g,
+                    ''
                 );
 
                 var hasPendingRawLatex = /(?:\\\(|\\\[|\$\$|\\begin\{.*?}|\\(?:eq)?ref\{)/.test(htmlWithoutRendered);
