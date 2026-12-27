@@ -501,7 +501,7 @@
   }
 
   // src/shared/idevice/editor/bridge.ts
-  var copy = (value) => JSON.parse(JSON.stringify(value));
+  var deepCopy = (value) => JSON.parse(JSON.stringify(value));
   var unsupportedNotice = () => h("div", { class: "exe-kit" }, h("div", { class: "alert alert-warning exe-kit-alert", role: "alert" }, h("p", {}, _("This activity was created with a later version of eXeLearning. Please update eXeLearning to view or edit it."))));
   function createEdition(definition) {
     let form = null;
@@ -513,14 +513,14 @@
           element.replaceChildren(unsupportedNotice());
           return;
         }
-        const data = loadData(definition.data, previousData ? copy(previousData) : null);
+        const data = loadData(definition.data, previousData ? deepCopy(previousData) : null);
         form = new EditionForm(element, data, definition.sections(), definition.initialSection);
       },
       validateBeforeSave: () => form?.validate() ?? false,
       save() {
         if (!form?.validate())
           return false;
-        return normalizeForStorage(definition.data, copy(form.data), definition.beforeSave ?? ((data) => data));
+        return normalizeForStorage(definition.data, deepCopy(form.data), definition.beforeSave ?? ((data) => data));
       },
       destroyEdition() {
         form?.destroy();
@@ -1438,8 +1438,8 @@
     create: () => ({ ...createChoice("multiple-choice"), correctOptionIds: [] }),
     parse: parseMultipleChoice,
     duplicate(question) {
-      const { copy: copy2, idOf } = copyChoice(question);
-      return { ...copy2, correctOptionIds: question.correctOptionIds.map(idOf).filter(Boolean) };
+      const { copy, idOf } = copyChoice(question);
+      return { ...copy, correctOptionIds: question.correctOptionIds.map(idOf).filter(Boolean) };
     },
     from: multipleChoiceFrom
   };
@@ -1478,8 +1478,8 @@
     return { ...question, correctOptionId: isStored(correct) ? correct : "" };
   }
   function duplicateSingleChoice(question) {
-    const { copy: copy2, idOf } = copyChoice(question);
-    return { ...copy2, correctOptionId: idOf(question.correctOptionId) };
+    const { copy, idOf } = copyChoice(question);
+    return { ...copy, correctOptionId: idOf(question.correctOptionId) };
   }
   function singleChoiceFrom(question) {
     const { correctOptionIds = [] } = question;

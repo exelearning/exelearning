@@ -21,7 +21,7 @@ export interface ClassicEdition {
     destroyEdition(): void;
 }
 
-const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+const deepCopy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
 /** In place of the form, for data from a later version. */
 const unsupportedNotice = (): HTMLElement =>
@@ -53,7 +53,7 @@ export function createEdition<T extends VersionedData>(definition: EditionDefini
                 return;
             }
             // A copy: discarding the changes must leave the stored data as it was.
-            const data = loadData(definition.data, previousData ? copy(previousData) : null);
+            const data = loadData(definition.data, previousData ? deepCopy(previousData) : null);
             form = new EditionForm(element, data, definition.sections(), definition.initialSection);
         },
 
@@ -62,7 +62,7 @@ export function createEdition<T extends VersionedData>(definition: EditionDefini
         save() {
             if (!form?.validate()) return false;
             // Through the same door as any other source: what is stored is what will be read, without leftovers.
-            return normalizeForStorage(definition.data, copy(form.data), definition.beforeSave ?? (data => data));
+            return normalizeForStorage(definition.data, deepCopy(form.data), definition.beforeSave ?? (data => data));
         },
 
         destroyEdition() {
