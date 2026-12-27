@@ -490,6 +490,26 @@ describe('ServerLatexPreRenderer', () => {
             expect(result.count).toBe(0);
             expect(result.html).toBe(html);
         });
+
+        it('leaves a game with damaged data as it is and still draws the next one', async () => {
+            const warn = spyOn(console, 'warn').mockImplementation(() => {});
+            const game = (json: string): string => `<div class="quext-DataGame">${encryptDataGame(json)}</div>`;
+            const json = JSON.stringify({ question: '\\(x^2\\)' });
+            const damaged = game(json.slice(0, -1));
+            try {
+                const result = await renderer.preRenderDataGameLatex(damaged + game(json));
+
+                expect(result.count).toBe(1);
+                expect(result.html).toStartWith(damaged);
+                const next = result.html.slice(damaged.length).replace(/^<div class="quext-DataGame">|<\/div>$/g, '');
+                expect(JSON.parse(decryptDataGame(next)).question).toContain('<svg');
+                expect(warn.mock.calls).toEqual([
+                    ['[ServerLatexPreRenderer] Failed to process DataGame:', expect.any(SyntaxError)],
+                ]);
+            } finally {
+                warn.mockRestore();
+            }
+        });
     });
 
     describe('games that keep their data as plain JSON (#2941)', () => {
