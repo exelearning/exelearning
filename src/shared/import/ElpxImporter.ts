@@ -61,7 +61,7 @@ import {
 import type { ZipDecompressionLimits, ArchiveInspection, ArchiveEntryInfo } from './importPolicy';
 
 import { LegacyXmlParser } from './LegacyXmlParser';
-import { importForm } from '../../idevices/form-builder/importForm';
+import { importForm, loadTextsOfProject } from '../../idevices/form-builder/importForm';
 import { generateId } from '../ids';
 import type { LegacyParseResult, LegacyPage, LegacyBlock, LegacyIdevice, LegacyMetadata } from './LegacyXmlParser';
 import { generateOdeId } from '../export/utils/odeId';
@@ -682,6 +682,8 @@ export class ElpxImporter {
         // Phase 3: Importing structure (50-80%)
         this.reportProgress('structure', 50, 'Importing structure...');
 
+        if (clearExisting) await loadTextsOfProject(metadataValues.language);
+
         // Wrap all Yjs operations in a single transaction
         this.logger.log('[ElpxImporter] Starting Yjs transaction...');
         try {
@@ -797,6 +799,8 @@ export class ElpxImporter {
 
         // Phase 3: Importing structure (50-80%)
         this.reportProgress('structure', 50, 'Importing structure...');
+
+        if (clearExisting) await loadTextsOfProject(parsedData.meta.language);
 
         // Wrap all Yjs operations in a single transaction
         this.logger.log('[ElpxImporter] Starting Yjs transaction for legacy import...');

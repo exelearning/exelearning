@@ -15,6 +15,7 @@ describe('texts with format', () => {
         const source =
             '<p>One &amp; <b>two</b>\n three</p>\n<p>3 &lt; 5<br />&aacute;&#225;&#xE1;&nbsp;!</p><ul><li>a</li><li>b</li></ul>';
         expect(plainTextOf(html(source))).toBe('One & two three\n\n3 < 5\n&aacute;áá\u00a0!\n\na\nb');
+        expect(plainTextOf(html('<p>Is a < 5?</p><p>b > <i>c</i></p>'))).toBe('Is a < 5?\n\nb > c');
         expect(plainTextOf(html('&#99999999;'))).toBe('&#99999999;');
         expect(plainTextOf('<b> as it is </b>')).toBe('<b> as it is </b>');
     });

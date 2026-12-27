@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import * as Y from 'yjs';
 import { ElpxImporter } from '../../shared/import/ElpxImporter';
 import { installDom } from '../../shared/idevice/testing/dom';
-import { fromForm, importForm } from './importForm';
+import { fromForm, importForm, loadTextsOfProject } from './importForm';
 
 const html = (value: string) => ({ format: 'html', value });
 
@@ -175,6 +175,45 @@ describe('import of a Form as a Form builder', () => {
         restore();
         expect(importForm(original)).toBe(original);
         restore = installDom();
+    });
+
+    it('uses the texts in the language of the project, and opens it even if they cannot be loaded', async () => {
+        const host = globalThis as unknown as { eXeLearning?: unknown };
+        const before = host.eXeLearning;
+        const asked: string[] = [];
+        let fails = false;
+        host.eXeLearning = {
+            app: {
+                locale: {
+                    async loadContentTranslationsStrings(language: string) {
+                        asked.push(language);
+                        if (fails) throw new Error('offline');
+                        Object.assign(globalThis, { c_: (text: string) => `${language}: ${text}` });
+                    },
+                },
+            },
+        };
+        const { error } = console;
+        const errors: unknown[] = [];
+        console.error = (...args) => errors.push(args);
+        try {
+            const ydoc = new Y.Doc();
+            const file = Bun.file(new URL('../../../test/fixtures/old_manual_exe29_compressed.elp', import.meta.url));
+            const silent = { log() {}, warn() {}, error() {} };
+            await new ElpxImporter(ydoc, null, silent).importFromBuffer(new Uint8Array(await file.arrayBuffer()));
+            const language = ydoc.getMap('metadata').get('language') as string;
+            expect(asked).toEqual([language]);
+            expect(JSON.stringify(ydoc.getArray('navigation').toJSON())).toContain(`${language}: Check`);
+
+            await loadTextsOfProject(undefined);
+            expect(asked).toHaveLength(1);
+            fails = true;
+            await loadTextsOfProject('eu');
+            expect(errors).toHaveLength(1);
+        } finally {
+            console.error = error;
+            host.eXeLearning = before;
+        }
     });
 
     it('converts the questions of a project of eXeLearning 2.9 while importing it, and only those that fit', async () => {

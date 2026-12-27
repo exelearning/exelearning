@@ -2,7 +2,7 @@
  * On import, a Form (`form`) whose questions are all of selection becomes a Form builder. The importer has already
  * turned the Multichoice and Multiselect of eXeLearning 2.9 into that Form, so this covers them too.
  *
- * To remove it: this file, its spec and the call in `ElpxImporter.ts`.
+ * To remove it: this file, its spec and its calls in `ElpxImporter.ts`.
  */
 import { asArray, asString, isRecord } from '../../shared/idevice/data';
 import { plainTextOf, type RichText, richTextFrom } from '../../shared/idevice/richText';
@@ -72,6 +72,22 @@ export function fromForm(raw: Record<string, unknown>) {
         // The Form corrects everything at once and lets the learner start again.
         behaviour: { feedback: 'end', retry: true, shuffleQuestions: raw.questionsRandom === true },
     });
+}
+
+/**
+ * Load the texts for learners in the language of the project before it replaces the open one: the application does it
+ * when that language changes, which is after the conversion. If they cannot be loaded, the project opens all the same.
+ */
+export async function loadTextsOfProject(language: string | undefined): Promise<void> {
+    const { eXeLearning } = globalThis as unknown as {
+        eXeLearning?: { app?: { locale?: { loadContentTranslationsStrings?(language: string): Promise<void> } } };
+    };
+    if (!language) return;
+    try {
+        await eXeLearning?.app?.locale?.loadContentTranslationsStrings?.(language);
+    } catch (error) {
+        console.error(error);
+    }
 }
 
 interface ImportedComponent {

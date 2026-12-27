@@ -789,7 +789,7 @@
   var plainTextOf = (text) => typeof text === "string" ? text : decode(text.value.replace(/[ \t\r\n]+/g, " ").replace(/ ?<(?:br\b[^>]*|\/li|\/tr)> ?/gi, `
 `).replace(/ ?<\/(?:p|div|h[1-6]|blockquote|pre|ul|ol|table)> ?/gi, `
 
-`).replace(/<[^>]*>/g, "")).replace(/\n{3,}/g, `
+`).replace(/<\/?[a-z!][^>]*>/gi, "")).replace(/\n{3,}/g, `
 
 `).trim();
   var SHOWN = /<(?:img|audio|video|iframe|object|embed|svg|math|canvas|hr|table)\b/i;

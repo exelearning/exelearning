@@ -29,7 +29,8 @@ export const plainTextOf = (text: RichText): string =>
                   .replace(/[ \t\r\n]+/g, ' ')
                   .replace(/ ?<(?:br\b[^>]*|\/li|\/tr)> ?/gi, '\n')
                   .replace(/ ?<\/(?:p|div|h[1-6]|blockquote|pre|ul|ol|table)> ?/gi, '\n\n')
-                  .replace(/<[^>]*>/g, ''),
+                  // Only tags: in "a < 5" the sign is text.
+                  .replace(/<\/?[a-z!][^>]*>/gi, ''),
           )
               .replace(/\n{3,}/g, '\n\n')
               .trim();

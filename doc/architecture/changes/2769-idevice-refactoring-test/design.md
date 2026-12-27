@@ -410,8 +410,11 @@ Chosen on 2026-12-23, implemented on 2026-12-27.
   (`FormBuilderWorksheetAdapter.ts`), which reads the data with the code of the iDevice.
 - The data goes through `formBuilderForStorage` and `render`, the same as when the editor saves.
 - Limits: a project already on a server is not converted, nor an import made by the server or the CLI, where the
-  texts for learners cannot be translated. The default texts are those of the content language in use when importing,
-  until the activity is saved again.
+  texts for learners cannot be translated.
+- The texts for learners are loaded in the language of the project before converting (`loadTextsOfProject`): the
+  application loads them when the language changes, which is too late.
+- A question without a right option marked is converted as it is. It should be an error of every import, also for
+  `form`: to be done later.
 
 ### D12. First version: what is left out
 
