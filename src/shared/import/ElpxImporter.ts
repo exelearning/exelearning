@@ -49,6 +49,7 @@ import {
 import { PASS_SCORE_DEFAULT, normalizePassScore } from '../export/metadata-properties';
 import { stripLegacyExeTextWrapper } from './legacyExeTextWrapper';
 import { isLegacyGenericTextTemplate } from './legacyGenericTextTemplate';
+import { repairJsonProperties } from './repairJsonProperties';
 import { addUnresolvedAssetRefs, type UnresolvedAssetRef } from './unresolvedAssetRefs';
 import {
     DEFAULT_ZIP_LIMITS,
@@ -141,6 +142,8 @@ export class ElpxImporter {
     private unresolvedAssets: UnresolvedAssetRef[] = [];
     /** Activities whose persisted jsonProperties could not be parsed (#2190). */
     private malformedProperties: MalformedPropertiesRef[] = [];
+    /** Activities whose damaged jsonProperties were repaired on import (#2611). */
+    private repairedProperties: MalformedPropertiesRef[] = [];
 
     /**
      * Create a new ElpxImporter
@@ -442,7 +445,10 @@ export class ElpxImporter {
         }
 
         // Extract and import structure (modern format)
-        const stats = await this.importStructure(xmlDoc, workingZip, { clearExisting, parentId });
+        const stats = await this.importStructure(xmlDoc as unknown as Document, workingZip, {
+            clearExisting,
+            parentId,
+        });
 
         // Note: detailed stats already logged in importStructure
         return stats;
@@ -538,7 +544,10 @@ export class ElpxImporter {
         }
 
         // Extract and import structure (modern format)
-        const stats = await this.importStructure(xmlDoc, zipContents, { clearExisting, parentId });
+        const stats = await this.importStructure(xmlDoc as unknown as Document, zipContents, {
+            clearExisting,
+            parentId,
+        });
 
         // Note: detailed stats already logged in importStructure
         return stats;
@@ -569,6 +578,7 @@ export class ElpxImporter {
         const stats: ElpxImportResult = { pages: 0, blocks: 0, components: 0, assets: 0 };
         this.unresolvedAssets = [];
         this.malformedProperties = [];
+        this.repairedProperties = [];
 
         // Phase 2: Extracting assets (10-50%)
         this.reportProgress('assets', 10, 'Extracting assets...');
@@ -751,6 +761,7 @@ export class ElpxImporter {
         stats.zipContents = zip;
         stats.missingAssets = this.unresolvedAssets;
         stats.malformedProperties = this.malformedProperties;
+        stats.repairedProperties = this.repairedProperties;
 
         const { zipContents: _zip, ...statsWithoutZip } = stats;
         this.logger.log('[ElpxImporter] Import complete:', statsWithoutZip);
@@ -769,6 +780,7 @@ export class ElpxImporter {
         const stats: ElpxImportResult = { pages: 0, blocks: 0, components: 0, assets: 0 };
         this.unresolvedAssets = [];
         this.malformedProperties = [];
+        this.repairedProperties = [];
 
         // Phase 2: Extracting assets (10-50%)
         this.reportProgress('assets', 10, 'Extracting assets...');
@@ -864,6 +876,7 @@ export class ElpxImporter {
         stats.zipContents = zip;
         stats.missingAssets = this.unresolvedAssets;
         stats.malformedProperties = this.malformedProperties;
+        stats.repairedProperties = this.repairedProperties;
 
         const { zipContents: _zipLegacy, ...legacyStatsWithoutZip } = stats;
         this.logger.log('[ElpxImporter] Legacy import complete:', legacyStatsWithoutZip);
@@ -1115,10 +1128,10 @@ export class ElpxImporter {
     }
 
     private extractScrambledListProperties(htmlView: string): Record<string, unknown> | null {
-        if (!htmlView || !htmlView.includes('exe-sortableList')) return null;
+        if (!htmlView?.includes('exe-sortableList')) return null;
 
         const doc = new DOMParser().parseFromString(`<div>${htmlView}</div>`, 'text/html');
-        const activity = this.getFirstElementByClass(doc, 'exe-sortableList');
+        const activity = this.getFirstElementByClass(doc as unknown as Document, 'exe-sortableList');
         if (!activity) return null;
 
         const optionsList =
@@ -1191,7 +1204,11 @@ export class ElpxImporter {
 
         const serializer = new XMLSerializer();
         const html = Array.from(element.childNodes || [])
-            .map(child => serializer.serializeToString(child))
+            .map(child => {
+                // Runtime type is @xmldom/xmldom's Node; DOM lib types don't model it.
+                const xmlNode = child as unknown as import('@xmldom/xmldom').Node;
+                return serializer.serializeToString(xmlNode);
+            })
             .join('');
         return this.stripXhtmlNamespaceAttributes(html).trim();
     }
@@ -1568,6 +1585,22 @@ export class ElpxImporter {
                         break;
                     } catch {
                         // Try next candidate.
+                    }
+                }
+
+                if (!parsed) {
+                    // Packages edited outside eXe (AI generators, scripts) often
+                    // splice HTML into the JSON without escaping it (#2611). Try
+                    // the conservative repair; it only counts when it parses.
+                    for (const candidate of parseCandidates) {
+                        const repaired = repairJsonProperties(candidate);
+                        if (repaired) {
+                            this.logger.warn(`[ElpxImporter] Repaired invalid JSON for ${componentId}`);
+                            props = repaired;
+                            parsed = true;
+                            this.repairedProperties.push({ componentId, ideviceType });
+                            break;
+                        }
                     }
                 }
 

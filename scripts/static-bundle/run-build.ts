@@ -67,8 +67,8 @@ export async function buildStaticBundle() {
                 const code = (err as NodeJS.ErrnoException).code;
                 if (code !== 'EBUSY' && code !== 'EPERM' && code !== 'ENOTEMPTY') throw err;
                 // Wait and retry: another process (Explorer, AV) may be scanning the dir
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                (globalThis as any).Bun?.sleepSync(attempt * 200);
+                const bunGlobal = (globalThis as { Bun?: { sleepSync(ms: number): void } }).Bun;
+                bunGlobal?.sleepSync(attempt * 200);
             }
         }
         if (lastError) throw lastError;
@@ -118,7 +118,9 @@ export async function buildStaticBundle() {
     // 3. Generate PWA files
     console.log('\n3. Generating PWA files...');
     fs.writeFileSync(path.join(outputDir, 'manifest.json'), generatePwaManifest());
-    fs.writeFileSync(path.join(outputDir, 'service-worker.js'), generateServiceWorker());
+    // Rebuilding the same revision with different editor assets must retire the previous cache.
+    const withTemml = fs.existsSync(path.join(projectRoot, 'public/app/common/edicuatex/js/temml'));
+    fs.writeFileSync(path.join(outputDir, 'service-worker.js'), generateServiceWorker(withTemml));
     console.log('  Created manifest.json');
     console.log('  Created service-worker.js');
 

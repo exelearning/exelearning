@@ -49,6 +49,10 @@ export default class Locale {
     async setLocaleLang(lang) {
         this.lang = lang;
         document.querySelector('body').setAttribute('lang', lang);
+        // Browsers read the page language from <html lang>. If it does not
+        // match the UI language they offer to translate a UI that is already
+        // localized (#2857).
+        document.documentElement.setAttribute('lang', lang);
     }
 
     /**

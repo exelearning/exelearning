@@ -122,3 +122,30 @@ export function sanitizeFileExtension(filename: unknown): string {
     const ext = nodePath.extname(filename).toLowerCase();
     return /^\.[a-z0-9]{1,12}$/.test(ext) ? ext : '';
 }
+
+/**
+ * Normalizes a user-supplied virtual folder path (the `folder_path` of an asset)
+ * into a relative POSIX path such as `images/icons`, or '' for the root.
+ *
+ * Both `/` and `\` separate segments. Each segment is trimmed, characters outside
+ * `[A-Za-z0-9_.-]` become `_`, and leading/trailing dots are stripped, so `.` and
+ * `..` cannot survive as traversal tokens. Empty segments are dropped, which means
+ * the result never starts or ends with `/` and never contains `//`. Traversal
+ * segments are removed rather than resolved: `images/../etc` becomes `images/etc`.
+ * The folder path is display metadata only; it never takes part in storage paths.
+ */
+export function sanitizeFolderPath(folderPath: unknown): string {
+    if (typeof folderPath !== 'string') {
+        return '';
+    }
+    return folderPath
+        .split(/[/\\]/)
+        .map(segment =>
+            segment
+                .trim()
+                .replace(/[^a-zA-Z0-9\-_.]/g, '_')
+                .replace(/^\.+|\.+$/g, ''),
+        )
+        .filter(segment => segment !== '')
+        .join('/');
+}

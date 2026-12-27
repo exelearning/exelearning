@@ -10,7 +10,7 @@
  *
  *     FILES_DIR/assets/<shard>/<projectUuid>/...  + FILES_DIR-relative storage_path
  */
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'bun:test';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, spyOn } from 'bun:test';
 import * as fs from 'fs-extra';
 import * as path from 'path';
 import * as os from 'os';
@@ -20,7 +20,13 @@ import { now } from '../db/types';
 import { createTestDb, cleanTestDb, destroyTestDb, seedTestUser, seedTestProject } from '../../test/helpers/test-db';
 import * as assetQueries from '../db/queries/assets';
 import { getAssetShard, tryResolveAssetStoragePath } from '../utils/asset-paths';
-import { migrateAssetStorage, type AssetStorageMigrationSummary } from './asset-storage-migration';
+import {
+    filesAreIdentical,
+    migrateAssetStorage,
+    moveFile,
+    rewriteRow,
+    type AssetStorageMigrationSummary,
+} from './asset-storage-migration';
 
 describe('asset-storage-migration', () => {
     let db: Kysely<Database>;
@@ -819,5 +825,433 @@ describe('asset-storage-migration', () => {
         expect(summary.scannedRows).toBe(0);
         expect(summary.movedFiles).toBe(0);
         expect(await fs.pathExists(path.join(filesDir, 'assets'))).toBe(false);
+    });
+
+    // =========================================================================
+    // Filesystem failures, partial state and the exported helpers
+    // =========================================================================
+
+    describe('filesystem failures and partial state', () => {
+        afterEach(async () => {
+            await fs.remove(filesDir);
+        });
+
+        function errnoError(code: string, message = code): NodeJS.ErrnoException {
+            return Object.assign(new Error(message), { code });
+        }
+
+        /** fs-extra with selected functions replaced; everything else is real. */
+        function fakeFs(overrides: Record<string, unknown>): typeof fs {
+            return { ...fs, ...overrides } as typeof fs;
+        }
+
+        function legacyPath(uuid: string, ...relSegments: string[]): string {
+            return path.join(filesDir, 'assets', uuid, ...relSegments);
+        }
+
+        it('counts a non-EXDEV rename failure as an error, leaves the row legacy and converges on the next run', async () => {
+            const projectId = await seedProject();
+            const asset = await seedLegacyAsset(projectId, PROJECT_UUID, ['locked.png'], 'locked bytes');
+            const legacyStored = (await assetQueries.findAssetById(db, asset.id))!.storage_path;
+
+            const failing = await runMigration({
+                fs: fakeFs({
+                    rename: async () => {
+                        throw errnoError('EACCES', 'EACCES: permission denied');
+                    },
+                }),
+            });
+
+            expect(failing.scannedRows).toBe(1);
+            expect(failing.errors).toBe(1);
+            expect(failing.movedFiles).toBe(0);
+            expect(failing.rewrittenRows).toBe(0);
+            expect(warnMessages.join('\n')).toContain(`Failed to migrate asset ${asset.id}`);
+            expect(warnMessages.join('\n')).toContain('EACCES');
+            expect(logMessages.join('\n')).toContain('1 error(s)');
+            expect(await fs.pathExists(legacyPath(PROJECT_UUID, 'locked.png'))).toBe(true);
+            expect(await fs.pathExists(shardedPath(PROJECT_UUID, 'locked.png'))).toBe(false);
+            expect((await assetQueries.findAssetById(db, asset.id))!.storage_path).toBe(legacyStored);
+
+            // The next startup (healthy filesystem) completes the migration.
+            const retry = await runMigration();
+
+            expect(retry.errors).toBe(0);
+            expect(retry.movedFiles).toBe(1);
+            expect((await fs.readFile(shardedPath(PROJECT_UUID, 'locked.png'))).toString()).toBe('locked bytes');
+            expect((await assetQueries.findAssetById(db, asset.id))!.storage_path).toBe(
+                `assets/${SHARD}/${PROJECT_UUID}/locked.png`,
+            );
+        });
+
+        it('reconciles both copies left by an EXDEV move whose final source removal failed', async () => {
+            const projectId = await seedProject();
+            const asset = await seedLegacyAsset(projectId, PROJECT_UUID, ['xdev-half.png'], 'half bytes');
+            const legacyFile = legacyPath(PROJECT_UUID, 'xdev-half.png');
+
+            const interrupted = await runMigration({
+                fs: fakeFs({
+                    rename: async (src: string, dest: string) => {
+                        if (src === legacyFile) {
+                            throw errnoError('EXDEV');
+                        }
+                        return fs.rename(src, dest);
+                    },
+                    remove: async (target: string) => {
+                        if (target === legacyFile) {
+                            throw errnoError('EBUSY', 'EBUSY: resource busy');
+                        }
+                        return fs.remove(target);
+                    },
+                }),
+            });
+
+            // The copy landed, the source could not be dropped: both exist and
+            // the row was not rewritten.
+            expect(interrupted.errors).toBe(1);
+            expect(await fs.pathExists(legacyFile)).toBe(true);
+            expect((await fs.readFile(shardedPath(PROJECT_UUID, 'xdev-half.png'))).toString()).toBe('half bytes');
+            expect((await assetQueries.findAssetById(db, asset.id))!.storage_path).toBe(legacyFile);
+            const leftovers = await fs.readdir(path.dirname(shardedPath(PROJECT_UUID, 'xdev-half.png')));
+            expect(leftovers.filter(name => name.includes('.migrate-tmp-'))).toEqual([]);
+
+            const retry = await runMigration();
+
+            expect(retry.errors).toBe(0);
+            expect(retry.alreadyMigrated).toBe(1);
+            expect(retry.conflicts).toBe(0);
+            expect(await fs.pathExists(legacyFile)).toBe(false);
+            expect((await assetQueries.findAssetById(db, asset.id))!.storage_path).toBe(
+                `assets/${SHARD}/${PROJECT_UUID}/xdev-half.png`,
+            );
+        });
+
+        it('reports a row whose project uuid cannot form a safe storage path as an error and leaves it untouched', async () => {
+            const badUuid = 'bad\\uuid';
+            const projectId = await seedProject(badUuid);
+            const stored = `/old/files/assets/${PROJECT_UUID}/odd.png`;
+            await fs.ensureDir(path.join(filesDir, 'assets'));
+            const asset = await assetQueries.createAsset(db, {
+                project_id: projectId,
+                filename: 'odd.png',
+                storage_path: stored,
+                mime_type: 'image/png',
+                file_size: '0',
+                client_id: 'odd',
+                folder_path: '',
+            });
+
+            const summary = await runMigration();
+
+            expect(summary.errors).toBe(1);
+            expect(summary.rewrittenRows).toBe(0);
+            expect(warnMessages.join('\n')).toContain(`Failed to migrate asset ${asset.id}`);
+            expect((await assetQueries.findAssetById(db, asset.id))!.storage_path).toBe(stored);
+        });
+
+        it('counts an unreadable assets root as an error without touching anything', async () => {
+            await seedProject();
+            await writeLegacyFile(PROJECT_UUID, ['orphan.css'], 'orphan');
+            const assetsRoot = path.join(filesDir, 'assets');
+
+            const summary = await runMigration({
+                fs: fakeFs({
+                    readdir: async (dir: string, options?: unknown) => {
+                        if (dir === assetsRoot) {
+                            throw errnoError('EACCES', 'EACCES: permission denied');
+                        }
+                        return fs.readdir(dir, options as { withFileTypes: true });
+                    },
+                }),
+            });
+
+            expect(summary.errors).toBe(1);
+            expect(summary.orphanedFilesMoved).toBe(0);
+            expect(warnMessages.join('\n')).toContain(`Could not read assets root ${assetsRoot}`);
+            expect(await fs.pathExists(legacyPath(PROJECT_UUID, 'orphan.css'))).toBe(true);
+            expect(logMessages.join('\n')).toContain('Migration summary');
+        });
+
+        it('leaves an unreadable two-digit directory alone instead of sweeping it', async () => {
+            const projectId = await seedProject();
+            await db.updateTable('projects').set({ id: 42 }).where('id', '=', projectId).execute();
+            const numericDir = path.join(filesDir, 'assets', '42');
+            await fs.ensureDir(numericDir);
+            await fs.writeFile(path.join(numericDir, 'kept.png'), 'kept');
+
+            const summary = await runMigration({
+                fs: fakeFs({
+                    readdir: async (dir: string, options?: unknown) => {
+                        if (dir === numericDir) {
+                            throw errnoError('EACCES', 'EACCES: permission denied');
+                        }
+                        return fs.readdir(dir, options as { withFileTypes: true });
+                    },
+                }),
+            });
+
+            expect(summary.orphanedFilesMoved).toBe(0);
+            expect(summary.errors).toBe(0);
+            expect(summary.skippedEntries).toBe(0);
+            expect(await fs.pathExists(path.join(numericDir, 'kept.png'))).toBe(true);
+            expect(await fs.pathExists(shardedPath(PROJECT_UUID, 'kept.png'))).toBe(false);
+        });
+
+        it('counts a legacy directory that cannot be listed as an error and keeps it', async () => {
+            await seedProject();
+            await writeLegacyFile(PROJECT_UUID, ['orphan.js'], 'orphan');
+            const legacyDir = path.join(filesDir, 'assets', PROJECT_UUID);
+
+            const summary = await runMigration({
+                fs: fakeFs({
+                    readdir: async (dir: string, options?: unknown) => {
+                        if (dir === legacyDir) {
+                            throw errnoError('EIO', 'EIO: i/o error');
+                        }
+                        return fs.readdir(dir, options as { withFileTypes: true });
+                    },
+                }),
+            });
+
+            expect(summary.errors).toBe(1);
+            expect(warnMessages.join('\n')).toContain(`Failed to sweep legacy directory ${PROJECT_UUID}`);
+            expect(await fs.pathExists(path.join(legacyDir, 'orphan.js'))).toBe(true);
+        });
+
+        it('counts a failed orphan move as an error, keeps the legacy directory and finishes on the next run', async () => {
+            await seedProject();
+            const orphan = await writeLegacyFile(PROJECT_UUID, ['stuck.svg'], 'stuck');
+            await writeLegacyFile(PROJECT_UUID, ['fine.svg'], 'fine');
+
+            const failing = await runMigration({
+                fs: fakeFs({
+                    rename: async (src: string, dest: string) => {
+                        if (src === orphan) {
+                            throw errnoError('EPERM', 'EPERM: operation not permitted');
+                        }
+                        return fs.rename(src, dest);
+                    },
+                }),
+            });
+
+            expect(failing.errors).toBe(1);
+            expect(failing.orphanedFilesMoved).toBe(1);
+            expect(warnMessages.join('\n')).toContain(`Failed to sweep 'stuck.svg' in ${PROJECT_UUID}`);
+            expect(await fs.pathExists(orphan)).toBe(true);
+            expect(await fs.pathExists(shardedPath(PROJECT_UUID, 'fine.svg'))).toBe(true);
+
+            const retry = await runMigration();
+
+            expect(retry.errors).toBe(0);
+            expect(retry.orphanedFilesMoved).toBe(1);
+            expect((await fs.readFile(shardedPath(PROJECT_UUID, 'stuck.svg'))).toString()).toBe('stuck');
+            expect(await fs.pathExists(path.join(filesDir, 'assets', PROJECT_UUID))).toBe(false);
+        });
+
+        it('drops a swept orphan whose identical copy already exists at the destination', async () => {
+            await seedProject();
+            const orphan = await writeLegacyFile(PROJECT_UUID, ['dup.txt'], 'same bytes');
+            await fs.ensureDir(path.dirname(shardedPath(PROJECT_UUID, 'dup.txt')));
+            await fs.writeFile(shardedPath(PROJECT_UUID, 'dup.txt'), 'same bytes');
+
+            const summary = await runMigration();
+
+            expect(summary.orphanedFilesMoved).toBe(0);
+            expect(summary.conflicts).toBe(0);
+            expect(await fs.pathExists(orphan)).toBe(false);
+            expect(await fs.pathExists(path.join(filesDir, 'assets', PROJECT_UUID))).toBe(false);
+            expect((await fs.readFile(shardedPath(PROJECT_UUID, 'dup.txt'))).toString()).toBe('same bytes');
+        });
+
+        it('keeps nested legacy subdirectories that still hold an unresolved sweep conflict', async () => {
+            await seedProject();
+            const conflicting = await writeLegacyFile(PROJECT_UUID, ['client-a', 'page.html'], 'old page');
+            await writeLegacyFile(PROJECT_UUID, ['client-b', 'moved.html'], 'moved');
+            await fs.ensureDir(path.dirname(shardedPath(PROJECT_UUID, 'client-a', 'page.html')));
+            await fs.writeFile(shardedPath(PROJECT_UUID, 'client-a', 'page.html'), 'new page');
+
+            const summary = await runMigration();
+
+            expect(summary.conflicts).toBe(1);
+            expect(summary.orphanedFilesMoved).toBe(1);
+            // The conflicting file and its directory chain stay; the emptied
+            // sibling directory is pruned.
+            expect((await fs.readFile(conflicting)).toString()).toBe('old page');
+            expect(await fs.pathExists(legacyPath(PROJECT_UUID, 'client-b'))).toBe(false);
+            expect((await fs.readFile(shardedPath(PROJECT_UUID, 'client-a', 'page.html'))).toString()).toBe('new page');
+
+            // A second run re-reports the conflict and changes nothing else.
+            const second = await runMigration();
+            expect(second.conflicts).toBe(1);
+            expect(second.orphanedFilesMoved).toBe(0);
+            expect(await fs.pathExists(conflicting)).toBe(true);
+        });
+
+        it('ignores rows with an empty storage_path when deciding which legacy files are referenced', async () => {
+            const projectId = await seedProject();
+            await writeLegacyFile(PROJECT_UUID, ['swept.png'], 'swept');
+            const empty = await assetQueries.createAsset(db, {
+                project_id: projectId,
+                filename: 'empty.png',
+                storage_path: '',
+                mime_type: 'image/png',
+                file_size: '0',
+                client_id: 'empty',
+                folder_path: '',
+            });
+
+            const summary = await runMigration();
+
+            expect(summary.skippedRows).toBe(1);
+            expect(summary.orphanedFilesMoved).toBe(1);
+            expect(await fs.pathExists(shardedPath(PROJECT_UUID, 'swept.png'))).toBe(true);
+            expect((await assetQueries.findAssetById(db, empty.id))!.storage_path).toBe('');
+        });
+
+        it('logs and warns through the console when no log/warn sinks are injected', async () => {
+            await seedProject();
+            await fs.ensureDir(path.join(filesDir, 'assets'));
+            await fs.writeFile(path.join(filesDir, 'assets', 'stray.txt'), 'stray');
+            const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+            const warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+            try {
+                const summary = await migrateAssetStorage({ db, getFilesDir: () => filesDir });
+
+                expect(summary.skippedEntries).toBe(1);
+                expect(warnSpy).toHaveBeenCalledWith(
+                    '[AssetStorage] Leaving unexpected file in assets root: stray.txt',
+                );
+                expect(logSpy.mock.calls.map(call => String(call[0])).join('\n')).toContain('Migration summary');
+            } finally {
+                logSpy.mockRestore();
+                warnSpy.mockRestore();
+            }
+        });
+
+        describe('moveFile', () => {
+            it('rethrows non-EXDEV rename errors without copying', async () => {
+                const src = path.join(filesDir, 'src.txt');
+                await fs.writeFile(src, 'data');
+                let copied = false;
+
+                await expect(
+                    moveFile(
+                        fakeFs({
+                            rename: async () => {
+                                throw errnoError('ENOENT', 'ENOENT: no such file');
+                            },
+                            copy: async () => {
+                                copied = true;
+                            },
+                        }),
+                        src,
+                        path.join(filesDir, 'dest.txt'),
+                    ),
+                ).rejects.toThrow('ENOENT');
+                expect(copied).toBe(false);
+                expect(await fs.pathExists(src)).toBe(true);
+            });
+
+            it('aborts an EXDEV copy whose size does not match and removes the temp file', async () => {
+                const src = path.join(filesDir, 'big.bin');
+                const dest = path.join(filesDir, 'out', 'big.bin');
+                await fs.writeFile(src, 'twelve bytes');
+                await fs.ensureDir(path.dirname(dest));
+
+                const promise = moveFile(
+                    fakeFs({
+                        rename: async (from: string, to: string) => {
+                            if (from === src) {
+                                throw errnoError('EXDEV');
+                            }
+                            return fs.rename(from, to);
+                        },
+                        stat: async (target: string) => {
+                            const real = await fs.stat(target);
+                            return target.includes('.migrate-tmp-') ? { ...real, size: real.size - 1 } : real;
+                        },
+                    }),
+                    src,
+                    dest,
+                );
+
+                await expect(promise).rejects.toThrow(`copy size mismatch moving ${src}`);
+                expect(await fs.readdir(path.dirname(dest))).toEqual([]);
+                expect((await fs.readFile(src)).toString()).toBe('twelve bytes');
+            });
+
+            it('propagates the copy error even when removing the temp file also fails', async () => {
+                const src = path.join(filesDir, 'a.txt');
+                await fs.writeFile(src, 'a');
+                const removed: string[] = [];
+
+                await expect(
+                    moveFile(
+                        fakeFs({
+                            rename: async () => {
+                                throw errnoError('EXDEV');
+                            },
+                            copy: async () => {
+                                throw errnoError('ENOSPC', 'ENOSPC: no space left on device');
+                            },
+                            remove: async (target: string) => {
+                                removed.push(target);
+                                throw errnoError('EBUSY');
+                            },
+                        }),
+                        src,
+                        path.join(filesDir, 'b.txt'),
+                    ),
+                ).rejects.toThrow('ENOSPC');
+                expect(removed).toHaveLength(1);
+                expect(removed[0]).toContain(`${path.join(filesDir, 'b.txt')}.migrate-tmp-${process.pid}-`);
+                expect(await fs.pathExists(src)).toBe(true);
+            });
+        });
+
+        describe('filesAreIdentical', () => {
+            it('returns false for same-size files with different content and true for equal content', async () => {
+                const a = path.join(filesDir, 'a.txt');
+                const b = path.join(filesDir, 'b.txt');
+                const c = path.join(filesDir, 'c.txt');
+                await fs.writeFile(a, 'abcd');
+                await fs.writeFile(b, 'abce');
+                await fs.writeFile(c, 'abcd');
+
+                expect(await filesAreIdentical(fs, a, b)).toBe(false);
+                expect(await filesAreIdentical(fs, a, c)).toBe(true);
+            });
+
+            it('rejects when a file cannot be streamed', async () => {
+                const a = path.join(filesDir, 'a.txt');
+                const b = path.join(filesDir, 'b.txt');
+                await fs.writeFile(a, 'same');
+                await fs.writeFile(b, 'same');
+
+                const brokenStreams = fakeFs({
+                    createReadStream: (target: string) => fs.createReadStream(target === b ? `${b}.missing` : target),
+                });
+
+                await expect(filesAreIdentical(brokenStreams, a, b)).rejects.toThrow('ENOENT');
+            });
+        });
+
+        describe('rewriteRow', () => {
+            it('only updates when the stored value still matches (optimistic concurrency guard)', async () => {
+                const projectId = await seedProject();
+                const asset = await seedLegacyAsset(projectId, PROJECT_UUID, ['guard.png'], 'g');
+                const legacyStored = (await assetQueries.findAssetById(db, asset.id))!.storage_path;
+                const target = `assets/${SHARD}/${PROJECT_UUID}/guard.png`;
+
+                expect(await rewriteRow(db, asset.id, 'stale-value', target)).toBe(false);
+                expect((await assetQueries.findAssetById(db, asset.id))!.storage_path).toBe(legacyStored);
+
+                expect(await rewriteRow(db, asset.id, legacyStored, target)).toBe(true);
+                expect((await assetQueries.findAssetById(db, asset.id))!.storage_path).toBe(target);
+
+                // A concurrent instance that read the old value loses the race.
+                expect(await rewriteRow(db, asset.id, legacyStored, target)).toBe(false);
+            });
+        });
     });
 });

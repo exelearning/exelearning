@@ -54,9 +54,35 @@ describe('vendor-edicuatex', () => {
             expect(plan.some((relativePath) => relativePath.startsWith('scripts/'))).toBe(false);
         });
 
-        it('points every planned file at a file that exists in the package', () => {
-            for (const entry of buildVendorPlan(packageRoot)) {
-                expect(fs.existsSync(entry.sourcePath)).toBe(true);
+        it('preserves all unmodified runtime files and removes stale assets across rebuilds', () => {
+            const target = temporaryRoot();
+            const optional = fs.readdirSync(path.join(packageRoot, 'js/temml')).sort();
+            expect(optional).toEqual(expect.arrayContaining([
+                'Apache-2.0.txt', 'OFL-1.1.txt', 'GUST-FONT-LICENSE.txt', 'NOTICE.txt', 'LICENSE',
+                'latinmodernmath.woff2', 'EdiCuaTeXScript.woff2', 'Temml-Latin-Modern.css', 'temml.min.js', 'mhchem.min.js',
+            ]));
+            for (const flag of ['false', 'true', 'invalid', 'true']) {
+                const plan = buildVendorPlan(packageRoot, flag);
+                const enabled = flag === 'true';
+                writeVendoredTree(plan, target);
+                expect(detectDrift(buildVendorPlan(packageRoot, flag), target)).toEqual({ missing: [], extra: [], changed: [] });
+                const tree = path.join(target, 'js/temml');
+                expect(fs.existsSync(tree)).toBe(enabled);
+                if (enabled) expect(fs.readdirSync(tree).sort()).toEqual(optional);
+                for (const { relativePath, content } of plan) {
+                    if (relativePath === 'engines.js') {
+                        expect(content.toString()).toBe(`window.exeEdicuatexEngines = ${enabled ? '["mathjax","temml"]' : '["mathjax"]'};\n`);
+                        continue;
+                    }
+                    const source = fs.readFileSync(path.join(packageRoot, relativePath));
+                    if (['index.html', 'menus/editor.html'].includes(relativePath) && !enabled) {
+                        expect(content.toString()).toContain('math-renderer.js" data-mathjax-only>');
+                        expect(content.toString().replace(' data-mathjax-only', '')).toBe(source.toString());
+                    } else expect(content.equals(source)).toBe(true);
+                }
+                const drift = detectDrift(buildVendorPlan(packageRoot, enabled ? 'false' : 'true'), target);
+                expect(drift.changed).toEqual(['engines.js', 'index.html', 'menus/editor.html']);
+                expect(enabled ? drift.extra : drift.missing).toContain('js/temml/temml.min.js');
             }
         });
     });
@@ -109,6 +135,8 @@ describe('vendor-edicuatex', () => {
                 fs.mkdirSync(path.join(installed, directory), { recursive: true });
                 fs.writeFileSync(path.join(installed, directory, file), `${directory}/${file} contents\n`);
             }
+            fs.writeFileSync(path.join(installed, 'index.html'), '<script defer src="js/math-renderer.js"></script>');
+            fs.writeFileSync(path.join(installed, 'menus/editor.html'), '<script src="../js/math-renderer.js"></script>');
             return root;
         }
 
@@ -117,6 +145,12 @@ describe('vendor-edicuatex', () => {
             const output: string[] = [];
             return { io: { log: (m) => output.push(m), error: (m) => output.push(m) }, output };
         }
+
+        it('rejects upstream entry point changes before writing a partial tree', () => {
+            const { packageRoot } = resolvePaths(repoWithPackage());
+            fs.writeFileSync(path.join(packageRoot, 'menus/editor.html'), '<html></html>');
+            expect(() => buildVendorPlan(packageRoot)).toThrow('math-renderer.js script in menus/editor.html');
+        });
 
         it('stops with an actionable error when the package is not installed', () => {
             const root = temporaryRoot();

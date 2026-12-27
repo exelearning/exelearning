@@ -3,17 +3,19 @@
  * Protected endpoints for system administration
  * Requires ROLE_ADMIN for all routes
  */
-import { Elysia, t } from 'elysia';
+import { Elysia, t, type Static } from 'elysia';
 import { isProductionEnv } from '../utils/env';
 import { jwt } from '@elysiajs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { db as defaultDb } from '../db/client';
 import { buildContentDisposition } from '../shared/http/headers';
 import { invalidateMaintenanceCache } from '../services/maintenance';
+import { parseNumber } from '../services/app-settings';
 import type { Kysely } from 'kysely';
 import type { Database, User } from '../db/types';
 import { parseRoles } from '../db/types';
-import { getJwtSecret, passwordFingerprint, type JwtPayload } from './auth';
+import { getJwtSecret, passwordFingerprint } from './auth';
+import { toAuthenticatedIdentity, type AuthenticatedIdentity, type JwtPayload } from '../auth/types';
 import {
     findUserById as findUserByIdDefault,
     findUsersByIds as findUsersByIdsDefault,
@@ -67,6 +69,13 @@ import {
     ServerYjsDocumentWrapper,
 } from '../shared/export';
 import { reconstructDocument } from '../websocket/yjs-persistence';
+import {
+    CLEANUP_LIMITS,
+    CLEANUP_SETTING_KEYS,
+    applyPersistedConfig as applyPersistedCleanupConfigDefault,
+    previewPersistedCleanup as previewPersistedCleanupDefault,
+} from '../services/cleanup-scheduler';
+import { castRequestBody } from './types/request-payloads';
 
 type AppSettingsTable = {
     key: string;
@@ -121,6 +130,12 @@ export interface AdminDependencies {
     queries: AdminQueries;
     fileHelper?: FileHelper;
     getConnectedClientsDetail?: typeof getConnectedClientsDetail;
+    /** Project cleanup scheduler, injected so the admin API can be tested. */
+    cleanup?: {
+        applyPersistedConfig: typeof applyPersistedCleanupConfigDefault;
+        previewPersistedCleanup: typeof previewPersistedCleanupDefault;
+    };
+    reconstructDocument?: typeof reconstructDocument;
 }
 
 // ============================================================================
@@ -158,6 +173,10 @@ const defaultDependencies: AdminDependencies = {
     },
     fileHelper: createFileHelper(),
     getConnectedClientsDetail: getConnectedClientsDetail,
+    cleanup: {
+        applyPersistedConfig: applyPersistedCleanupConfigDefault,
+        previewPersistedCleanup: previewPersistedCleanupDefault,
+    },
 };
 
 // ============================================================================
@@ -353,6 +372,51 @@ export function buildAdminTranslations(locale: string): Record<string, string> {
             {},
             locale,
         ),
+        // Settings — project cleanup
+        cleanup: trans('Project Cleanup', {}, locale),
+        cleanup_settings: trans('Automatic project cleanup', {}, locale),
+        cleanup_enabled_desc: trans(
+            'Periodically deletes drafts that were never saved and projects owned by guest users.',
+            {},
+            locale,
+        ),
+        cleanup_warning: trans(
+            'Only two kinds of private projects without collaborators are deleted: drafts that were never saved and projects owned by guest users. Projects saved by registered users are never deleted. Deletion is permanent: their version history and files are removed and cannot be recovered.',
+            {},
+            locale,
+        ),
+        cleanup_runs_immediately: trans(
+            'A first cleanup runs as soon as you enable this, and then once per interval.',
+            {},
+            locale,
+        ),
+        cleanup_interval_desc: trans('Hours between cleanup runs.', {}, locale),
+        cleanup_unsaved_desc: trans(
+            'Delete never-saved drafts this many hours after they were created, even if they are still being edited.',
+            {},
+            locale,
+        ),
+        cleanup_guest_desc: trans(
+            'Delete projects owned by guest users after this many days without changes.',
+            {},
+            locale,
+        ),
+        cleanup_preview_title: trans('Projects eligible right now', {}, locale),
+        cleanup_preview_help: trans(
+            'Informational count with the retention values in the form, saved or not. It is not a deletion and the number can change before the next run.',
+            {},
+            locale,
+        ),
+        cleanup_confirm_enable: trans(
+            'Enabling the cleanup permanently deletes {count} projects right now, and more once per interval. Continue?',
+            {},
+            locale,
+        ),
+        cleanup_preview_refresh: trans('Refresh count', {}, locale),
+        cleanup_preview_unsaved: trans('Never-saved drafts', {}, locale),
+        cleanup_preview_guest: trans('Guest projects', {}, locale),
+        cleanup_preview_total: trans('Total', {}, locale),
+        cleanup_preview_error: trans('Could not read the count', {}, locale),
         // Settings — storage & quotas
         storage_and_quotas: trans('Storage and quotas', {}, locale),
         quota_mb: trans('Quota (MB)', {}, locale),
@@ -418,7 +482,7 @@ export function buildAdminTranslations(locale: string): Record<string, string> {
  */
 function parseAndValidateId(
     paramsId: string,
-    set: { status: number },
+    set: { status?: number | string },
 ): { id: number } | { error: string; message: string } {
     const id = parseInt(paramsId, 10);
     if (isNaN(id)) {
@@ -571,7 +635,7 @@ export const ALLOWED_ASSET_MIME_TYPES = new Set([
  * whether to offer "Reset password". The password hash itself is never exposed,
  * and the reset endpoint re-checks eligibility regardless of this field.
  */
-function sanitizeUser(user: User): Omit<User, 'password'> & { roles: string[]; can_reset_password: boolean } {
+function sanitizeUser(user: User): Omit<User, 'password' | 'roles'> & { roles: string[]; can_reset_password: boolean } {
     const { password: _password, ...rest } = user;
     return {
         ...rest,
@@ -628,6 +692,15 @@ const updateSettingsSchema = t.Object({
     ),
 });
 
+type UpdateSettingsInput = Static<typeof updateSettingsSchema>;
+type StartImpersonationInput = Static<typeof startImpersonationSchema>;
+type CreateUserInput = Static<typeof createUserSchema>;
+type UpdateRolesInput = Static<typeof updateRolesSchema>;
+type UpdateStatusInput = Static<typeof updateStatusSchema>;
+type UpdateQuotaInput = Static<typeof updateQuotaSchema>;
+type ResetPasswordInput = Static<typeof resetPasswordSchema>;
+type UpdateProjectStatusInput = Static<typeof updateProjectStatusSchema>;
+
 const ADMIN_SETTINGS_DEFAULTS: Record<
     string,
     { value: string | number | boolean; type: 'string' | 'number' | 'boolean' | 'json' }
@@ -675,7 +748,39 @@ const ADMIN_SETTINGS_DEFAULTS: Record<
     APP_NAME: { value: '', type: 'string' },
     APP_FAVICON_PATH: { value: '', type: 'string' },
     MAINTENANCE_MODE: { value: process.env.MAINTENANCE_MODE ?? 'false', type: 'boolean' },
+    CLEANUP_ENABLED: { value: process.env.CLEANUP_ENABLED ?? 'false', type: 'boolean' },
+    CLEANUP_INTERVAL_HOURS: { value: process.env.CLEANUP_INTERVAL_HOURS ?? '24', type: 'number' },
+    CLEANUP_UNSAVED_AGE_HOURS: { value: process.env.CLEANUP_UNSAVED_AGE_HOURS ?? '24', type: 'number' },
+    CLEANUP_GUEST_AGE_DAYS: { value: process.env.CLEANUP_GUEST_AGE_DAYS ?? '7', type: 'number' },
 };
+
+/** Whole-number cleanup settings, with the range the scheduler accepts. */
+const CLEANUP_NUMERIC_SETTINGS: Record<string, { min: number; max: number; unit: string }> = {
+    [CLEANUP_SETTING_KEYS.intervalHours]: { ...CLEANUP_LIMITS.intervalHours, unit: 'hours' },
+    [CLEANUP_SETTING_KEYS.unsavedAgeHours]: { ...CLEANUP_LIMITS.unsavedAgeHours, unit: 'hours' },
+    [CLEANUP_SETTING_KEYS.guestAgeDays]: { ...CLEANUP_LIMITS.guestAgeDays, unit: 'days' },
+};
+
+/**
+ * Parse a whole-number cleanup setting with parseNumber, the same parser the
+ * scheduler reads with (Number() would accept "1e2" as 100 where the reader
+ * sees 1). Returns the number, or the message to answer with a 400.
+ */
+function parseCleanupWholeNumber(key: string, value: unknown): { value: number } | { error: string } {
+    const limits = CLEANUP_NUMERIC_SETTINGS[key];
+    const parsed = parseNumber(value as string, Number.NaN);
+    if (
+        !Number.isInteger(parsed) ||
+        parsed < limits.min ||
+        parsed > limits.max ||
+        String(parsed) !== String(value).trim()
+    ) {
+        return {
+            error: `${key} must be a whole number of ${limits.unit} between ${limits.min} and ${limits.max}`,
+        };
+    }
+    return { value: parsed };
+}
 
 // ============================================================================
 // FACTORY FUNCTION
@@ -686,7 +791,12 @@ const ADMIN_SETTINGS_DEFAULTS: Record<
  */
 export function createAdminRoutes(deps: AdminDependencies = defaultDependencies) {
     const { db, queries, fileHelper = createFileHelper() } = deps;
+    const cleanup = deps.cleanup ?? {
+        applyPersistedConfig: applyPersistedCleanupConfigDefault,
+        previewPersistedCleanup: previewPersistedCleanupDefault,
+    };
     const connectedClientsDetail = deps.getConnectedClientsDetail ?? getConnectedClientsDetail;
+    const reconstructProjectDocument = deps.reconstructDocument ?? reconstructDocument;
 
     return (
         new Elysia({ name: 'admin-routes' })
@@ -698,7 +808,7 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
                 }),
             )
 
-            // Derive JWT payload from request
+            // Derive authenticated identity from request
             .derive(async ({ jwt: jwtPlugin, cookie, request }) => {
                 let token: string | undefined;
 
@@ -707,24 +817,24 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
                 if (authHeader?.startsWith('Bearer ')) {
                     token = authHeader.slice(7);
                 } else if (cookie.auth?.value) {
-                    token = cookie.auth.value;
+                    token = cookie.auth.value as string;
                 }
 
                 if (!token) {
-                    return { jwtPayload: null as JwtPayload | null };
+                    return { identity: null as AuthenticatedIdentity | null };
                 }
 
                 try {
-                    const payload = (await jwtPlugin.verify(token)) as JwtPayload | false;
-                    return { jwtPayload: payload || null };
+                    const payload = (await jwtPlugin.verify(token)) as unknown as JwtPayload | false;
+                    return { identity: payload ? toAuthenticatedIdentity(payload) : null };
                 } catch {
-                    return { jwtPayload: null as JwtPayload | null };
+                    return { identity: null as AuthenticatedIdentity | null };
                 }
             })
 
             // Global guard: Require ROLE_ADMIN for all routes in this group
-            .onBeforeHandle(({ set, jwtPayload }) => {
-                const authError = requireAdmin(jwtPayload);
+            .onBeforeHandle(({ set, identity }) => {
+                const authError = requireAdmin(identity);
                 if (authError) {
                     set.status = authError.status;
                     return {
@@ -825,9 +935,17 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
             // PUT /api/admin/settings - Update admin settings
             .put(
                 '/api/admin/settings',
-                async ({ body, set, jwtPayload }) => {
-                    const data = body as { settings: Array<{ key: string; value: string; type: string }> };
+                async ({ body, set, identity }) => {
+                    const data = castRequestBody<{ settings: Array<{ key: string; value: string; type: string }> }>(
+                        body,
+                    );
                     const sanitizedValues: Record<string, string> = {};
+
+                    // Validate the whole payload before writing anything. The
+                    // panel sends the cleanup keys together, and a half-applied
+                    // save used to leave CLEANUP_ENABLED=true persisted behind a
+                    // 400 the administrator read as "nothing was saved".
+                    const validated: Array<{ key: string; value: string; type: string }> = [];
 
                     for (const setting of data.settings) {
                         const def = ADMIN_SETTINGS_DEFAULTS[setting.key];
@@ -864,13 +982,29 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
                             }
                         }
 
+                        // Cleanup deletes projects for good: refuse anything that
+                        // is not a whole number inside the accepted range, and
+                        // store the number the scheduler will read back.
+                        if (CLEANUP_NUMERIC_SETTINGS[setting.key]) {
+                            const parsed = parseCleanupWholeNumber(setting.key, setting.value);
+                            if ('error' in parsed) {
+                                set.status = 400;
+                                return { error: 'Bad Request', message: parsed.error };
+                            }
+                            setting.value = String(parsed.value);
+                        }
+
+                        validated.push(setting);
+                    }
+
+                    for (const setting of validated) {
                         try {
                             await queries.setSetting(
                                 db as unknown as AppSettingsDb,
                                 setting.key,
                                 setting.value,
                                 setting.type as 'string' | 'number' | 'boolean' | 'json',
-                                jwtPayload?.sub ? Number(jwtPayload.sub) : undefined,
+                                identity?.userId ?? undefined,
                             );
                         } catch (error) {
                             set.status = 500;
@@ -887,10 +1021,62 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
                         invalidateMaintenanceCache();
                     }
 
+                    // Apply cleanup changes to the running scheduler, so enabling,
+                    // disabling or re-scheduling it needs no restart.
+                    if (data.settings.some(s => s.key.startsWith('CLEANUP_'))) {
+                        try {
+                            await cleanup.applyPersistedConfig(db);
+                        } catch (error) {
+                            const errorMessage = error instanceof Error ? error.message : String(error);
+                            console.warn('[Admin] Failed to reconfigure the cleanup scheduler:', errorMessage);
+                        }
+                    }
+
                     return { success: true, sanitizedValues };
                 },
                 { body: updateSettingsSchema },
             )
+
+            // GET /api/admin/cleanup/preview - How many projects the next
+            // cleanup run would delete. Read-only: it deletes nothing, and the
+            // number can change before the run happens. `unsavedAgeHours` and
+            // `guestAgeDays` preview values not saved yet (the panel's form),
+            // so an administrator sees the count before enabling the cleanup.
+            .get('/api/admin/cleanup/preview', async ({ query, set }) => {
+                const overrides: { unsavedAgeHours?: number; guestAgeDays?: number } = {};
+                const params = [
+                    ['unsavedAgeHours', CLEANUP_SETTING_KEYS.unsavedAgeHours],
+                    ['guestAgeDays', CLEANUP_SETTING_KEYS.guestAgeDays],
+                ] as const;
+                for (const [param, key] of params) {
+                    const raw = (query as Record<string, string | undefined>)[param];
+                    if (raw === undefined || raw === '') continue;
+                    const parsed = parseCleanupWholeNumber(key, raw);
+                    if ('error' in parsed) {
+                        set.status = 400;
+                        return { error: 'Bad Request', message: parsed.error };
+                    }
+                    overrides[param] = parsed.value;
+                }
+                try {
+                    const preview = await cleanup.previewPersistedCleanup(db, {}, overrides);
+                    return {
+                        enabled: preview.config.enabled,
+                        unsavedAgeHours: preview.config.unsavedAgeHours,
+                        guestAgeDays: preview.config.guestAgeDays,
+                        unsaved: preview.unsaved,
+                        guest: preview.guest,
+                        total: preview.total,
+                        generatedAt: new Date().toISOString(),
+                    };
+                } catch (error) {
+                    set.status = 500;
+                    return {
+                        error: 'Internal Server Error',
+                        message: error instanceof Error ? error.message : String(error),
+                    };
+                }
+            })
 
             // =====================================================
             // USER MANAGEMENT
@@ -899,9 +1085,9 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
             // POST /api/admin/impersonation/start - Start impersonating a user
             .post(
                 '/api/admin/impersonation/start',
-                async ({ body, set, jwtPayload, cookie, request, jwt: jwtPlugin }) => {
-                    const adminUserId = Number(jwtPayload!.sub);
-                    const targetUserId = Number(body.user_id);
+                async ({ body, set, identity, cookie, request, jwt: jwtPlugin }) => {
+                    const adminUserId = identity!.userId;
+                    const targetUserId = Number(castRequestBody<StartImpersonationInput>(body).user_id);
 
                     if (!Number.isInteger(adminUserId) || !Number.isInteger(targetUserId)) {
                         set.status = 400;
@@ -961,11 +1147,11 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
                     });
 
                     const impersonatedPayload: Omit<JwtPayload, 'iat' | 'exp'> = {
-                        sub: targetUser.id,
+                        sub: String(targetUser.id),
                         email: targetUser.email,
                         roles: targetRoles,
                         isGuest: false,
-                        authMethod: jwtPayload?.authMethod || 'local',
+                        authMethod: identity?.authMethod || 'local',
                         isImpersonated: true,
                         impersonatedBy: adminUserId,
                         impersonationSessionId: sessionId,
@@ -1072,24 +1258,25 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
                 '/api/admin/users',
                 async ({ body, set }) => {
                     // Check if email already exists
-                    const existing = await queries.findUserByEmail(db, body.email);
+                    const input = castRequestBody<CreateUserInput>(body);
+                    const existing = await queries.findUserByEmail(db, input.email);
                     if (existing) {
                         set.status = 409;
                         return { error: 'CONFLICT', message: 'Email already registered' };
                     }
 
                     // Hash password
-                    const hashedPassword = await bcrypt.hash(body.password, 10);
+                    const hashedPassword = await bcrypt.hash(input.password, 10);
 
                     // Default roles if not provided
-                    const roles = body.roles || [ROLES.USER];
+                    const roles = input.roles || [ROLES.USER];
 
                     // user_id: not set for admin-created users (null) - they're not SSO
                     const user = await queries.createUserAsAdmin(db, {
-                        email: body.email,
+                        email: input.email,
                         password: hashedPassword,
                         roles,
-                        quotaMb: body.quota_mb === undefined ? await queries.getDefaultQuotaMb(db) : body.quota_mb,
+                        quotaMb: input.quota_mb === undefined ? await queries.getDefaultQuotaMb(db) : input.quota_mb,
                     });
 
                     set.status = 201;
@@ -1101,7 +1288,7 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
             // PATCH /api/admin/users/:id/roles - Update user roles
             .patch(
                 '/api/admin/users/:id/roles',
-                async ({ params, body, set, jwtPayload }) => {
+                async ({ params, body, set, identity }) => {
                     const parsed = parseAndValidateId(params.id, set);
                     if ('error' in parsed) return parsed;
                     const userId = parsed.id;
@@ -1113,7 +1300,7 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
                         return { error: 'NOT_FOUND', message: 'User not found' };
                     }
 
-                    let newRoles = body.roles;
+                    let newRoles = castRequestBody<UpdateRolesInput>(body).roles;
 
                     // Ensure ROLE_USER is always present
                     if (!newRoles.includes(PROTECTED_ROLE)) {
@@ -1121,10 +1308,10 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
                     }
 
                     // Check for self-degradation (removing own admin role)
-                    const currentUserId = jwtPayload!.sub;
+                    const currentUserId = identity!.userId;
                     const isRemovingOwnAdminRole =
                         currentUserId === userId &&
-                        hasRole(jwtPayload!.roles, ROLES.ADMIN) &&
+                        hasRole(identity!.roles, ROLES.ADMIN) &&
                         !newRoles.includes(ROLES.ADMIN);
 
                     if (isRemovingOwnAdminRole) {
@@ -1153,18 +1340,19 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
             // PATCH /api/admin/users/:id/status - Activate/deactivate user
             .patch(
                 '/api/admin/users/:id/status',
-                async ({ params, body, set, jwtPayload }) => {
+                async ({ params, body, set, identity }) => {
                     const parsed = parseAndValidateId(params.id, set);
                     if ('error' in parsed) return parsed;
                     const userId = parsed.id;
 
                     // Prevent deactivating yourself
-                    if (jwtPayload!.sub === userId && !body.is_active) {
+                    const input = castRequestBody<UpdateStatusInput>(body);
+                    if (identity!.userId === userId && !input.is_active) {
                         set.status = 400;
                         return { error: 'CANNOT_DEACTIVATE_SELF', message: 'Cannot deactivate your own account' };
                     }
 
-                    const updatedUser = await queries.updateUserStatus(db, userId, body.is_active);
+                    const updatedUser = await queries.updateUserStatus(db, userId, input.is_active);
                     if (!updatedUser) {
                         set.status = 404;
                         return { error: 'NOT_FOUND', message: 'User not found' };
@@ -1182,7 +1370,11 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
                     const parsed = parseAndValidateId(params.id, set);
                     if ('error' in parsed) return parsed;
 
-                    const updatedUser = await queries.updateUserQuota(db, parsed.id, body.quota_mb);
+                    const updatedUser = await queries.updateUserQuota(
+                        db,
+                        parsed.id,
+                        castRequestBody<UpdateQuotaInput>(body).quota_mb,
+                    );
                     if (!updatedUser) {
                         set.status = 404;
                         return { error: 'NOT_FOUND', message: 'User not found' };
@@ -1215,13 +1407,14 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
                         return { error: 'FORBIDDEN', message: EXTERNAL_ACCOUNT_MESSAGE };
                     }
 
-                    const validation = validateNewPassword(body.newPassword);
+                    const input = castRequestBody<ResetPasswordInput>(body);
+                    const validation = validateNewPassword(input.newPassword);
                     if (!validation.valid) {
                         set.status = 422;
                         return { error: 'INVALID_PASSWORD', message: validation.message! };
                     }
 
-                    const hashedPassword = await hashPassword(body.newPassword);
+                    const hashedPassword = await hashPassword(input.newPassword);
                     const updatedUser = await queries.updateUserPassword(db, parsed.id, hashedPassword);
 
                     if (!updatedUser) {
@@ -1286,7 +1479,7 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
                     if ('error' in parsed) return parsed;
 
                     const updated = await queries.updateProject(db, parsed.id, {
-                        status: body.status,
+                        status: castRequestBody<UpdateProjectStatusInput>(body).status,
                     });
 
                     if (!updated) {
@@ -1330,7 +1523,7 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
                     return { error: 'FORBIDDEN', message: 'Only public projects can be downloaded' };
                 }
 
-                const yjsDoc = await reconstructDocument(project.id);
+                const yjsDoc = await reconstructProjectDocument(project.id);
                 const publicDir = pathModule.resolve(__dirname, '../../public');
                 // Sharded directory first, legacy unsharded directory second, so
                 // filename-addressed files without database rows still export
@@ -1364,18 +1557,18 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
 
                 set.headers['content-type'] = 'application/zip';
                 set.headers['content-disposition'] = buildContentDisposition(safeFilename);
-                set.headers['content-length'] = result.data.length.toString();
+                set.headers['content-length'] = result.data.byteLength.toString();
                 return result.data;
             })
 
             // DELETE /api/admin/users/:id - Delete user
-            .delete('/api/admin/users/:id', async ({ params, set, jwtPayload }) => {
+            .delete('/api/admin/users/:id', async ({ params, set, identity }) => {
                 const parsed = parseAndValidateId(params.id, set);
                 if ('error' in parsed) return parsed;
                 const userId = parsed.id;
 
                 // Prevent deleting yourself
-                if (jwtPayload!.sub === userId) {
+                if (identity!.userId === userId) {
                     set.status = 400;
                     return { error: 'CANNOT_DELETE_SELF', message: 'Cannot delete your own account' };
                 }
@@ -1447,7 +1640,7 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
             // POST /api/admin/customization/favicon — upload custom favicon
             .post(
                 '/api/admin/customization/favicon',
-                async ({ body, set, jwtPayload }) => {
+                async ({ body, set, identity }) => {
                     const FAVICON_ALLOWED_TYPES = [
                         'image/x-icon',
                         'image/png',
@@ -1456,7 +1649,7 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
                         'image/jpeg',
                         'image/webp',
                     ];
-                    const file = (body as { file: File }).file;
+                    const file = castRequestBody<{ file: File }>(body).file;
                     if (!file || !FAVICON_ALLOWED_TYPES.includes(file.type)) {
                         set.status = 400;
                         return {
@@ -1483,7 +1676,7 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
                         'APP_FAVICON_PATH',
                         originalName,
                         'string',
-                        jwtPayload?.sub ? Number(jwtPayload.sub) : undefined,
+                        identity?.userId ?? undefined,
                     );
                     return { success: true, filename: originalName };
                 },
@@ -1491,7 +1684,7 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
             )
 
             // DELETE /api/admin/customization/favicon — remove custom favicon
-            .delete('/api/admin/customization/favicon', async ({ jwtPayload }) => {
+            .delete('/api/admin/customization/favicon', async ({ identity }) => {
                 const faviconDir = pathModule.join(fileHelper.getFilesDir(), 'customization', 'favicon');
                 for (const f of await fileHelper.listFiles(faviconDir).catch(() => [])) {
                     await fileHelper.remove(pathModule.join(faviconDir, f)).catch(() => {});
@@ -1501,7 +1694,7 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
                     'APP_FAVICON_PATH',
                     '',
                     'string',
-                    jwtPayload?.sub ? Number(jwtPayload.sub) : undefined,
+                    identity?.userId ?? undefined,
                 );
                 return { success: true };
             })
@@ -1532,7 +1725,7 @@ export function createAdminRoutes(deps: AdminDependencies = defaultDependencies)
             .post(
                 '/api/admin/customization/assets',
                 async ({ body, set }) => {
-                    const file = (body as { file: File }).file;
+                    const file = castRequestBody<{ file: File }>(body).file;
                     if (!file) {
                         set.status = 400;
                         return { error: 'Bad Request', message: 'No file uploaded' };

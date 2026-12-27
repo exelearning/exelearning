@@ -549,6 +549,42 @@ describe('ProjectTabTracker', () => {
       expect(Object.keys(JSON.parse(mockLocalStorage.getItem('exe-tabs-project-123')))).toEqual(['new-tab']);
     });
 
+    it('should not re-register a tab that closed before its TAB_OPENED was handled', () => {
+      vi.useFakeTimers();
+      const receiverCallback = vi.fn();
+      const receiver = new ProjectTabTracker('project-123', receiverCallback);
+      receiver.start();
+
+      // A new tab opens and closes before the receiver handles its TAB_OPENED.
+      const shortLived = new ProjectTabTracker('project-123', () => {});
+      shortLived.start();
+      shortLived._handleBeforeUnload();
+
+      // The receiver now handles the queued messages, in the order they were sent.
+      vi.advanceTimersByTime(200);
+
+      const tabs = JSON.parse(mockLocalStorage.getItem('exe-tabs-project-123'));
+      expect(Object.keys(tabs)).toEqual([receiver.tabId]);
+
+      // Closing the receiver is the last tab closing: cleanup must run now,
+      // not after the closed tab's entry goes stale.
+      receiver._handleBeforeUnload();
+      expect(receiverCallback).toHaveBeenCalledTimes(1);
+    });
+
+    it('should still run cleanup when broadcasting TAB_CLOSING throws', () => {
+      const callback = vi.fn();
+      const tracker = new ProjectTabTracker('project-123', callback);
+      tracker.start();
+      tracker._channel.postMessage = () => {
+        throw new Error('channel closed');
+      };
+
+      tracker._handleBeforeUnload();
+
+      expect(callback).toHaveBeenCalledTimes(1);
+    });
+
     it('should ignore TAB_OPENED messages without a sender id', () => {
       const tracker = new ProjectTabTracker('project-123', () => {});
       tracker.start();
@@ -679,6 +715,104 @@ describe('ProjectTabTracker', () => {
       };
 
       expect(tracker._isRefresh()).toBe(true);
+    });
+  });
+
+  describe('cleanup flag while another tab is still open', () => {
+    const flagKey = 'exe-needs-cleanup-project-123';
+
+    function visibleTracker(callback = () => {}) {
+      return new ProjectTabTracker('project-123', callback, { cleanupFlagKey: flagKey });
+    }
+
+    it('clears a cleanup flag written by a sibling tab', () => {
+      const tracker = visibleTracker();
+      tracker.start();
+      mockLocalStorage.setItem(flagKey, 'true');
+
+      tracker._handleStorage({ key: flagKey, newValue: 'true' });
+
+      expect(mockLocalStorage.getItem(flagKey)).toBeNull();
+      const tabs = JSON.parse(mockLocalStorage.getItem('exe-tabs-project-123'));
+      expect(tabs[tracker.tabId]).toBeDefined();
+
+      tracker.stop();
+    });
+
+    it('revokes a last-tab cleanup when the page is still visible', () => {
+      vi.useFakeTimers();
+      const callback = vi.fn(() => {
+        mockLocalStorage.setItem(flagKey, 'true');
+      });
+      const tracker = visibleTracker(callback);
+      tracker.start();
+
+      global.performance = {
+        navigation: { type: 0 },
+        getEntriesByType: () => [{ type: 'navigate' }],
+      };
+      tracker._handleBeforeUnload();
+
+      expect(callback).toHaveBeenCalledTimes(1);
+      expect(mockLocalStorage.getItem(flagKey)).toBe('true');
+
+      vi.advanceTimersByTime(1);
+
+      expect(mockLocalStorage.getItem(flagKey)).toBeNull();
+      const tabs = JSON.parse(mockLocalStorage.getItem('exe-tabs-project-123'));
+      expect(tabs[tracker.tabId]).toBeDefined();
+
+      tracker.stop();
+    });
+
+    it('keeps the cleanup flag when the document is actually hidden', () => {
+      vi.useFakeTimers();
+      const previous = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => 'hidden',
+      });
+      try {
+        const callback = vi.fn(() => {
+          mockLocalStorage.setItem(flagKey, 'true');
+        });
+        const tracker = visibleTracker(callback);
+        tracker.start();
+        global.performance = {
+          navigation: { type: 0 },
+          getEntriesByType: () => [{ type: 'navigate' }],
+        };
+
+        tracker._handleBeforeUnload();
+        vi.advanceTimersByTime(1);
+
+        expect(callback).toHaveBeenCalledTimes(1);
+        expect(mockLocalStorage.getItem(flagKey)).toBe('true');
+        tracker.stop();
+      } finally {
+        if (previous) {
+          Object.defineProperty(document, 'visibilityState', previous);
+        } else {
+          delete document.visibilityState;
+        }
+      }
+    });
+
+    it('does not revoke an explicit forceCleanup', () => {
+      vi.useFakeTimers();
+      const callback = vi.fn(() => {
+        mockLocalStorage.setItem(flagKey, 'true');
+      });
+      const tracker = visibleTracker(callback);
+      tracker.start();
+
+      tracker.forceCleanup();
+      vi.advanceTimersByTime(1);
+
+      expect(callback).toHaveBeenCalledTimes(1);
+      expect(mockLocalStorage.getItem(flagKey)).toBe('true');
+
+      tracker.stop();
     });
   });
 });

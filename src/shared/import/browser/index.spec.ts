@@ -31,12 +31,18 @@ async function buildElpx(payloadBytes: number, entryName = 'content/resources/vi
 }
 
 function makeFile(bytes: Uint8Array): File {
-    return new File([bytes], 'project.elpx');
+    return new File([new Uint8Array(bytes)], 'project.elpx');
 }
 
-function makeManager(): { manager: { getDoc: () => Y.Doc; projectId: string }; ydoc: Y.Doc } {
+function makeManager(): { manager: Parameters<typeof createBrowserImporter>[0]; ydoc: Y.Doc } {
     const ydoc = new Y.Doc();
-    return { manager: { getDoc: () => ydoc, projectId: 'test' }, ydoc };
+    const manager = {
+        getDoc: () => ydoc,
+        getNavigation: () => ydoc.getArray('navigation'),
+        getMetadata: () => ydoc.getMap('metadata'),
+        projectId: 'test',
+    };
+    return { manager, ydoc };
 }
 
 describe('BrowserElpxImporter runtime policy', () => {
@@ -71,7 +77,7 @@ describe('BrowserElpxImporter runtime policy', () => {
         const { manager, ydoc } = makeManager();
         const importer = createBrowserImporter(manager, null);
 
-        let confirmInfo: { entryName: string; entryBytes: number } | null = null;
+        let confirmInfo = null as { entryName: string; entryBytes: number } | null; // set in the callback
         let beforeImportRan = false;
         const result = await importer.importFromFile(makeFile(zip), {
             zipLimits: { maxEntryBytes: 4 * MiB, maxTotalBytes: 8 * MiB },
@@ -192,5 +198,32 @@ describe('BrowserElpxImporter runtime policy', () => {
             }),
         ).rejects.toBeInstanceOf(ZipLimitError);
         ydoc.destroy();
+    });
+});
+
+describe('browser importer global registration', () => {
+    it('exposes the importer, legacy handlers and runtime policy to the browser', async () => {
+        const original = Object.getOwnPropertyDescriptor(globalThis, 'window');
+        const browser: Record<string, any> = { Logger: { log() {}, warn() {}, error() {} } };
+        Object.defineProperty(globalThis, 'window', { value: browser, configurable: true, writable: true });
+        const { manager, ydoc } = makeManager();
+        try {
+            const entry = './index.ts?browser-registration-coverage';
+            const exports = await import(entry);
+            expect(browser.ElpxImporter).toBe(exports.BrowserElpxImporter);
+            expect(browser.SharedImporters.createBrowserImporter).toBe(browser.createBrowserImporter);
+            expect(browser.SharedImporters.LegacyHandlerRegistry).toBe(browser.LegacyHandlerRegistry);
+            expect(browser.SharedImporters.importPolicy).toBe(browser.ExeImportPolicy);
+            expect(browser.SharedImporters.MultichoiceHandler).toBe(exports.MultichoiceHandler);
+            expect(browser.SharedImporters.GeogebraHandler).toBe(exports.GeogebraHandler);
+            expect(browser.ExeImportPolicy.CONSERVATIVE_ZIP_LIMITS.maxEntryBytes).toBeGreaterThan(0);
+            const importer = browser.createBrowserImporter(manager);
+            const result = await importer.importFromFile(makeFile(await buildElpx(16)));
+            expect(result).toBeDefined();
+        } finally {
+            ydoc.destroy();
+            if (original) Object.defineProperty(globalThis, 'window', original);
+            else Reflect.deleteProperty(globalThis, 'window');
+        }
     });
 });

@@ -80,16 +80,16 @@ function protectedApp(d = deps()) {
     return new Elysia()
         .use(sessionRevocationGuard(d))
         .use(withJwtAuth())
-        .get('/me', ({ jwtPayload, set }) => {
-            const err = requireAuth(jwtPayload);
+        .get('/me', ({ identity, set }) => {
+            const err = requireAuth(identity);
             if (err) {
                 set.status = err.status;
                 return err;
             }
-            return { sub: jwtPayload!.sub };
+            return { userId: identity!.userId };
         })
-        .get('/admin', ({ jwtPayload, set }) => {
-            const err = requireAdmin(jwtPayload);
+        .get('/admin', ({ identity, set }) => {
+            const err = requireAdmin(identity);
             if (err) {
                 set.status = err.status;
                 return err;
@@ -134,7 +134,7 @@ describe('session revocation', () => {
 
     describe('getSessionRevocationReason', () => {
         const base = (sub: unknown, extra: Record<string, unknown> = {}) =>
-            ({ sub, email: 'x', roles: ['ROLE_USER'], ...extra }) as never;
+            ({ userId: sub, email: 'x', roles: ['ROLE_USER'], isGuest: false, ...extra }) as never;
 
         it('accepts a token that matches the account', async () => {
             const user = users.get(1)!;
@@ -215,7 +215,7 @@ describe('session revocation', () => {
     describe('verifySessionToken', () => {
         it('returns the payload of a valid session', async () => {
             const payload = await verifySessionToken(await tokenFor(users.get(1)!), deps());
-            expect(payload?.sub).toBe(1);
+            expect(payload?.userId).toBe(1);
         });
 
         it('rejects a forged token without looking up the account', async () => {
@@ -256,6 +256,39 @@ describe('session revocation', () => {
             users.get(1)!.password = 'reset-by-admin';
             const res = await get(echoApp(), '/echo', { authorization: `Bearer ${token}` });
             expect((await res.json()).authorization).toBeNull();
+        });
+
+        it('continues as anonymous instead of failing when the user lookup throws (#2782)', async () => {
+            const token = await tokenFor(users.get(1)!);
+            const failing: SessionRevocationDeps = {
+                ...deps(),
+                findUserById: async () => {
+                    throw new Error('database unavailable');
+                },
+            };
+            const res = await get(echoApp(failing), '/echo', {
+                authorization: `Bearer ${token}`,
+                cookie: `locale=es; auth=${token}`,
+            });
+            expect(res.status).toBe(200);
+            expect(await res.json()).toEqual({ authorization: null, cookie: 'locale=es' });
+        });
+
+        it('does not cache a failed lookup, so the session works again once the database is back', async () => {
+            const token = await tokenFor(users.get(1)!);
+            let databaseDown = true;
+            const flaky: SessionRevocationDeps = {
+                ...deps(),
+                findUserById: async (db, id) => {
+                    if (databaseDown) throw new Error('database unavailable');
+                    return deps().findUserById(db, id);
+                },
+            };
+            const app = echoApp(flaky);
+            expect((await (await get(app, '/echo', { cookie: `auth=${token}` })).json()).cookie).toBeNull();
+
+            databaseDown = false;
+            expect((await (await get(app, '/echo', { cookie: `auth=${token}` })).json()).cookie).toBe(`auth=${token}`);
         });
 
         it('leaves forged, expired and non-session values for the routes to reject', async () => {

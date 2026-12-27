@@ -13,6 +13,7 @@ import {
     type AdminDependencies,
     type AdminQueries,
 } from './admin';
+import * as Y from 'yjs';
 import type { Kysely } from 'kysely';
 import { passwordFingerprint, verifyToken } from './auth';
 import type { Database, User, Project } from '../db/types';
@@ -36,10 +37,8 @@ const mockUser = (overrides: Partial<User> = {}): User => ({
     roles: '["ROLE_USER"]',
     is_active: 1,
     quota_mb: null,
-    created_at: new Date().toISOString(),
+    created_at: Date.now(),
     updated_at: null,
-    last_login: null,
-    auth_method: 'local',
     is_lopd_accepted: 0,
     external_identifier: null,
     api_token: null,
@@ -66,6 +65,10 @@ const mockProject = (overrides: Partial<Project> = {}): Project => ({
     last_accessed_at: null,
     saved_once: 1,
     platform_id: null,
+    platform_site: null,
+    platform_package_hash: null,
+    public_view_id: null,
+    public_view_enabled: 0,
     created_at: Date.now(),
     updated_at: null,
     ...overrides,
@@ -107,7 +110,8 @@ const createMockFileHelper = (overrides: Partial<FileHelper> = {}): FileHelper =
 // Create mock queries for unit tests
 const createMockQueries = (overrides: Partial<AdminQueries> = {}): AdminQueries => ({
     findUserById: async () => mockUser(),
-    findUserByEmail: async () => null,
+    findUsersByIds: async () => [],
+    findUserByEmail: async () => undefined,
     findUsersPaginated: async () => ({ users: [mockUser()], total: 1 }),
     countAdmins: async () => 2,
     updateUserRoles: async (_db, _id, roles) => mockUser({ roles: JSON.stringify(roles) }),
@@ -178,7 +182,7 @@ async function generateAdminToken(): Promise<string> {
     const tempApp = new Elysia().use(jwtInstance);
 
     return tempApp.decorator.jwt.sign({
-        sub: 1,
+        sub: '1',
         email: 'admin@example.com',
         roles: ['ROLE_USER', 'ROLE_ADMIN'],
         isGuest: false,
@@ -194,7 +198,7 @@ async function generateUserToken(): Promise<string> {
     const tempApp = new Elysia().use(jwtInstance);
 
     return tempApp.decorator.jwt.sign({
-        sub: 2,
+        sub: '2',
         email: 'user@example.com',
         roles: ['ROLE_USER'],
         isGuest: false,
@@ -1576,7 +1580,15 @@ describe('Admin Routes', () => {
             const app = new Elysia().use(
                 createAdminRoutes(
                     createMockDeps({
-                        getAllSettings: async () => [{ key: 'ONLINE_THEMES_INSTALL', value: '0', type: 'boolean' }],
+                        getAllSettings: async () => [
+                            {
+                                key: 'ONLINE_THEMES_INSTALL',
+                                value: '0',
+                                type: 'boolean',
+                                updated_at: null,
+                                updated_by: null,
+                            },
+                        ],
                     }),
                 ),
             );
@@ -1791,6 +1803,452 @@ describe('Admin Routes', () => {
             expect(response.status).toBe(500);
             const data = await response.json();
             expect(data.error).toBe('Internal Server Error');
+        });
+    });
+
+    // ========================================================================
+    // PROJECT CLEANUP SETTINGS TESTS (#2671)
+    // ========================================================================
+
+    describe('project cleanup settings', () => {
+        const createCleanupDeps = (
+            queryOverrides: Partial<AdminQueries> = {},
+            cleanupOverrides: Partial<NonNullable<AdminDependencies['cleanup']>> = {},
+        ): AdminDependencies => ({
+            ...createMockDeps(queryOverrides),
+            cleanup: {
+                applyPersistedConfig: async () => ({
+                    enabled: true,
+                    intervalMs: 24 * 60 * 60 * 1000,
+                    unsavedAgeHours: 24,
+                    guestAgeDays: 7,
+                }),
+                previewPersistedCleanup: async () => ({
+                    unsaved: 3,
+                    guest: 2,
+                    total: 5,
+                    config: {
+                        enabled: true,
+                        intervalMs: 24 * 60 * 60 * 1000,
+                        unsavedAgeHours: 24,
+                        guestAgeDays: 7,
+                    },
+                }),
+                ...cleanupOverrides,
+            },
+        });
+
+        it('should expose the cleanup settings with their defaults', async () => {
+            const token = await generateAdminToken();
+            const app = new Elysia().use(createAdminRoutes(createCleanupDeps({ getAllSettings: async () => [] })));
+
+            const response = await app.handle(
+                new Request('http://localhost/api/admin/settings', {
+                    method: 'GET',
+                    headers: { Authorization: `Bearer ${token}` },
+                }),
+            );
+
+            const data = await response.json();
+            expect(data.settings.CLEANUP_ENABLED).toEqual({
+                value: process.env.CLEANUP_ENABLED ?? 'false',
+                type: 'boolean',
+            });
+            expect(data.settings.CLEANUP_INTERVAL_HOURS.type).toBe('number');
+            expect(data.settings.CLEANUP_UNSAVED_AGE_HOURS.type).toBe('number');
+            expect(data.settings.CLEANUP_GUEST_AGE_DAYS.type).toBe('number');
+        });
+
+        it('should save the cleanup settings and reconfigure the running scheduler', async () => {
+            const token = await generateAdminToken();
+            const savedSettings: Array<{ key: string; value: string }> = [];
+            let reconfigured = 0;
+            const app = new Elysia().use(
+                createAdminRoutes(
+                    createCleanupDeps(
+                        {
+                            setSetting: async (_db, key, value) => {
+                                savedSettings.push({ key, value });
+                            },
+                        },
+                        {
+                            applyPersistedConfig: async () => {
+                                reconfigured++;
+                                return {
+                                    enabled: true,
+                                    intervalMs: 12 * 60 * 60 * 1000,
+                                    unsavedAgeHours: 48,
+                                    guestAgeDays: 14,
+                                };
+                            },
+                        },
+                    ),
+                ),
+            );
+
+            const response = await app.handle(
+                new Request('http://localhost/api/admin/settings', {
+                    method: 'PUT',
+                    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        settings: [
+                            { key: 'CLEANUP_ENABLED', value: 'true', type: 'boolean' },
+                            { key: 'CLEANUP_INTERVAL_HOURS', value: '12', type: 'number' },
+                            { key: 'CLEANUP_UNSAVED_AGE_HOURS', value: '48', type: 'number' },
+                            { key: 'CLEANUP_GUEST_AGE_DAYS', value: '14', type: 'number' },
+                        ],
+                    }),
+                }),
+            );
+
+            expect(response.status).toBe(200);
+            expect(savedSettings).toEqual([
+                { key: 'CLEANUP_ENABLED', value: 'true' },
+                { key: 'CLEANUP_INTERVAL_HOURS', value: '12' },
+                { key: 'CLEANUP_UNSAVED_AGE_HOURS', value: '48' },
+                { key: 'CLEANUP_GUEST_AGE_DAYS', value: '14' },
+            ]);
+            // One reconfiguration for the whole save, so no duplicate timers
+            expect(reconfigured).toBe(1);
+        });
+
+        it('should not touch the scheduler when no cleanup setting changed', async () => {
+            const token = await generateAdminToken();
+            let reconfigured = 0;
+            const app = new Elysia().use(
+                createAdminRoutes(
+                    createCleanupDeps(
+                        {},
+                        {
+                            applyPersistedConfig: async () => {
+                                reconfigured++;
+                                return {
+                                    enabled: false,
+                                    intervalMs: 24 * 60 * 60 * 1000,
+                                    unsavedAgeHours: 24,
+                                    guestAgeDays: 7,
+                                };
+                            },
+                        },
+                    ),
+                ),
+            );
+
+            await app.handle(
+                new Request('http://localhost/api/admin/settings', {
+                    method: 'PUT',
+                    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        settings: [{ key: 'ONLINE_THEMES_INSTALL', value: '1', type: 'boolean' }],
+                    }),
+                }),
+            );
+
+            expect(reconfigured).toBe(0);
+        });
+
+        it('should still save when reconfiguring the scheduler fails', async () => {
+            const token = await generateAdminToken();
+            const savedSettings: string[] = [];
+            const app = new Elysia().use(
+                createAdminRoutes(
+                    createCleanupDeps(
+                        {
+                            setSetting: async (_db, key) => {
+                                savedSettings.push(key);
+                            },
+                        },
+                        {
+                            applyPersistedConfig: async () => {
+                                throw new Error('Scheduler error');
+                            },
+                        },
+                    ),
+                ),
+            );
+
+            const response = await app.handle(
+                new Request('http://localhost/api/admin/settings', {
+                    method: 'PUT',
+                    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        settings: [{ key: 'CLEANUP_ENABLED', value: 'true', type: 'boolean' }],
+                    }),
+                }),
+            );
+
+            expect(response.status).toBe(200);
+            expect(savedSettings).toEqual(['CLEANUP_ENABLED']);
+        });
+
+        it.each([
+            ['CLEANUP_INTERVAL_HOURS', '0'],
+            ['CLEANUP_INTERVAL_HOURS', 'abc'],
+            ['CLEANUP_INTERVAL_HOURS', '1.5'],
+            ['CLEANUP_UNSAVED_AGE_HOURS', '-3'],
+            ['CLEANUP_GUEST_AGE_DAYS', '4000'],
+        ])('should reject %s = %s', async (key, value) => {
+            const token = await generateAdminToken();
+            const savedSettings: string[] = [];
+            const app = new Elysia().use(
+                createAdminRoutes(
+                    createCleanupDeps({
+                        setSetting: async (_db, settingKey) => {
+                            savedSettings.push(settingKey);
+                        },
+                    }),
+                ),
+            );
+
+            const response = await app.handle(
+                new Request('http://localhost/api/admin/settings', {
+                    method: 'PUT',
+                    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ settings: [{ key, value, type: 'number' }] }),
+                }),
+            );
+
+            expect(response.status).toBe(400);
+            const data = await response.json();
+            expect(data.message).toContain(key);
+            expect(savedSettings).toEqual([]);
+        });
+
+        // The panel always PUTs the four cleanup keys in one payload. Writing
+        // them as they are validated left CLEANUP_ENABLED=true persisted behind
+        // a 400, so the next restart started deleting projects.
+        it('writes nothing when a later setting in the payload is invalid', async () => {
+            const token = await generateAdminToken();
+            const savedSettings: string[] = [];
+            const app = new Elysia().use(
+                createAdminRoutes(
+                    createCleanupDeps({
+                        setSetting: async (_db, settingKey) => {
+                            savedSettings.push(settingKey);
+                        },
+                    }),
+                ),
+            );
+
+            const response = await app.handle(
+                new Request('http://localhost/api/admin/settings', {
+                    method: 'PUT',
+                    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        settings: [
+                            { key: 'CLEANUP_ENABLED', value: 'true', type: 'boolean' },
+                            { key: 'CLEANUP_INTERVAL_HOURS', value: '0', type: 'number' },
+                        ],
+                    }),
+                }),
+            );
+
+            expect(response.status).toBe(400);
+            expect(savedSettings).toEqual([]);
+        });
+
+        // Validation used Number() while every read path uses parseInt, so
+        // "1e2" was accepted as 100 and applied as 1 hour.
+        it.each(['1e2', '0x18', '12abc'])(
+            'rejects %s, which the settings reader would parse differently',
+            async value => {
+                const token = await generateAdminToken();
+                const savedSettings: string[] = [];
+                const app = new Elysia().use(
+                    createAdminRoutes(
+                        createCleanupDeps({
+                            setSetting: async (_db, settingKey) => {
+                                savedSettings.push(settingKey);
+                            },
+                        }),
+                    ),
+                );
+
+                const response = await app.handle(
+                    new Request('http://localhost/api/admin/settings', {
+                        method: 'PUT',
+                        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            settings: [{ key: 'CLEANUP_UNSAVED_AGE_HOURS', value, type: 'number' }],
+                        }),
+                    }),
+                );
+
+                expect(response.status).toBe(400);
+                expect(savedSettings).toEqual([]);
+            },
+        );
+
+        it('stores a padded number in the form the reader will parse', async () => {
+            const token = await generateAdminToken();
+            const saved: Array<{ key: string; value: string }> = [];
+            const app = new Elysia().use(
+                createAdminRoutes(
+                    createCleanupDeps({
+                        setSetting: async (_db, key, value) => {
+                            saved.push({ key, value });
+                        },
+                    }),
+                ),
+            );
+
+            const response = await app.handle(
+                new Request('http://localhost/api/admin/settings', {
+                    method: 'PUT',
+                    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        settings: [{ key: 'CLEANUP_UNSAVED_AGE_HOURS', value: ' 12 ', type: 'number' }],
+                    }),
+                }),
+            );
+
+            expect(response.status).toBe(200);
+            expect(saved).toEqual([{ key: 'CLEANUP_UNSAVED_AGE_HOURS', value: '12' }]);
+        });
+
+        it('should return the cleanup preview for administrators', async () => {
+            const token = await generateAdminToken();
+            const app = new Elysia().use(createAdminRoutes(createCleanupDeps()));
+
+            const response = await app.handle(
+                new Request('http://localhost/api/admin/cleanup/preview', {
+                    method: 'GET',
+                    headers: { Authorization: `Bearer ${token}` },
+                }),
+            );
+
+            expect(response.status).toBe(200);
+            const data = await response.json();
+            expect(data).toMatchObject({
+                enabled: true,
+                unsaved: 3,
+                guest: 2,
+                total: 5,
+                unsavedAgeHours: 24,
+                guestAgeDays: 7,
+            });
+        });
+
+        // The panel previews the values still in its form, so the count is
+        // known before saving and enabling (review of #2673).
+        it('should preview with the retention values in the query', async () => {
+            const token = await generateAdminToken();
+            let received: unknown = null;
+            const app = new Elysia().use(
+                createAdminRoutes(
+                    createCleanupDeps(
+                        {},
+                        {
+                            previewPersistedCleanup: async (_db, _deps, overrides) => {
+                                received = overrides;
+                                return {
+                                    unsaved: 1,
+                                    guest: 0,
+                                    total: 1,
+                                    config: {
+                                        enabled: false,
+                                        intervalMs: 24 * 60 * 60 * 1000,
+                                        unsavedAgeHours: 48,
+                                        guestAgeDays: 14,
+                                    },
+                                };
+                            },
+                        },
+                    ),
+                ),
+            );
+
+            const response = await app.handle(
+                new Request('http://localhost/api/admin/cleanup/preview?unsavedAgeHours=48&guestAgeDays=14', {
+                    headers: { Authorization: `Bearer ${token}` },
+                }),
+            );
+
+            expect(response.status).toBe(200);
+            expect(received).toEqual({ unsavedAgeHours: 48, guestAgeDays: 14 });
+            expect(await response.json()).toMatchObject({ unsavedAgeHours: 48, guestAgeDays: 14, total: 1 });
+        });
+
+        it.each([
+            ['unsavedAgeHours=0', 'CLEANUP_UNSAVED_AGE_HOURS'],
+            ['unsavedAgeHours=1.5', 'CLEANUP_UNSAVED_AGE_HOURS'],
+            ['guestAgeDays=abc', 'CLEANUP_GUEST_AGE_DAYS'],
+            ['guestAgeDays=99999', 'CLEANUP_GUEST_AGE_DAYS'],
+        ])('should reject a preview with an invalid %s', async (query, key) => {
+            const token = await generateAdminToken();
+            let called = false;
+            const app = new Elysia().use(
+                createAdminRoutes(
+                    createCleanupDeps(
+                        {},
+                        {
+                            previewPersistedCleanup: async () => {
+                                called = true;
+                                throw new Error('must not be called');
+                            },
+                        },
+                    ),
+                ),
+            );
+
+            const response = await app.handle(
+                new Request(`http://localhost/api/admin/cleanup/preview?${query}`, {
+                    headers: { Authorization: `Bearer ${token}` },
+                }),
+            );
+
+            expect(response.status).toBe(400);
+            expect((await response.json()).message).toContain(key);
+            expect(called).toBe(false);
+        });
+
+        it('should reject the cleanup preview for non-administrators', async () => {
+            const token = await generateUserToken();
+            const app = new Elysia().use(createAdminRoutes(createCleanupDeps()));
+
+            const response = await app.handle(
+                new Request('http://localhost/api/admin/cleanup/preview', {
+                    method: 'GET',
+                    headers: { Authorization: `Bearer ${token}` },
+                }),
+            );
+
+            expect(response.status).toBe(403);
+        });
+
+        it('should reject the cleanup preview without a token', async () => {
+            const app = new Elysia().use(createAdminRoutes(createCleanupDeps()));
+
+            const response = await app.handle(new Request('http://localhost/api/admin/cleanup/preview'));
+
+            expect(response.status).toBe(401);
+        });
+
+        it('should report a preview failure as a server error', async () => {
+            const token = await generateAdminToken();
+            const app = new Elysia().use(
+                createAdminRoutes(
+                    createCleanupDeps(
+                        {},
+                        {
+                            previewPersistedCleanup: async () => {
+                                throw new Error('Database error');
+                            },
+                        },
+                    ),
+                ),
+            );
+
+            const response = await app.handle(
+                new Request('http://localhost/api/admin/cleanup/preview', {
+                    method: 'GET',
+                    headers: { Authorization: `Bearer ${token}` },
+                }),
+            );
+
+            expect(response.status).toBe(500);
+            const data = await response.json();
+            expect(data.message).toBe('Database error');
         });
     });
 
@@ -2127,7 +2585,7 @@ describe('Admin Routes', () => {
         }
 
         async function resetPassword(
-            app: Elysia,
+            app: Pick<Elysia, 'handle'>,
             token: string | null,
             userId: string | number,
             body: unknown,
@@ -2573,7 +3031,7 @@ describe('Admin Routes', () => {
     describe('DELETE /api/admin/projects/:id', () => {
         it('should delete project successfully', async () => {
             const token = await generateAdminToken();
-            let deletedId: number | null = null;
+            let deletedId = null as number | null; // assigned inside the mock
             const app = new Elysia().use(
                 createAdminRoutes(
                     createMockDeps({
@@ -2670,6 +3128,46 @@ describe('Admin Routes', () => {
             expect(response.status).toBe(404);
             const body = await response.json();
             expect(body.error).toBe('NOT_FOUND');
+        });
+
+        it('should stream a successful export with a binary content-length', async () => {
+            const token = await generateAdminToken();
+            const deps = createMockDeps({
+                findProjectById: async () => mockProject({ id: 1, visibility: 'public', title: 'Public Course' }),
+            });
+            deps.reconstructDocument = async () => {
+                const doc = new Y.Doc();
+                const metadata = doc.getMap('metadata');
+                metadata.set('title', 'Public Course');
+                metadata.set('author', 'Test');
+                metadata.set('language', 'en');
+                metadata.set('theme', 'base');
+                const navigation = doc.getArray('navigation');
+                const rootPage = new Y.Map();
+                rootPage.set('id', 'root');
+                rootPage.set('pageName', 'Home');
+                rootPage.set('parentId', null);
+                rootPage.set('order', 0);
+                rootPage.set('blocks', new Y.Array());
+                navigation.push([rootPage]);
+                return doc;
+            };
+            const app = new Elysia().use(createAdminRoutes(deps));
+
+            const response = await app.handle(
+                new Request('http://localhost/api/admin/projects/1/download', {
+                    method: 'GET',
+                    headers: { Authorization: `Bearer ${token}` },
+                }),
+            );
+
+            expect(response.status).toBe(200);
+            expect(response.headers.get('content-type')).toBe('application/zip');
+            const contentLength = Number(response.headers.get('content-length'));
+            expect(contentLength).toBeGreaterThan(0);
+            expect(response.headers.get('content-disposition')).toContain('.elpx');
+            const body = new Uint8Array(await response.arrayBuffer());
+            expect(body.byteLength).toBe(contentLength);
         });
 
         it('should return 403 for private project', async () => {
@@ -3001,8 +3499,8 @@ describe('Admin Routes', () => {
         });
 
         it('should clamp days parameter between 1 and 365', async () => {
-            const capturedDaysArr: number[] = [];
-            const mockFn = async (_db: any, days: number) => {
+            const capturedDaysArr: Array<number | undefined> = [];
+            const mockFn = async (_db: any, days?: number) => {
                 capturedDaysArr.push(days);
                 return { labels: [], logins: [], projectsCreated: [] };
             };

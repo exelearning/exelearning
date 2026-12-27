@@ -11,6 +11,15 @@ const Logger = window.AppLogger || console;
  * assets into TinyMCE editors.
  */
 export default class ModalFilemanager extends Modal {
+    /** 3D models above this size get a performance warning after upload (#2794). */
+    static LARGE_3D_MODEL_BYTES = 50 * 1024 * 1024;
+
+    /** Longest wait for the upload limits before uploading without them (ms). */
+    static UPLOAD_LIMITS_WAIT_MS = 3000;
+
+    /** Size warnings stay visible long enough to read, then go away (ms). */
+    static SIZE_TOAST_MS = 15000;
+
     constructor(manager) {
         const id = 'modalFileManager';
         const titleDefault = _('File manager');
@@ -505,6 +514,8 @@ export default class ModalFilemanager extends Modal {
      */
     async show(data = {}) {
         this.titleDefault = _('File manager');
+        // Warm the upload limits so uploads normally find them already loaded.
+        this.loadUploadLimits();
         const time = this.manager.closeModals() ? this.timeMax : this.timeMin;
 
         setTimeout(async () => {
@@ -1393,22 +1404,17 @@ export default class ModalFilemanager extends Modal {
         row.dataset.assetId = asset.id;
         row.dataset.filename = asset.filename || '';
 
-        // Get or create blob URL (using synced method to ensure reverseBlobCache consistency)
-        let blobUrl = this.assetManager.getBlobURLSynced?.(asset.id) ?? this.assetManager.blobURLCache.get(asset.id);
-        if (!blobUrl && asset.blob) {
-            blobUrl = URL.createObjectURL(asset.blob);
-            this.assetManager.blobURLCache.set(asset.id, blobUrl);
-            this.assetManager.reverseBlobCache.set(blobUrl, asset.id);
-        } else if (blobUrl && !this.assetManager.reverseBlobCache.has(blobUrl)) {
-            // Ensure reverseBlobCache is synced for existing blob URLs
-            this.assetManager.reverseBlobCache.set(blobUrl, asset.id);
-        }
+        // Display URL (inert copy for scriptable types, see AssetManager._displayBlobURLForAsset)
+        let blobUrl = this.assetManager.getDisplayBlobURLSync(asset);
 
         // Thumbnail cell
         const thumbCell = document.createElement('td');
         thumbCell.className = 'col-thumb';
         if (asset.mime && asset.mime.startsWith('image/')) {
-            thumbCell.innerHTML = `<img src="${blobUrl}" alt="" loading="lazy">`;
+            // Not ready yet: placeholder, swapped by updateDomImagesForAsset through data-asset-id
+            const loadingAttrs = blobUrl ? '' : ` data-asset-id="${asset.id}" data-asset-loading="true"`;
+            blobUrl ||= this.assetManager.generateLoadingPlaceholder(asset.id);
+            thumbCell.innerHTML = `<img src="${blobUrl}" alt="" loading="lazy"${loadingAttrs}>`;
         } else {
             const icon = this.getFileIcon(asset.mime, asset.filename);
             thumbCell.innerHTML = `<div class="list-thumb-icon"><span class="exe-icon">${icon}</span></div>`;
@@ -1671,7 +1677,7 @@ export default class ModalFilemanager extends Modal {
             case 'video':
                 return mime.startsWith('video/');
             case '3d':
-                return mime.startsWith('model/') || /\.(glb|gltf|stl)$/i.test(filename);
+                return this.is3DModel(mime, filename);
             case 'molecule':
                 // The 3Dmol picker accepts genuine molecules plus compressed
                 // containers it can unpack (the latter only inside this filter).
@@ -1788,22 +1794,15 @@ export default class ModalFilemanager extends Modal {
         item.dataset.assetId = asset.id;
         item.dataset.filename = asset.filename || '';
 
-        // Get or create blob URL (using synced method to ensure reverseBlobCache consistency)
-        let blobUrl = this.assetManager.getBlobURLSynced?.(asset.id) ?? this.assetManager.blobURLCache.get(asset.id);
+        // Display URL (inert copy for scriptable types, see AssetManager._displayBlobURLForAsset)
+        let blobUrl = this.assetManager.getDisplayBlobURLSync(asset);
         let isLoading = false;
 
-        if (!blobUrl && asset.blob) {
-            blobUrl = URL.createObjectURL(asset.blob);
-            this.assetManager.blobURLCache.set(asset.id, blobUrl);
-            this.assetManager.reverseBlobCache.set(blobUrl, asset.id);
-        } else if (!blobUrl) {
-            // Asset not available locally - show loading placeholder and trigger fetch
+        if (!blobUrl) {
+            // Not ready (no local blob, or an SVG still being sanitized) - show loading placeholder
             blobUrl = this.assetManager.generateLoadingPlaceholder(asset.id);
             isLoading = true;
-            this.triggerAssetFetch(asset.id);
-        } else if (blobUrl && !this.assetManager.reverseBlobCache.has(blobUrl)) {
-            // Ensure reverseBlobCache is synced for existing blob URLs
-            this.assetManager.reverseBlobCache.set(blobUrl, asset.id);
+            if (!asset.blob) this.triggerAssetFetch(asset.id);
         }
 
         // Get usage count badge (only when showRefCount is enabled)
@@ -2015,21 +2014,14 @@ export default class ModalFilemanager extends Modal {
         if (this.sidebarEmpty) this.sidebarEmpty.style.display = 'none';
         if (this.sidebarContent) this.sidebarContent.style.display = 'flex';
 
-        // Get blob URL (using synced method to ensure reverseBlobCache consistency)
-        let blobUrl = this.assetManager.getBlobURLSynced?.(asset.id) ?? this.assetManager.blobURLCache.get(asset.id);
+        // Display URL (inert copy for scriptable types, see AssetManager._displayBlobURLForAsset)
+        let blobUrl = this.assetManager.getDisplayBlobURLSync(asset);
         let isLoading = false;
-        if (!blobUrl && asset.blob) {
-            blobUrl = URL.createObjectURL(asset.blob);
-            this.assetManager.blobURLCache.set(asset.id, blobUrl);
-            this.assetManager.reverseBlobCache.set(blobUrl, asset.id);
-        } else if (!blobUrl) {
-            // Asset not available locally - show loading placeholder and trigger fetch
+        if (!blobUrl) {
+            // Not ready (no local blob, or an SVG still being sanitized) - show loading placeholder
             blobUrl = this.assetManager.generateLoadingPlaceholder(asset.id);
             isLoading = true;
-            this.triggerAssetFetch(asset.id);
-        } else if (blobUrl && !this.assetManager.reverseBlobCache.has(blobUrl)) {
-            // Ensure reverseBlobCache is synced for existing blob URLs
-            this.assetManager.reverseBlobCache.set(blobUrl, asset.id);
+            if (!asset.blob) this.triggerAssetFetch(asset.id);
         }
 
         // Hide all preview elements
@@ -2199,8 +2191,20 @@ export default class ModalFilemanager extends Modal {
 
         let uploadedCount = 0;
         let lastUploadedUrl = null;
+        // Copy first: a drop's FileList is live and may empty once we await.
+        const fileList = Array.from(files);
+        const limits = await this.getUploadLimits();
+        const maxFileSize = Number.isFinite(limits?.maxFileSize) && limits.maxFileSize > 0 ? limits.maxFileSize : null;
+        const tooLarge = [];
+        const large3DModels = [];
 
-        for (const file of files) {
+        for (const file of fileList) {
+            // #2794: enforce the configured FILE_UPLOAD_MAX_SIZE here too, not only
+            // when opening .elpx files, so an oversized asset never enters the project.
+            if (maxFileSize !== null && file.size > maxFileSize) {
+                tooLarge.push(file);
+                continue;
+            }
             try {
                 Logger.log(`[MediaLibrary] Uploading: ${file.name} to projectId: ${this.assetManager.projectId}, folder: "${this.currentPath}"`);
                 // Upload to current folder.
@@ -2217,10 +2221,13 @@ export default class ModalFilemanager extends Modal {
                 });
                 uploadedCount++;
                 lastUploadedUrl = url;
+                if (this.isLarge3DModel(file)) large3DModels.push(file);
             } catch (err) {
                 console.error(`[MediaLibrary] Failed to upload ${file.name}:`, err);
             }
         }
+
+        this.reportUploadSizeIssues(tooLarge, large3DModels, limits);
 
         if (uploadedCount > 0) {
             Logger.log(`[MediaLibrary] Uploaded ${uploadedCount} files to folder "${this.currentPath}"`);
@@ -2231,6 +2238,102 @@ export default class ModalFilemanager extends Modal {
                 await this.autoSelectUploadedAsset(assetId);
             }
         }
+    }
+
+    /**
+     * Start loading the server upload limits (FILE_UPLOAD_MAX_SIZE) once and keep
+     * the result. A failed request is forgotten so the next call retries.
+     * @returns {Promise<{maxFileSize: number, maxFileSizeFormatted: string}|null>}
+     */
+    loadUploadLimits() {
+        const app = eXeLearning.app;
+        if (app?.capabilities?.storage?.remote === false || !app?.api?.getUploadLimits) {
+            return Promise.resolve(null);
+        }
+        if (!this.uploadLimitsPromise) {
+            this.uploadLimitsPromise = Promise.resolve()
+                .then(() => app.api.getUploadLimits())
+                .catch((err) => {
+                    console.warn('[MediaLibrary] Could not load upload limits:', err);
+                    this.uploadLimitsPromise = null;
+                    return null;
+                });
+        }
+        return this.uploadLimitsPromise;
+    }
+
+    /**
+     * Upload limits for an upload. Returns null (no hard limit) in static mode, when
+     * the limits cannot be read, or when they take too long, so a slow server never
+     * holds up adding files to the media library.
+     * @returns {Promise<{maxFileSize: number, maxFileSizeFormatted: string}|null>}
+     */
+    async getUploadLimits() {
+        let timer;
+        const timeout = new Promise((resolve) => {
+            timer = setTimeout(() => resolve(null), ModalFilemanager.UPLOAD_LIMITS_WAIT_MS);
+        });
+        try {
+            return await Promise.race([this.loadUploadLimits(), timeout]);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    /**
+     * Whether a file is a 3D model the 3D viewer iDevice can show.
+     * @param {string} mime
+     * @param {string} filename
+     * @returns {boolean}
+     */
+    is3DModel(mime, filename) {
+        return (mime || '').startsWith('model/') || /\.(glb|gltf|stl)$/i.test(filename || '');
+    }
+
+    /**
+     * Whether a file is a 3D model heavy enough to fail or freeze the viewer on
+     * modest devices (#2794).
+     * @param {File} file
+     * @returns {boolean}
+     */
+    isLarge3DModel(file) {
+        return this.is3DModel(file?.type, file?.name) && file.size > ModalFilemanager.LARGE_3D_MODEL_BYTES;
+    }
+
+    /**
+     * Tell the user about rejected oversized files and heavy 3D models in one alert.
+     * @param {File[]} tooLarge - Files rejected for exceeding the upload limit
+     * @param {File[]} large3DModels - Uploaded 3D models above the warning size
+     * @param {{maxFileSizeFormatted: string}|null} limits
+     */
+    reportUploadSizeIssues(tooLarge, large3DModels, limits) {
+        if (tooLarge.length === 0 && large3DModels.length === 0) return;
+        const format = (bytes) => this.assetManager?.formatFileSize?.(bytes) || `${bytes}`;
+        const paragraphs = [];
+
+        for (const file of tooLarge) {
+            const message = _('File size ({fileSize}) exceeds the maximum allowed size ({maxSize}).')
+                .replace('{fileSize}', format(file.size))
+                .replace('{maxSize}', limits?.maxFileSizeFormatted || '');
+            paragraphs.push(`<p><strong>${this.escapeHtml(file.name)}</strong>: ${this.escapeHtml(message)}</p>`);
+        }
+        for (const file of large3DModels) {
+            const message = _(
+                'This 3D model is {fileSize}. It may load slowly or not display on modest computers, tablets and phones. Reduce its textures and geometry if possible.'
+            ).replace('{fileSize}', format(file.size));
+            paragraphs.push(`<p><strong>${this.escapeHtml(file.name)}</strong>: ${this.escapeHtml(message)}</p>`);
+        }
+
+        // A toast inside the media library, not modals.alert: showing another modal
+        // closes this one and would interrupt picking the file for the iDevice.
+        eXeLearning.app.toasts.createToast({
+            title: tooLarge.length > 0 ? _('File too large') : _('Large 3D model'),
+            body: paragraphs.join(''),
+            icon: tooLarge.length > 0 ? 'error' : 'warning',
+            error: tooLarge.length > 0,
+            modal: true,
+            remove: ModalFilemanager.SIZE_TOAST_MS,
+        });
     }
 
     /**
@@ -3078,16 +3181,8 @@ export default class ModalFilemanager extends Modal {
             for (const asset of assetsToInsert) {
                 const assetUrl = this.assetManager.getAssetUrl(asset.id, asset.filename);
 
-                // Get blob URL for immediate display (using synced method to ensure reverseBlobCache consistency)
-                let blobUrl = this.assetManager.getBlobURLSynced?.(asset.id) ?? this.assetManager.blobURLCache.get(asset.id);
-                if (!blobUrl && asset.blob) {
-                    blobUrl = URL.createObjectURL(asset.blob);
-                    this.assetManager.blobURLCache.set(asset.id, blobUrl);
-                    this.assetManager.reverseBlobCache.set(blobUrl, asset.id);
-                } else if (blobUrl && !this.assetManager.reverseBlobCache.has(blobUrl)) {
-                    // CRITICAL: Ensure reverseBlobCache is synced - this is required for convertBlobUrlsToAssetUrls
-                    this.assetManager.reverseBlobCache.set(blobUrl, asset.id);
-                }
+                // Display URL, cached by resolveAssetURL (inert copy for scriptable types)
+                let blobUrl = await this.assetManager.resolveAssetURL(assetUrl);
 
                 // For HTML files, resolve internal URLs for proper display in iframes
                 if (asset.mime === 'text/html' ||
@@ -3126,16 +3221,8 @@ export default class ModalFilemanager extends Modal {
         // Default: try to insert into active TinyMCE editor
         const editor = window.tinymce?.activeEditor;
         if (editor) {
-            // Get blob URL (using synced method to ensure reverseBlobCache consistency)
-            let blobUrl = this.assetManager.getBlobURLSynced?.(this.selectedAsset.id) ?? this.assetManager.blobURLCache.get(this.selectedAsset.id);
-            if (!blobUrl && this.selectedAsset.blob) {
-                blobUrl = URL.createObjectURL(this.selectedAsset.blob);
-                this.assetManager.blobURLCache.set(this.selectedAsset.id, blobUrl);
-                this.assetManager.reverseBlobCache.set(blobUrl, this.selectedAsset.id);
-            } else if (blobUrl && !this.assetManager.reverseBlobCache.has(blobUrl)) {
-                // CRITICAL: Ensure reverseBlobCache is synced - this is required for convertBlobUrlsToAssetUrls
-                this.assetManager.reverseBlobCache.set(blobUrl, this.selectedAsset.id);
-            }
+            // Display URL, cached by resolveAssetURL (inert copy for scriptable types)
+            let blobUrl = await this.assetManager.resolveAssetURL(assetUrl);
 
             if (this.selectedAsset.mime && this.selectedAsset.mime.startsWith('image/')) {
                 // Insert image
@@ -3186,16 +3273,13 @@ export default class ModalFilemanager extends Modal {
 
         const asset = this.selectedAsset;
 
-        // Get blob URL
-        let blobUrl = this.assetManager?.getBlobURLSynced?.(asset.id) ?? this.assetManager?.blobURLCache.get(asset.id);
-        if (!blobUrl && asset.blob) {
-            blobUrl = URL.createObjectURL(asset.blob);
-        }
-
-        if (!blobUrl) {
-            console.error('[MediaLibrary] No blob URL available for download');
+        // The stored bytes, not the cached display copy (sanitized SVG, text/plain HTML).
+        // A download link never renders the file, so the original is safe here.
+        if (!asset.blob) {
+            console.error('[MediaLibrary] No blob available for download');
             return;
         }
+        const blobUrl = URL.createObjectURL(asset.blob);
 
         // Create a temporary link and trigger download
         const a = document.createElement('a');
@@ -3204,6 +3288,8 @@ export default class ModalFilemanager extends Modal {
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
+        // Revoke later: the download (or Electron's save handler) reads the URL asynchronously
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
 
         Logger.log(`[MediaLibrary] Downloaded asset: ${asset.id}`);
     }
@@ -3230,24 +3316,23 @@ export default class ModalFilemanager extends Modal {
     /**
      * View the asset in full size (new tab)
      */
-    viewFullSize() {
+    async viewFullSize() {
         if (!this.selectedAsset) return;
 
         const asset = this.selectedAsset;
 
-        // Get blob URL
-        let blobUrl = this.assetManager?.getBlobURLSynced?.(asset.id) ?? this.assetManager?.blobURLCache.get(asset.id);
-        if (!blobUrl && asset.blob) {
-            blobUrl = URL.createObjectURL(asset.blob);
-        }
+        // Never the raw blob: a same-origin tab would run an uploaded HTML/SVG's scripts.
+        // The tab opens first, while the click still allows popups; resolving HTML can take a while.
+        const viewer = window.open('', '_blank');
+        const blobUrl = await this.assetManager?.resolveViewerURL(asset.id);
 
         if (!blobUrl) {
+            viewer?.close();
             console.error('[MediaLibrary] No blob URL available for full size view');
             return;
         }
 
-        // Open in new tab
-        window.open(blobUrl, '_blank');
+        if (viewer) viewer.location.href = blobUrl;
         Logger.log(`[MediaLibrary] Opened asset in new tab: ${asset.id}`);
     }
 
@@ -3605,21 +3690,36 @@ export default class ModalFilemanager extends Modal {
     }
 
     /**
+     * Drop the source of every preview element.
+     *
+     * Assigning an empty string would leave src="" behind, which Firefox
+     * resolves against the document base URL and then requests and aborts
+     * (NS_BINDING_ABORTED) -- noise in the console and a useless hit on the
+     * server, or on the script named by <base href> when the editor is
+     * embedded. Removing the attribute (plus load() for media elements, so the
+     * player drops the already buffered resource) avoids the request.
+     */
+    clearMediaPreviewSources() {
+        for (const media of [this.previewVideo, this.previewAudio]) {
+            if (!media) continue;
+            if (typeof media.pause === 'function') media.pause();
+            media.removeAttribute('src');
+            if (typeof media.load === 'function') media.load();
+        }
+        for (const element of [this.previewImg, this.previewPdf]) {
+            if (element) element.removeAttribute('src');
+        }
+    }
+
+    /**
      * Override close to clean up
      */
     close(confirm) {
         // Unsubscribe from Yjs asset changes
         this._unsubscribeFromYjsChanges();
 
-        // Stop any playing media
-        if (this.previewVideo) {
-            this.previewVideo.pause();
-            this.previewVideo.src = '';
-        }
-        if (this.previewAudio) {
-            this.previewAudio.pause();
-            this.previewAudio.src = '';
-        }
+        // Stop any playing media and drop its source
+        this.clearMediaPreviewSources();
 
         // Clear selection
         this.selectedAsset = null;

@@ -11,7 +11,7 @@ import { parseRoles } from '../db/types';
 import { jwt } from '@elysiajs/jwt';
 import { randomBytes } from 'crypto';
 import type { Kysely } from 'kysely';
-import type { Database } from '../db/schema';
+import type { Database } from '../db/types';
 
 import { renderTemplate as renderTemplateDefault, setRenderLocale } from '../services/template';
 import {
@@ -51,6 +51,7 @@ import {
     isPublicViewFeatureEnabled as isPublicViewFeatureEnabledFromSettings,
     parseBoolean as parseAppSettingBoolean,
 } from '../services/app-settings';
+import { getConfigFromEnv, normalizeConfig, CLEANUP_LIMITS } from '../services/cleanup-scheduler';
 type AppSettingsTable = {
     key: string;
     value: string;
@@ -74,7 +75,7 @@ import {
 import * as pathModule from 'path';
 import { detectLocaleFromHeader, trans, DEFAULT_LOCALE } from '../services/translation';
 import { decodePlatformJWT } from '../utils/platform-jwt';
-import type { JwtPayload } from './types/request-payloads';
+import { toAuthenticatedIdentity, type JwtPayload } from '../auth/types';
 import { getDefaultTheme as getDefaultThemeDefault } from '../db/queries/themes';
 
 const CUSTOMIZATION_MIME_TYPES: Record<string, string> = {
@@ -158,6 +159,13 @@ export interface PagesFileHelperDeps {
 export interface PagesTemplateDeps {
     renderTemplate: typeof renderTemplateDefault;
     setRenderLocale: typeof setRenderLocale;
+}
+
+/**
+ * Utility functions used while building the page view model.
+ */
+export interface PagesUtilsDeps {
+    createGravatarUrl: typeof createGravatarUrlDefault;
 }
 
 /**
@@ -301,8 +309,9 @@ export function createPagesRoutes(deps: PagesDependencies = defaultDependencies)
      */
     async function getUserLocalePreference(userId: number | string): Promise<string | null> {
         try {
-            const userIdStr = String(userId);
-            const pref = await findPreference(db, userIdStr, 'locale');
+            const userIdNumber = typeof userId === 'number' ? userId : Number(userId);
+            if (!Number.isFinite(userIdNumber)) return null;
+            const pref = await findPreference(db, userIdNumber, 'locale');
 
             if (pref?.value) {
                 // Value might be JSON or plain string
@@ -353,7 +362,7 @@ export function createPagesRoutes(deps: PagesDependencies = defaultDependencies)
 
             // Derive user from JWT token
             .derive(async ({ jwt, cookie }) => {
-                const token = cookie.auth?.value;
+                const token = cookie.auth?.value as string | undefined;
                 if (!token) {
                     if (cookie.impersonator_auth?.value) {
                         cookie.impersonator_auth.remove();
@@ -374,17 +383,20 @@ export function createPagesRoutes(deps: PagesDependencies = defaultDependencies)
                     impersonatorEmail: string;
                 } | null = null;
 
-                const impersonatorToken = cookie.impersonator_auth?.value;
+                const impersonatorToken = cookie.impersonator_auth?.value as string | undefined;
                 if (impersonatorToken) {
                     try {
-                        const originalPayload = (await jwt.verify(impersonatorToken)) as JwtPayload | false;
-                        if (originalPayload?.sub) {
-                            const impersonatorUser = await findUserById(db, Number(originalPayload.sub));
+                        const originalPayload = (await jwt.verify(impersonatorToken)) as unknown as JwtPayload | false;
+                        const impersonatorIdentity = originalPayload ? toAuthenticatedIdentity(originalPayload) : null;
+                        if (impersonatorIdentity) {
+                            const impersonatorUser = await findUserById(db, impersonatorIdentity.userId);
                             impersonationBase = {
-                                sessionId: cookie.impersonation_session?.value || null,
-                                impersonatorId: Number(originalPayload.sub),
+                                sessionId: (cookie.impersonation_session?.value as string | undefined) || null,
+                                impersonatorId: impersonatorIdentity.userId,
                                 impersonatorEmail:
-                                    impersonatorUser?.email || originalPayload.email || `user-${originalPayload.sub}`,
+                                    impersonatorUser?.email ||
+                                    impersonatorIdentity.email ||
+                                    `user-${impersonatorIdentity.userId}`,
                             };
                         }
                     } catch {
@@ -394,8 +406,8 @@ export function createPagesRoutes(deps: PagesDependencies = defaultDependencies)
                 }
 
                 try {
-                    const payload = (await jwt.verify(token)) as JwtPayload | false;
-                    if (!payload) {
+                    const payload = (await jwt.verify(token)) as unknown as JwtPayload | false;
+                    if (payload === false) {
                         return {
                             currentUser: null,
                             isGuest: false,
@@ -410,12 +422,21 @@ export function createPagesRoutes(deps: PagesDependencies = defaultDependencies)
                     const authMethod = payload.authMethod;
                     const isImpersonated = payload.isImpersonated || false;
 
-                    const isGuest = payload.isGuest || false;
-                    if (isGuest) {
+                    const identity = toAuthenticatedIdentity(payload);
+                    if (!identity) {
+                        return {
+                            currentUser: null,
+                            isGuest: false,
+                            impersonation: null,
+                            authMethod,
+                            isImpersonated,
+                        };
+                    }
+                    if (identity.isGuest) {
                         return {
                             currentUser: {
-                                id: payload.sub,
-                                email: payload.email || 'guest@guest.local',
+                                id: identity.userId,
+                                email: identity.email || 'guest@guest.local',
                                 roles: JSON.stringify(['ROLE_GUEST']),
                             },
                             isGuest: true,
@@ -425,7 +446,7 @@ export function createPagesRoutes(deps: PagesDependencies = defaultDependencies)
                         };
                     }
 
-                    const user = await findUserById(db, payload.sub);
+                    const user = await findUserById(db, identity.userId);
                     const impersonation: ImpersonationContext | null =
                         impersonationBase && user
                             ? {
@@ -434,7 +455,7 @@ export function createPagesRoutes(deps: PagesDependencies = defaultDependencies)
                                   impersonatorId: impersonationBase.impersonatorId,
                                   impersonatorEmail: impersonationBase.impersonatorEmail,
                                   impersonatedId: Number(user.id),
-                                  impersonatedEmail: user.email || payload.email || `user-${user.id}`,
+                                  impersonatedEmail: user.email || identity.email || `user-${identity.userId}`,
                               }
                             : null;
 
@@ -534,6 +555,7 @@ export function createPagesRoutes(deps: PagesDependencies = defaultDependencies)
                                 email: defaultEmail,
                                 password: '', // No password needed for offline
                                 roles: JSON.stringify(['ROLE_USER']),
+                                is_lopd_accepted: 1,
                                 is_active: 1,
                             });
                         }
@@ -541,7 +563,7 @@ export function createPagesRoutes(deps: PagesDependencies = defaultDependencies)
                         if (user) {
                             // Generate JWT token
                             const token = await jwt.sign({
-                                sub: user.id,
+                                sub: String(user.id),
                                 email: user.email,
                                 roles: parseRoles(user.roles),
                                 isGuest: false,
@@ -573,7 +595,12 @@ export function createPagesRoutes(deps: PagesDependencies = defaultDependencies)
                     });
                 }
 
-                let user = null;
+                let user: {
+                    id: number;
+                    username: string;
+                    usernameFirsLetter: string;
+                    gravatarUrl: string;
+                } | null = null;
                 if (currentUser) {
                     const email = currentUser.email || 'user@exelearning.net';
                     user = {
@@ -732,7 +759,7 @@ export function createPagesRoutes(deps: PagesDependencies = defaultDependencies)
                     return 'Not found';
                 }
 
-                return new Response(file.content, {
+                return new Response(file.content as BodyInit, {
                     headers: {
                         'Content-Type': file.contentType,
                         'Content-Security-Policy': publicViewCspHeader(resolvePublicViewCspProfile()),
@@ -1111,7 +1138,7 @@ export function createPagesRoutes(deps: PagesDependencies = defaultDependencies)
                 // `pwh` revokes this token with the session when the password
                 // changes; guests have no stored password to bind to.
                 const authToken = await jwt.sign({
-                    sub: userId,
+                    sub: String(userId),
                     email: email,
                     isGuest: isGuest,
                     ...(isGuest ? {} : { pwh: passwordFingerprint(currentUser.password) }),
@@ -1360,9 +1387,10 @@ export function createPagesRoutes(deps: PagesDependencies = defaultDependencies)
                     if (['0', 'false', 'no', 'off'].includes(normalized)) return false;
                     return fallback;
                 };
-                const parseNumber = (value: string | undefined, fallback: number): number => {
+                const parseNumber = (value: string | number | null | undefined, fallback: number): number => {
+                    if (typeof value === 'number') return value;
                     if (value === undefined) return fallback;
-                    const parsed = parseInt(value, 10);
+                    const parsed = parseInt(String(value), 10);
                     return Number.isNaN(parsed) ? fallback : parsed;
                 };
                 const adminSettings = {
@@ -1418,6 +1446,20 @@ export function createPagesRoutes(deps: PagesDependencies = defaultDependencies)
                     maintenance: {
                         maintenance_mode: false,
                     },
+                    // Show what the scheduler would actually use, not the raw
+                    // environment: an out-of-range CLEANUP_* value is replaced
+                    // by the default there, and rendering the raw one made the
+                    // panel display a number the scheduler was not using (and
+                    // then 400 when the admin saved the form unchanged).
+                    cleanup: (() => {
+                        const fromEnv = normalizeConfig(getConfigFromEnv());
+                        return {
+                            cleanup_enabled: fromEnv.enabled,
+                            cleanup_interval_hours: fromEnv.intervalMs / (60 * 60 * 1000),
+                            cleanup_unsaved_age_hours: fromEnv.unsavedAgeHours,
+                            cleanup_guest_age_days: fromEnv.guestAgeDays,
+                        };
+                    })(),
                 };
 
                 const adminSettingsMap: Record<
@@ -1461,6 +1503,10 @@ export function createPagesRoutes(deps: PagesDependencies = defaultDependencies)
                     APP_NAME: { path: ['presentation', 'app_name'], type: 'string' },
                     APP_FAVICON_PATH: { path: ['presentation', 'app_favicon_path'], type: 'string' },
                     MAINTENANCE_MODE: { path: ['maintenance', 'maintenance_mode'], type: 'boolean' },
+                    CLEANUP_ENABLED: { path: ['cleanup', 'cleanup_enabled'], type: 'boolean' },
+                    CLEANUP_INTERVAL_HOURS: { path: ['cleanup', 'cleanup_interval_hours'], type: 'number' },
+                    CLEANUP_UNSAVED_AGE_HOURS: { path: ['cleanup', 'cleanup_unsaved_age_hours'], type: 'number' },
+                    CLEANUP_GUEST_AGE_DAYS: { path: ['cleanup', 'cleanup_guest_age_days'], type: 'number' },
                 };
 
                 try {
@@ -1502,6 +1548,9 @@ export function createPagesRoutes(deps: PagesDependencies = defaultDependencies)
                     basePath: getBasePath(),
                     defaultQuota,
                     adminSettings,
+                    // The form renders its min/max from here, so the client
+                    // cannot allow a value the API rejects.
+                    cleanupLimits: CLEANUP_LIMITS,
                     impersonation,
                 };
 
