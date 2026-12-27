@@ -1012,7 +1012,8 @@ html:not(.mode-teacher) .js .teacher-only {
     margin-bottom: 1em;
     padding: 0;
     font-size: 1em;
-    font-weight: 700;
+    /* As in the editor, so that the bold of the author can be seen. */
+    font-weight: 400;
     line-height: 1.4;
 }
 .exe-activity .exe-activity-options {

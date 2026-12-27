@@ -338,6 +338,8 @@ test('carries the format and the images of the texts to every package', async ({
 
     const expectFormat = async (view: Page | ReturnType<Page['locator']>) => {
         await expect(view.locator('.exe-form-builder legend sub')).toHaveText('2');
+        // As in the editor: with the whole statement in bold, the bold of the author would not be seen.
+        await expect(view.locator('.exe-form-builder legend')).toHaveCSS('font-weight', '400');
         const image = view.locator('.exe-activity-instructions img');
         await expect(image).toHaveAttribute('alt', 'Water');
         await expect.poll(() => image.evaluate((item: HTMLImageElement) => item.naturalWidth)).toBe(40);

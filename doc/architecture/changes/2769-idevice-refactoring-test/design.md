@@ -365,6 +365,9 @@ Chosen on 2026-12-23, implemented on 2026-12-27.
 - The form is redrawn when items are added or moved: each editor is closed with the signal of the form and opened
   again. Marking, adding or deleting an option redraws only the options (`form.redraw`), so it closes no editor.
 - An editor is opened when its field is about to be seen, not for every question of a long folded list.
+- The statement is not in bold, with or without format: it looks as in the editor, the bold of the author can be seen
+  and two questions of one activity do not differ because of how they were written. The boxes of the options are
+  enough to tell them from the statement.
 - Plain text and HTML look the same: the export wraps the plain text in paragraphs too, and every text of the author
   has the class `exe-activity-text`, which sets the space between them. Checked on 2026-12-27 for the statement, in the
   editor and in the 11 base styles. To be decided with the editor: HTML does not allow `<p>` inside `<legend>`
