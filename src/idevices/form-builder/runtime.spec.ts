@@ -76,6 +76,8 @@ describe('form-builder runtime', () => {
     it('shows author texts as text', () => {
         const host = show(sample());
         expect(query('legend', host).textContent).toBe('<b>q1</b>?');
+        // In a paragraph and with the common class, so that plain text is spaced as HTML would be.
+        expect(query('legend.exe-activity-text > p', host).textContent).toBe('<b>q1</b>?');
         expect(query('.exe-activity-instructions', host).innerHTML).toBe('<p>First</p><p>Second<br>line</p>');
         expect(query('.t', host).firstElementChild?.className).toBe('exe-activity exe-form-builder');
     });

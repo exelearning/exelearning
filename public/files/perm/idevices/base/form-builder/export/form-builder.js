@@ -20,7 +20,7 @@
   // src/shared/idevice/runtime/html.ts
   var ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
   var escapeHtml = (text) => text.replace(/[&<>"']/g, (char) => ENTITIES[char]);
-  var paragraphs = (text) => text.split(/\n\s*\n/).map((part) => part.trim()).filter((part) => part !== "").map((part) => `<p>${escapeHtml(part).replace(/\n/g, "<br>")}</p>`).join("");
+  var paragraphs = (text) => text.split(/\n\s*\n/).map((part) => part.trim()).filter((part) => part !== "").map((part) => `<p>${escapeHtml(part).replace(/\n/g, "<br />")}</p>`).join("");
 
   // src/shared/idevice/questions/single-choice/runtime.ts
   function renderChoice(question, texts, actions) {
@@ -30,12 +30,16 @@
 </label></li>`).join(`
 `);
     const hint = question.hint.trim() ? `<details class="exe-activity-hint"><summary>${escapeHtml(texts.hint)}</summary><div class="exe-activity-text exe-activity-hint-content">${paragraphs(question.hint)}</div></details>` : "";
+    const result = (name, title, feedback = "") => `<div data-result="${name}" hidden="hidden"><p><strong>${escapeHtml(title)}</strong></p>${paragraphs(feedback)}</div>`;
     return `<fieldset class="exe-activity-question" data-question="${escapeHtml(question.id)}">
-<legend>${escapeHtml(question.text)}</legend>
+<legend class="exe-activity-text">${paragraphs(question.text)}</legend>
 ${hint}
 <ul class="exe-activity-options">
 ${options}
 </ul>
+${result("right", texts.right, question.feedbackRight)}
+${result("wrong", texts.wrong, question.feedbackWrong)}
+${result("unanswered", texts.choose)}
 <div class="exe-activity-result" role="status" tabindex="-1"></div>
 ${actions}
 </fieldset>`;
@@ -44,13 +48,11 @@ ${actions}
   class ChoiceQuestion {
     element;
     question;
-    texts;
     result;
     inputs;
-    constructor(element, question, texts, instanceId) {
+    constructor(element, question, instanceId) {
       this.element = element;
       this.question = question;
-      this.texts = texts;
       this.result = element.querySelector(".exe-activity-result");
       this.inputs = [...element.querySelectorAll('input[type="radio"]')];
       for (const input of this.inputs)
@@ -59,12 +61,11 @@ ${actions}
     check() {
       const answer = this.inputs.find((input) => input.checked)?.value;
       if (answer === undefined) {
-        this.show("unanswered", this.texts.choose, "");
+        this.show("unanswered");
         return "unanswered";
       }
       const right = answer === this.question.correctOptionId;
-      const feedback = right ? this.question.feedbackRight : this.question.feedbackWrong;
-      this.show(right ? "right" : "wrong", right ? this.texts.right : this.texts.wrong, feedback);
+      this.show(right ? "right" : "wrong");
       for (const input of this.inputs)
         input.disabled = true;
       return right ? "right" : "wrong";
@@ -87,16 +88,17 @@ ${actions}
       const list = this.element.querySelector(".exe-activity-options");
       list.append(...shuffle([...list.children]));
     }
-    show(result, title, feedback) {
+    show(result) {
       const alert = { right: "alert-success", wrong: "alert-danger", unanswered: "alert-warning" }[result];
       this.result.className = `exe-activity-result exe-activity-text alert ${alert} exe-activity-alert is-${result}`;
-      this.result.innerHTML = `<p><strong>${escapeHtml(title)}</strong></p>${paragraphs(feedback)}`;
+      const content = this.element.querySelector(`[data-result="${result}"]`)?.cloneNode(true);
+      this.result.replaceChildren(...content?.childNodes ?? []);
     }
   }
   var singleChoiceRuntime = {
     type: "single-choice",
     render: renderChoice,
-    mount: (element, question, texts, instanceId) => new ChoiceQuestion(element, question, texts, instanceId)
+    mount: (element, question, _texts, instanceId) => new ChoiceQuestion(element, question, instanceId)
   };
 
   // src/shared/idevice/data.ts
@@ -281,13 +283,11 @@ ${actions}
       this.shared = shared;
       this.page = pageOf(options);
       const { root, data, texts, ideviceName, total, instanceId } = options;
-      if (!root.id)
-        root.id = `exe-activity-${instanceId}`;
       const isInExe = this.page.eXe?.app?.isInExe?.() ?? false;
       this.game = {
         ...parseGrading(data),
-        main: root.id,
-        idevice: "exe-activity",
+        main: `exe-activity-status-${instanceId}`,
+        idevice: "exe-activity-status",
         id: instanceId,
         msgs: texts,
         idevicePath: isInExe ? this.page.eXe?.app?.getIdeviceInstalledExportPath?.(ideviceName) ?? "" : root.closest(".idevice_node")?.dataset.idevicePath ?? "",
@@ -306,12 +306,18 @@ ${actions}
     }
     async start(root) {
       const { game, shared } = this;
-      shared.report.showPassScoreNotice(game);
       if (!isGraded(game))
         return;
+      const status = `<div class="exe-activity-status"><span id="${escapeHtml(game.main)}" hidden="hidden"></span></div>`;
+      const instructions = root.querySelector(":scope > .exe-activity-instructions");
+      if (instructions)
+        instructions.insertAdjacentHTML("afterend", status);
+      else
+        root.insertAdjacentHTML("afterbegin", status);
+      shared.report.showPassScoreNotice(game);
       if (game.isScorm !== 0) {
-        const html = shared.scorm.addButtonScoreNew({ ...game, textButtonScorm: escapeHtml(game.textButtonScorm) });
-        root.insertAdjacentHTML("beforeend", html ?? "");
+        const button = game.isScorm === 2 ? `<button type="button" class="exe-activity-button is-secondary Games-SendScore">${escapeHtml(game.textButtonScorm)}</button>` : "";
+        root.insertAdjacentHTML("beforeend", `<div class="exe-activity-save">${button}<span class="Games-RepeatActivity" role="status"></span></div>`);
         root.querySelector(".Games-SendScore")?.addEventListener("click", () => shared.scorm.sendScoreNew(false, game));
       }
       if (game.evaluation)

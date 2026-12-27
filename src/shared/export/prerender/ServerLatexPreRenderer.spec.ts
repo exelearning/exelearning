@@ -425,6 +425,14 @@ describe('ServerLatexPreRenderer', () => {
             expect(decoded.questionsData[0].wrongAnswersValue).toBe('\\(z\\)|other');
         });
 
+        it('recursively pre-renders nested LaTeX for form-builder', async () => {
+            const html = buildIdevice('form-builder', { questions: [{ text: '\\(x^2\\)' }] });
+
+            const result = await renderer.preRender(html);
+
+            expect(decodeJsonAttr(result.html).questions[0].text).toContain('exe-math-rendered');
+        });
+
         it('recursively pre-renders nested LaTeX for scrambled-list', async () => {
             const html = buildIdevice('scrambled-list', {
                 instructions: '<p>Order: \\(a\\)</p>',

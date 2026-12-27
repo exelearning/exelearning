@@ -22,9 +22,6 @@ function fakeShared(calls: Call[]): Gamification {
         scorm: {
             registerActivity: record('registerActivity'),
             sendScoreNew: record('sendScoreNew'),
-            // Like the shared code: a block for the messages in both modes, the button only in manual mode.
-            addButtonScoreNew: game =>
-                `<div class="Games-GetScore">${game.isScorm === 2 ? `<input type="button" class="Games-SendScore" value="${game.textButtonScorm}">` : ''}<span class="Games-RepeatActivity"></span></div>`,
             getUserName: () => 'Ana',
             getPreviousScore: () => '4',
         },
@@ -81,11 +78,25 @@ describe('activity grading', () => {
         expect(grading).toBeNull();
     });
 
-    it('only asks for the notice when nothing is graded', async () => {
+    it('adds nothing to the page when nothing is graded', async () => {
         const grading = await start({});
         grading.update(4, true);
-        expect(names()).toEqual(['showPassScoreNotice']);
-        expect(grading.game).toMatchObject({ main: root.id, idevicePath: 'files/form-builder/', isInExe: false });
+        expect(names()).toEqual([]);
+        expect(root.innerHTML).toBe('');
+        expect(grading.game).toMatchObject({ idevicePath: 'files/form-builder/', isInExe: false });
+    });
+
+    it('gives the notices of the shared code one place, below the instructions', async () => {
+        root.innerHTML = '<div class="exe-activity-instructions"></div><div class="exe-activity-questions"></div>';
+        const { game } = await start({ evaluation: true, evaluationID: 'report-1' });
+        expect(names()).toEqual(['showPassScoreNotice', 'updateEvaluationIcon']);
+        expect([...root.children].map(child => child.className)).toEqual([
+            'exe-activity-instructions',
+            'exe-activity-status',
+            'exe-activity-questions',
+        ]);
+        // As the shared code looks for them: the notice before `main`, the icon in the closest `idevice`.
+        expect(document.getElementById(game.main)?.closest(`.${game.idevice}`)).toBe(root.children[1]);
     });
 
     it('takes the report icons from the installed iDevice inside eXe', async () => {
@@ -112,7 +123,7 @@ describe('activity grading', () => {
 
     it('leaves the sending to the button in manual mode', async () => {
         const grading = await start({ isScorm: 2, textButtonScorm: 'Send "now"' });
-        expect(root.querySelector<HTMLInputElement>('.Games-SendScore')?.value).toBe('Send "now"');
+        expect(root.querySelector('.Games-SendScore')?.textContent).toBe('Send "now"');
         grading.update(2, true);
         expect(names()).not.toContain('sendScoreNew');
         root.querySelector<HTMLButtonElement>('.Games-SendScore')?.click();

@@ -49,7 +49,13 @@ const SKIP_CONTENT_TAGS = new Set(['script', 'style', 'code', 'pre', 'textarea',
 // JSON iDevices whose LaTeX lives in NESTED fields (questions/answers/feedback)
 // and must be pre-rendered recursively inside data-idevice-json-data. Mirrors
 // RECURSIVE_JSON_LATEX_IDEVICES in public/app/common/LatexPreRenderer.js.
-const RECURSIVE_JSON_LATEX_IDEVICES = new Set(['trueorfalse', 'adaptative-quiz', 'scrambled-list', 'form']);
+const RECURSIVE_JSON_LATEX_IDEVICES = new Set([
+    'trueorfalse',
+    'adaptative-quiz',
+    'scrambled-list',
+    'form',
+    'form-builder',
+]);
 
 // JSON keys whose values are compared/used verbatim at runtime, or rendered in a
 // context that cannot show an SVG (access codes, identifiers, button labels placed

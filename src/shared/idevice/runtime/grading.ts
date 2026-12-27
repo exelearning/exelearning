@@ -9,9 +9,9 @@ import { escapeHtml } from './html';
 
 /** The options object the shared code reads and completes. */
 export interface Game extends GradingData {
-    /** Id of the element of the activity. */
+    /** Id of an element of the activity, next to which the notices go. */
     main: string;
-    /** Class of the element where the report icon goes. */
+    /** Class of the element around `main` where the report icon goes. */
     idevice: string;
     id: string;
     msgs: GradingTexts;
@@ -39,7 +39,6 @@ export interface Gamification {
     scorm: {
         registerActivity(game: Game): void;
         sendScoreNew(auto: boolean, game: Game): void;
-        addButtonScoreNew(game: Game): string | undefined;
         getUserName(api: ScormApi): string;
         getPreviousScore(api: ScormApi): string;
     };
@@ -59,7 +58,7 @@ export interface GradingPage {
 }
 
 export interface GradingOptions {
-    /** Element of the activity. It gets an id if it has none. */
+    /** Element of the activity. */
     root: HTMLElement;
     data: GradingData;
     texts: GradingTexts;
@@ -94,13 +93,12 @@ export class ActivityGrading {
         this.shared = shared;
         this.page = pageOf(options);
         const { root, data, texts, ideviceName, total, instanceId } = options;
-        if (!root.id) root.id = `exe-activity-${instanceId}`;
         const isInExe = this.page.eXe?.app?.isInExe?.() ?? false;
         this.game = {
             // Only the grading keys: the shared code keeps the object and needs nothing else of the data.
             ...parseGrading(data as unknown as Record<string, unknown>),
-            main: root.id,
-            idevice: 'exe-activity',
+            main: `exe-activity-status-${instanceId}`,
+            idevice: 'exe-activity-status',
             id: instanceId,
             msgs: texts,
             idevicePath: isInExe
@@ -125,13 +123,23 @@ export class ActivityGrading {
     /** Notice of the minimum score, save button, report icon and registration in the LMS. */
     async start(root: HTMLElement): Promise<void> {
         const { game, shared } = this;
-        shared.report.showPassScoreNotice(game);
         if (!isGraded(game)) return;
+        // The shared code puts its notices around `main`: here both end together, below the instructions.
+        const status = `<div class="exe-activity-status"><span id="${escapeHtml(game.main)}" hidden="hidden"></span></div>`;
+        const instructions = root.querySelector(':scope > .exe-activity-instructions');
+        if (instructions) instructions.insertAdjacentHTML('afterend', status);
+        else root.insertAdjacentHTML('afterbegin', status);
+        shared.report.showPassScoreNotice(game);
         if (game.isScorm !== 0) {
-            // The shared code writes the score messages into this block: with the button (2) and without it (1). It
-            // puts the button text into an attribute as it is, so the text goes escaped.
-            const html = shared.scorm.addButtonScoreNew({ ...game, textButtonScorm: escapeHtml(game.textButtonScorm) });
-            root.insertAdjacentHTML('beforeend', html ?? '');
+            // The shared code finds the button and the place for its messages by their `Games-` classes.
+            const button =
+                game.isScorm === 2
+                    ? `<button type="button" class="exe-activity-button is-secondary Games-SendScore">${escapeHtml(game.textButtonScorm)}</button>`
+                    : '';
+            root.insertAdjacentHTML(
+                'beforeend',
+                `<div class="exe-activity-save">${button}<span class="Games-RepeatActivity" role="status"></span></div>`,
+            );
             root.querySelector('.Games-SendScore')?.addEventListener('click', () =>
                 shared.scorm.sendScoreNew(false, game),
             );

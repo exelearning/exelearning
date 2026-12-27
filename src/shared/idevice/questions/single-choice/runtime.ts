@@ -15,12 +15,18 @@ export function renderChoice(question: SingleChoiceQuestion, texts: QuestionText
     const hint = question.hint.trim()
         ? `<details class="exe-activity-hint"><summary>${escapeHtml(texts.hint)}</summary><div class="exe-activity-text exe-activity-hint-content">${paragraphs(question.hint)}</div></details>`
         : '';
+    // In the page from the start, hidden: the exports turn the formulas of the page into images.
+    const result = (name: QuestionResult, title: string, feedback = '') =>
+        `<div data-result="${name}" hidden="hidden"><p><strong>${escapeHtml(title)}</strong></p>${paragraphs(feedback)}</div>`;
     return `<fieldset class="exe-activity-question" data-question="${escapeHtml(question.id)}">
-<legend>${escapeHtml(question.text)}</legend>
+<legend class="exe-activity-text">${paragraphs(question.text)}</legend>
 ${hint}
 <ul class="exe-activity-options">
 ${options}
 </ul>
+${result('right', texts.right, question.feedbackRight)}
+${result('wrong', texts.wrong, question.feedbackWrong)}
+${result('unanswered', texts.choose)}
 <div class="exe-activity-result" role="status" tabindex="-1"></div>
 ${actions}
 </fieldset>`;
@@ -34,7 +40,6 @@ export class ChoiceQuestion implements ActiveQuestion {
     constructor(
         readonly element: HTMLElement,
         readonly question: SingleChoiceQuestion,
-        private readonly texts: QuestionTexts,
         instanceId: string,
     ) {
         this.result = element.querySelector<HTMLElement>('.exe-activity-result')!;
@@ -48,12 +53,11 @@ export class ChoiceQuestion implements ActiveQuestion {
     check(): QuestionResult {
         const answer = this.inputs.find(input => input.checked)?.value;
         if (answer === undefined) {
-            this.show('unanswered', this.texts.choose, '');
+            this.show('unanswered');
             return 'unanswered';
         }
         const right = answer === this.question.correctOptionId;
-        const feedback = right ? this.question.feedbackRight : this.question.feedbackWrong;
-        this.show(right ? 'right' : 'wrong', right ? this.texts.right : this.texts.wrong, feedback);
+        this.show(right ? 'right' : 'wrong');
         for (const input of this.inputs) input.disabled = true;
         return right ? 'right' : 'wrong';
     }
@@ -82,16 +86,17 @@ export class ChoiceQuestion implements ActiveQuestion {
         list.append(...shuffle([...list.children]));
     }
 
-    private show(result: QuestionResult, title: string, feedback: string): void {
+    private show(result: QuestionResult): void {
         // Bootstrap alert, which every export carries; the class of the kit lets a style tell it apart.
         const alert = { right: 'alert-success', wrong: 'alert-danger', unanswered: 'alert-warning' }[result];
         this.result.className = `exe-activity-result exe-activity-text alert ${alert} exe-activity-alert is-${result}`;
-        this.result.innerHTML = `<p><strong>${escapeHtml(title)}</strong></p>${paragraphs(feedback)}`;
+        const content = this.element.querySelector(`[data-result="${result}"]`)?.cloneNode(true);
+        this.result.replaceChildren(...(content?.childNodes ?? []));
     }
 }
 
 export const singleChoiceRuntime: QuestionRuntime<SingleChoiceQuestion> = {
     type: 'single-choice',
     render: renderChoice,
-    mount: (element, question, texts, instanceId) => new ChoiceQuestion(element, question, texts, instanceId),
+    mount: (element, question, _texts, instanceId) => new ChoiceQuestion(element, question, instanceId),
 };

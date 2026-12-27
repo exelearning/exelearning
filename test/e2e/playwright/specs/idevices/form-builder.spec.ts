@@ -118,6 +118,9 @@ test.describe('form-builder iDevice', () => {
         // The shared code of the export tells the learner the mark, because it is not the usual 5.
         const view = page.locator(NODE).first();
         await expect(view.locator('.exe-pass-score-notice')).toContainText('7');
+        // The state is told with words: an icon there was taken for one more option.
+        await expect(view.locator('.exe-activity-status')).toContainText('Incomplete activity');
+        await expect(view.locator('.exe-activity-status img')).toBeHidden();
     });
 
     test('lets the author change the texts of learners in the Texts tab, laid out in columns', async ({

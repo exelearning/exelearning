@@ -20,7 +20,8 @@ findings in [research.md](research.md). Update this file as work lands.
 2. Grading: wrap the existing shared SCORM code with types.
 3. Rich text (D18): full editor for instructions, simple and optional for statement and feedback; feedback per
    option (D2).
-4. Verify HTML5, SCORM, ePub and static exports.
+4. Try the SCORM packages in a real LMS and the ePub in real readers. The exports are checked by
+   `form-builder-export.spec.ts`.
 
 ## Required before publishing the first iDevice of the kit
 
@@ -73,7 +74,7 @@ Only if the proposal is approved:
 - [ ] Export: render, behaviour, feedback and score on screen done; registering the score pending.
 - [x] Generic build script (`scripts/build-idevices.ts`); bundles in `public/files/perm/idevices/base/form-builder/`.
 - [x] Registration (`config.xml`, exporter list).
-- [ ] E2E: create → edit → save → reload → preview done; exports and static build pending.
+- [x] E2E: create → edit → save → reload → preview → every export, also from the static build.
 
 ### Phase 5 — Visual design and style guide
 
@@ -97,6 +98,11 @@ Only if the proposal is approved:
 - 2026-12-21: first version of the kit and of `form-builder` working in the application (D9–D12).
 - 2026-12-22: first design review applied: errors without moving fields, Bootstrap alerts, Feather icons, folding
   list with drag and drop, centred width, `overflow: clip` in focused edition (D13, D14).
+
+- 2026-12-27: exports checked (HTML5, single page, IMS, SCORM 1.2 and 2004, ePub), from the server and the static
+  build. ePub pages are XHTML: markup inserted while the activity runs must be valid XML (`<br />`, `<img … />`).
+  Fixed in the kit and in `showEvaluationIcon` (`common.js`), which failed in every iDevice with progress report.
+  Found and left as it was: `Scorm2004Exporter` does not add the eXeLearning logo to the package.
 
 ## References
 

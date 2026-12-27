@@ -342,6 +342,10 @@ Chosen on 2026-12-23, not yet implemented.
   but most classic iDevices also call `tinymce` directly to read and write.
 - The form is redrawn when items are added or moved, which would break an open editor: fields need to release what
   they use in the edition too, not only in the export.
+- Plain text and HTML look the same: the export wraps the plain text in paragraphs too, and every text of the author
+  has the class `exe-activity-text`, which sets the space between them. Checked on 2026-12-27 for the statement, in the
+  editor and in the 11 base styles. To be decided with the editor: HTML does not allow `<p>` inside `<legend>`
+  (browsers accept it, an ePub validator may not); a group named with `aria-labelledby` would.
 - Images in options: a field of its own with alternative text, rather than an editor. To be designed. Today the 2.9
   import removes the HTML of the options, images included (`MultichoiceHandler.ts`).
 
@@ -356,6 +360,17 @@ Chosen on 2026-12-23, not yet implemented.
   export when that happens, so the kit watches the document (`runtime/lifetime.ts`) until then.
   Moving an activity within the page does not close it. An exported page is released whole by the browser.
 - **Why:** a single, standard mechanism, and no change in the core.
+
+### D20. The content is in the page; JavaScript only brings it to life
+
+- `render(data)` writes the whole activity as HTML when it is saved, and every export carries it. `mount` adds the
+  behaviour to what is already there: it draws no content. Also for the feedback, which is in the page, hidden.
+- Only what depends on the learner is written by JavaScript: score, state in the progress report, SCORM messages.
+- **Why:** search engines, ePub readers without JavaScript and printing get the content, and the exporter can turn its
+  formulas into images. `exe_export.js` has a list of classic iDevices that are drawn when the page opens: a migrated
+  iDevice has to leave it. Checked by `form-builder-export.spec.ts`, with JavaScript off.
+- Formulas: written as they are by the author and converted by the exporter, both in the page and in the data, which is
+  why `form-builder` is in `RECURSIVE_JSON_LATEX_IDEVICES` (`LatexPreRenderer.js` and `ServerLatexPreRenderer.ts`).
 
 ### D12. First version: what is left out
 

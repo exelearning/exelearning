@@ -2,11 +2,11 @@ const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;
 
 export const escapeHtml = (text: string): string => text.replace(/[&<>"']/g, char => ENTITIES[char]);
 
-/** Plain text written by the author, as paragraphs. Blank text gives nothing. */
+/** Plain text written by the author, as paragraphs. Blank text gives nothing. Valid XML too, for ePub. */
 export const paragraphs = (text: string): string =>
     text
         .split(/\n\s*\n/)
         .map(part => part.trim())
         .filter(part => part !== '')
-        .map(part => `<p>${escapeHtml(part).replace(/\n/g, '<br>')}</p>`)
+        .map(part => `<p>${escapeHtml(part).replace(/\n/g, '<br />')}</p>`)
         .join('');

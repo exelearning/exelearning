@@ -20,7 +20,7 @@
     display: none;
 }
 /*
- * Texts of the author (instructions, hint, feedback): the kit sets the space between their paragraphs. The repeated
+ * Texts of the author (instructions, statement, hint, feedback): the kit sets the space between their paragraphs. The repeated
  * class outranks Bootstrap and the workarea, which gives every paragraph of an iDevice 12px above and below.
  */
 .exe-activity.exe-activity .exe-activity-text > * {
@@ -47,7 +47,6 @@
     font-size: 1em;
     font-weight: 700;
     line-height: 1.4;
-    white-space: pre-line;
 }
 .exe-activity .exe-activity-options {
     margin: 0;
@@ -61,11 +60,11 @@
 /* The whole row answers, so its edge shows how far it reaches. */
 .exe-activity .exe-activity-option {
     display: flex;
-    align-items: center;
+    /* The control goes with the first line, however many there are. The padding makes one line 44px high. */
+    align-items: baseline;
     gap: 0.75em;
-    min-height: 44px;
     margin: 0;
-    padding: 0.5em 0.9em;
+    padding: max(0.5em, (42px - 1lh) / 2) 0.9em;
     border: 1px solid var(--exe-activity-line);
     border-radius: var(--exe-activity-radius);
     cursor: pointer;
@@ -89,6 +88,9 @@
     width: 18px;
     height: 18px;
     margin: 0;
+    font-size: inherit;
+    /* From resting on the line to the middle of its letters. */
+    transform: translateY(calc(9px - 0.35em));
     accent-color: var(--exe-activity-button);
 }
 .exe-activity-hint {
@@ -158,6 +160,43 @@
     outline: 2px solid var(--exe-activity-focus);
     outline-offset: 2px;
     box-shadow: none;
+}
+/*
+ * State in the progress report and minimum score, in one quiet line. The shared code writes them with Bootstrap
+ * utilities, which are !important, and so must be what replaces them.
+ */
+.exe-activity-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    font-size: 0.9em;
+}
+.exe-activity .exe-activity-status > :is(.Games-ReportIconDiv, .exe-pass-score-notice) {
+    width: auto !important;
+    margin: 0 1.5em 1em 0 !important;
+    color: inherit !important;
+    text-align: start !important;
+}
+/* Text only: it says it all, and an icon next to the questions looks like an option or like their correction. */
+.exe-activity .Games-ReportIconDiv img {
+    display: none !important;
+}
+.exe-activity .Games-ReportIconDiv span {
+    font-size: 1em !important;
+}
+/* Saving the score in the LMS: the button, if any, and what the shared code says about it. */
+.exe-activity-save {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5em 1em;
+    margin-top: 1.25em;
+    padding-top: 1em;
+    border-top: 1px solid var(--exe-activity-line);
+    font-size: 0.9em;
+}
+.exe-activity .exe-activity-save .exe-activity-button {
+    margin: 0;
 }
 /*
  * Result: a Bootstrap alert with its own colours, which a style may change. The text says what happened.
