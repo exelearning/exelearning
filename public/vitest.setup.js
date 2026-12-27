@@ -28,6 +28,71 @@ try {
 }
 
 // ============================================================================
+// Cancel real timers that outlive their test file
+// ============================================================================
+// Code under test sometimes schedules real timers that no test waits for
+// (polling loops such as the MathJax readiness check, library animations,
+// delayed UI refreshes). Under the full suite's load they can fire after
+// Vitest has torn down the file's DOM environment, and the late callback then
+// throws (`window is not defined`, `document is not defined`, a foreign
+// `Event`) as an *unhandled error* that fails an otherwise green run.
+// Track the real timers each test file creates and cancel the ones still
+// pending once all of that file's tests have finished. Fake timers
+// (vi.useFakeTimers) replace these globals while active and are unaffected.
+const pendingRealTimers = new Set();
+const realSetTimeout = globalThis.setTimeout;
+const realClearTimeout = globalThis.clearTimeout;
+const realSetInterval = globalThis.setInterval;
+const realClearInterval = globalThis.clearInterval;
+
+function copyTimerStatics(wrapper, original) {
+  for (const key of Reflect.ownKeys(original)) {
+    if (!(key in wrapper)) {
+      try {
+        wrapper[key] = original[key];
+      } catch {
+        // Non-writable statics are not needed by the code under test.
+      }
+    }
+  }
+  return wrapper;
+}
+
+globalThis.setTimeout = copyTimerStatics(function setTimeout(callback, ...rest) {
+  if (typeof callback !== 'function') return realSetTimeout(callback, ...rest);
+  const handle = realSetTimeout((...args) => {
+    pendingRealTimers.delete(handle);
+    return callback(...args);
+  }, ...rest);
+  pendingRealTimers.add(handle);
+  return handle;
+}, realSetTimeout);
+
+globalThis.clearTimeout = copyTimerStatics(function clearTimeout(handle) {
+  pendingRealTimers.delete(handle);
+  return realClearTimeout(handle);
+}, realClearTimeout);
+
+globalThis.setInterval = copyTimerStatics(function setInterval(callback, ...rest) {
+  const handle = realSetInterval(callback, ...rest);
+  pendingRealTimers.add(handle);
+  return handle;
+}, realSetInterval);
+
+globalThis.clearInterval = copyTimerStatics(function clearInterval(handle) {
+  pendingRealTimers.delete(handle);
+  return realClearInterval(handle);
+}, realClearInterval);
+
+afterAll(() => {
+  for (const handle of pendingRealTimers) {
+    realClearTimeout(handle);
+    realClearInterval(handle);
+  }
+  pendingRealTimers.clear();
+});
+
+// ============================================================================
 // Bun:test Compatibility Layer
 // ============================================================================
 // Make bun:test functions available globally so tests don't need to change imports

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import type { SingleChoiceQuestion } from '../../shared/idevice/questions/single-choice/data';
 import type { Game, Gamification } from '../../shared/idevice/runtime/grading';
 import { installDom, query } from '../../shared/idevice/testing/dom';
 import { type FormBuilderData, formBuilderData, textFor } from './data';
@@ -39,7 +40,7 @@ describe('form-builder runtime', () => {
     let restore: () => void;
     const runtime = formBuilderRuntime();
 
-    const show = (data: ReturnType<typeof sample>) => {
+    const show = (data: Record<string, unknown> & { ideviceId: string }) => {
         const host = document.body.appendChild(document.createElement('div'));
         host.id = data.ideviceId;
         host.innerHTML = runtime.renderView(data, null, '<div class="t">{content}</div>') as string;
@@ -90,7 +91,7 @@ describe('form-builder runtime', () => {
             feedbackWrong: html('<p><em>Read</em> $& again</p>'),
         };
         const data = { ...sample(), instructions: html('<p><b>Go</b></p>'), questions: [rich] };
-        const host = show(data as unknown as ReturnType<typeof sample>);
+        const host = show(data);
         expect(query('.exe-activity-instructions', host).innerHTML).toBe('<p><b>Go</b></p>');
         expect(query('legend', host).innerHTML).toBe('<p>H<sub>2</sub>O?</p>');
         const first = card(host, 0);
@@ -188,7 +189,7 @@ describe('form-builder runtime', () => {
     it('shows the feedback itself and not a copy, also after trying again', () => {
         const html = { format: 'html', value: '<p class="effect">Read</p>' };
         const data = { ...sample(), questions: [{ ...question('q1'), feedbackWrong: html }] };
-        const host = show(data as unknown as ReturnType<typeof sample>);
+        const host = show(data);
         const effect = query('.effect', host);
         const first = card(host, 0);
         for (let time = 0; time < 2; time++) {
@@ -285,7 +286,6 @@ describe('form-builder runtime', () => {
             scorm: {
                 registerActivity: () => {},
                 sendScoreNew: (_auto: boolean, game: Game) => record('sent')(game),
-                addButtonScoreNew: () => '',
                 getUserName: () => '',
                 getPreviousScore: () => '',
             },
@@ -322,7 +322,8 @@ describe('form-builder data', () => {
             questions: [null, 'text', { options: [{ text: 'Only' }], correctOptionId: 'x' }],
         });
         expect(data.questions).toHaveLength(1);
-        expect(data.questions.every(item => item.options.length === 2 && item.correctOptionId === '')).toBe(true);
+        const questions = data.questions as SingleChoiceQuestion[];
+        expect(questions.every(item => item.options.length === 2 && item.correctOptionId === '')).toBe(true);
         expect(data.behaviour).toEqual({
             feedback: 'each',
             retry: true,

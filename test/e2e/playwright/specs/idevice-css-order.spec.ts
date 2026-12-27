@@ -56,7 +56,7 @@ test('the theme wins over the styles of an iDevice in the editor, as in exported
         page.evaluate(() => {
             const styles = [...document.querySelectorAll('head style')];
             const form = styles.findIndex(style => style.getAttribute('status') === 'edition');
-            return form > styles.findLastIndex(style => style.classList.contains('theme-style'));
+            return form > styles.map(style => style.classList.contains('theme-style')).lastIndexOf(true);
         });
     await expect.poll(formAfterTheme).toBe(true);
 });

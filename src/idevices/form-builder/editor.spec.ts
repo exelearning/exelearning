@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import type { SingleChoiceQuestion } from '../../shared/idevice/questions/single-choice/data';
 import { buttonNamed, installDom, query, type } from '../../shared/idevice/testing/dom';
 import { type FormBuilderData, TEXT_KEYS } from './data';
 import { formBuilderEdition, formBuilderForStorage } from './editor';
@@ -76,8 +77,9 @@ describe('form-builder edition', () => {
         radio.dispatchEvent(new Event('change'));
 
         const data = save();
-        expect(data.questions[0].text).toBe('Capital of Italy?');
-        expect(data.questions[0].correctOptionId).toBe(data.questions[0].options[0].id);
+        const question = data.questions[0] as SingleChoiceQuestion;
+        expect(question.text).toBe('Capital of Italy?');
+        expect(question.correctOptionId).toBe(question.options[0].id);
         expect(data.defaultTexts.check).toBe('Check');
         expect(document.querySelector('.is-correct')).not.toBeNull();
     });
@@ -160,7 +162,7 @@ describe('form-builder edition', () => {
     it('duplicates a question with ids of its own', () => {
         edition.init(host, stored());
         buttonNamed('Duplicate: Question 1').click();
-        const [one, two] = save().questions;
+        const [one, two] = save().questions as SingleChoiceQuestion[];
         expect(two.text).toBe(one.text);
         expect(two.id).not.toBe(one.id);
         expect(two.correctOptionId).toBe(two.options[0].id);

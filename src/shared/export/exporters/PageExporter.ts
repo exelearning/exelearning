@@ -106,20 +106,6 @@ export class PageExporter extends Html5Exporter {
             // Fetch translated nav labels for the content language (includes license)
             const navLabels = await this.fetchNavLabels(meta.language || 'en', meta.license);
 
-            // 1. Generate single-page HTML with all content
-            const html = this.generateSinglePageHtml(
-                pages,
-                meta,
-                usedIdevices,
-                faviconInfo,
-                [],
-                includeMathJax,
-                navLabels,
-                materialIconDataUris,
-                themeRootFiles,
-            );
-            this.zip.addFile('index.html', html);
-
             // 2. Add base CSS (fetch from content/css)
             const contentCssFiles = await this.resources.fetchContentCss();
             const baseCss = contentCssFiles.get('content/css/base.css');
@@ -190,7 +176,8 @@ export class PageExporter extends Html5Exporter {
             // But we still need to make sure iDevice specific resources (like icons) are handled.
             // PageRenderer.renderSinglePage calls ideviceRenderer.renderBlock which handles structure.
 
-            // 7. Generate single page HTML
+            // 7. Generate single page HTML (once, now that the required libraries are known).
+            // It is always stored as index.html: options.filename names the ZIP archive, not an entry.
             let singlePageHtml = await this.generateSinglePageHtml(
                 pages,
                 meta,
@@ -212,7 +199,7 @@ export class PageExporter extends Html5Exporter {
                 singlePageHtml = latexResult.html;
                 latexWasRendered = latexResult.latexRendered;
             }
-            this.zip.addFile(options?.filename || 'index.html', singlePageHtml);
+            this.zip.addFile('index.html', singlePageHtml);
 
             // Append the pre-rendered LaTeX CSS to base.css (overwrites the earlier
             // entry) so the baked SVG renders correctly without the MathJax engine.

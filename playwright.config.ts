@@ -31,9 +31,6 @@ if (isRunningOnlyStatic) {
 // Shared environment for dynamic server (chromium/firefox)
 const dynamicServerEnv = {
     NODE_ENV: 'test',
-    APP_ENV: 'test',
-    API_JWT_SECRET: 'e2e-only-api-jwt-secret-not-for-production-000000000001',
-    APP_SECRET: 'e2e-only-platform-secret-not-for-production-000000000001',
     DB_PATH: ':memory:',
     // FIX: '/tmp/' usually does not exist on Windows.
     // We use the OS temporary folder dynamically.
@@ -78,7 +75,8 @@ const dynamicWebServer = process.env.E2E_BASE_URL
 
 // Static server config (port 3002)
 const staticWebServer = {
-    command: 'bun x serve dist/static -p 3002 --no-request-logging',
+    // Keep nested index.html URLs intact so iframe-relative scripts resolve as on nginx.
+    command: 'bun x serve dist/static -p 3002 --no-request-logging -c ../../test/e2e/playwright/serve.json',
     url: 'http://localhost:3002',
     reuseExistingServer: !process.env.CI,
     timeout: 120 * 1000, // 2 minutes to start
@@ -103,7 +101,9 @@ function getWebServerConfig() {
         return dynamicWebServer;
     }
     // Mixed or all projects - start both servers
-    return [dynamicWebServer, staticWebServer].filter(Boolean);
+    return [dynamicWebServer, staticWebServer].filter((server): server is NonNullable<typeof server> =>
+        Boolean(server),
+    );
 }
 
 export default defineConfig({
@@ -147,10 +147,16 @@ export default defineConfig({
     // or fewer behave exactly as before, larger ones simply stop over-committing.
     //
     // Deliberately NOT a timeout increase: the pages were dead, so no amount of waiting
-    // would have helped — it would only have hidden the failure for longer.
-    //
-    // CI is untouched. `ubuntu-latest` has 4 cores, so '100%' there already resolves to 4,
-    // which is why this never reproduced in CI and only bit developer machines.
+    // would have helped — it would only have hidden the failure for longer. A Firefox
+    // `context.newPage()` on ubuntu-latest stayed pending until a 180s test timeout
+    // closed the browser (run 39160048282). That runner has 4 cores, so '100%' is 4
+    // editors at once. The Firefox job in `.github/workflows/e2e.yml` passes
+    // `--workers=2`. Chromium and static stay at 100%. The auth fixture aborts a
+    // Firefox newPage that does not return, including browser.newPage(), and
+    // opens the page on a new context of the browser Playwright already
+    // launched. A relaunch stays on that same browser type. Closing the stalled
+    // context is what lets the next newPage succeed, so the first attempt does
+    // it itself.
     workers: process.env.CI ? '100%' : Math.min(4, Math.max(1, Math.floor(os.cpus().length * 0.8))),
 
     /* Reporter to use */

@@ -5,7 +5,7 @@
  * Uses Dependency Injection pattern for testability
  */
 import type { Kysely } from 'kysely';
-import type { Database, Asset, NewAsset } from '../db/types';
+import type { Database, Asset } from '../db/types';
 import * as assetQueries from '../db/queries/assets';
 import { db as defaultDb } from '../db/client';
 import * as fflateModule from 'fflate';
@@ -414,7 +414,7 @@ export function createFolderManagerService(deps: FolderManagerDeps = {}): Folder
         const originalFilePath = original.storage_path ? tryResolveAssetStoragePath(original.storage_path) : null;
 
         let newStoragePath: string;
-        let newFilePath: string;
+        let newFilePath: string | undefined;
         try {
             if (!originalFilePath) {
                 throw new Error('source storage path is not resolvable');
@@ -424,13 +424,18 @@ export function createFolderManagerService(deps: FolderManagerDeps = {}): Folder
             await fs.ensureDir(path.dirname(newFilePath));
             await fs.copy(originalFilePath, newFilePath);
         } catch (err) {
+            // The <clientId> directory is new and owned by this duplicate, so
+            // removing it after a failed copy leaves no empty orphan behind.
+            if (newFilePath) {
+                await fs.remove(path.dirname(newFilePath)).catch(() => {});
+            }
             return { success: false, error: `Failed to copy file: ${(err as Error).message}` };
         }
 
         // Create new asset record. A database failure is reported as such, and
         // the already-copied file is removed so no untracked orphan remains.
         try {
-            const newAssetData: NewAsset = {
+            const newAssetData = {
                 project_id: projectId,
                 filename: newFilename,
                 storage_path: newStoragePath,
@@ -580,8 +585,11 @@ export function createFolderManagerService(deps: FolderManagerDeps = {}): Folder
                 continue;
             }
 
-            // Calculate folder path within target
-            const dirname = path.dirname(entryPath);
+            // Calculate folder path within target. ZIP entry names always use
+            // '/', so '.' and '..' segments (and repeated slashes) are resolved
+            // with POSIX semantics; the Zip Slip check above already rejected
+            // any entry that would escape the extraction root.
+            const dirname = path.posix.dirname(path.posix.normalize(entryPath));
             const entryFilename = path.basename(entryPath);
 
             // Skip hidden files
@@ -592,6 +600,13 @@ export function createFolderManagerService(deps: FolderManagerDeps = {}): Folder
             // Build the full folder path
             const assetFolderPath =
                 dirname === '.' ? targetFolder : targetFolder ? `${targetFolder}/${dirname}` : dirname;
+
+            // Store only folder paths the other folder operations accept, so the
+            // extracted folder can later be renamed, moved or deleted. Entries in
+            // hidden or otherwise invalid folders (e.g. '.git/', 'CON/') are skipped.
+            if (!isValidFolderPath(assetFolderPath)) {
+                continue;
+            }
 
             // Track folders
             if (dirname !== '.') {
@@ -678,7 +693,7 @@ export function createFolderManagerService(deps: FolderManagerDeps = {}): Folder
             const hash = crypto.createHash('sha256').update(data).digest('hex');
 
             // Create asset record
-            const newAssetData: NewAsset = {
+            const newAssetData = {
                 project_id: projectId,
                 filename: entryFilename,
                 storage_path: storagePath,

@@ -47,6 +47,16 @@ describe('Locale translations', () => {
     expect(document.querySelector('body').getAttribute('lang')).toBe('fr');
   });
 
+  it('declares the UI language on the document element (#2857)', async () => {
+    // Browsers read the page language from <html lang>, not <body lang>, to
+    // decide whether to offer a translation.
+    document.documentElement.setAttribute('lang', 'en');
+
+    await locale.setLocaleLang('es');
+
+    expect(document.documentElement.getAttribute('lang')).toBe('es');
+  });
+
   it('loadTranslationsStrings populates strings via api', async () => {
     await locale.setLocaleLang('es');
     await locale.loadTranslationsStrings();

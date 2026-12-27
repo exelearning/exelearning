@@ -1397,10 +1397,11 @@
       if (next && !options.contains(next))
         form.touch(correctPath);
     });
-    const feedback = (key, label) => richTextField(form, { target: question, key, path: `${path}.${key}`, label, editor: "optional" });
+    const common = question;
+    const feedback = (key, label) => richTextField(form, { target: common, key, path: `${path}.${key}`, label, editor: "optional" });
     return [
       richTextField(form, {
-        target: question,
+        target: common,
         key: "text",
         path: `${path}.text`,
         label: _("Statement"),
@@ -1412,7 +1413,7 @@
         path: `${path}.feedback`,
         title: _("Feedback (optional)"),
         open: Boolean(question.feedbackRight || question.feedbackWrong || question.hint)
-      }, feedback("feedbackRight", _("Message shown when answer is correct")), feedback("feedbackWrong", _("Message shown when answer is wrong")), textField(form, { target: question, key: "hint", path: `${path}.hint`, label: _("Hint") }))
+      }, feedback("feedbackRight", _("Message shown when answer is correct")), feedback("feedbackWrong", _("Message shown when answer is wrong")), textField(form, { target: common, key: "hint", path: `${path}.hint`, label: _("Hint") }))
     ];
   }
 

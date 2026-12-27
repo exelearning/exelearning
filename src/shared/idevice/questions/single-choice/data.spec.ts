@@ -13,7 +13,7 @@ describe('single-choice data', () => {
     it('reads a stored question as it is', () => {
         const stored = {
             id: 'q7',
-            type: 'single-choice',
+            type: 'single-choice' as const,
             text: 'One?',
             options: [
                 { id: 'x', text: 'Yes' },

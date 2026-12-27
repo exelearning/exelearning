@@ -464,12 +464,14 @@ Returns all assets in the project.
       "mimeType": "image/jpeg",
       "size": 102400,
       "folderPath": "images",
-      "createdAt": "2024-01-15T10:30:00Z",
-      "updatedAt": "2024-01-16T14:20:00Z"
+      "createdAt": 1705314600000,
+      "updatedAt": 1705414800000
     }
   ]
 }
 ```
+
+`createdAt` and `updatedAt` are Unix timestamps in milliseconds, or `null` when unknown.
 
 ### Upload Asset
 
@@ -479,8 +481,13 @@ Content-Type: multipart/form-data
 
 file: <binary>
 clientId: (optional) UUID for the asset
-folderPath: (optional) Virtual folder path
+folderPath: (optional) Virtual folder path, e.g. "images/icons" ("" is the root)
 ```
+
+`folderPath` is stored as a relative POSIX path: `\` is treated as `/`, empty, `.` and `..`
+segments are dropped (not resolved), leading/trailing dots are stripped from each segment and other
+characters outside `[A-Za-z0-9_.-]` become `_`. For example, `../media` is stored as `media` and
+`/images/../etc/` as `images/etc`.
 
 **Response (201 Created):**
 ```json
@@ -493,8 +500,8 @@ folderPath: (optional) Virtual folder path
     "mimeType": "image/jpeg",
     "size": 102400,
     "folderPath": "",
-    "createdAt": "2024-01-15T10:30:00Z",
-    "updatedAt": "2024-01-15T10:30:00Z"
+    "createdAt": 1705314600000,
+    "updatedAt": 1705314600000
   }
 }
 ```

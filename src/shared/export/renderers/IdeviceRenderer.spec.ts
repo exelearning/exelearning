@@ -810,6 +810,16 @@ describe('IdeviceRenderer', () => {
 
             expect(scripts[0]).toBe('<script src="../idevices/text/text.js"></script>');
         });
+
+        // Issue #2705: the server exporter used to emit the main iDevice file first and
+        // the remaining files alphabetically, so OrbitControls.js ran before three.min.js
+        // and the exported panorama lost its controls. config.xml declares the real order.
+        it('should emit three-sixty-viewer scripts in config.xml order (issue #2705)', () => {
+            const scripts = renderer.getJsScripts(['three-sixty-viewer'], '');
+            const files = scripts.map(tag => tag.match(/idevices\/three-sixty-viewer\/([^"]+)"/)?.[1]);
+
+            expect(files).toEqual(['three.min.js', 'OrbitControls.js', 'three-sixty-viewer.js']);
+        });
     });
 
     describe('getCssLinkInfo', () => {
@@ -1983,7 +1993,7 @@ describe('IdeviceRenderer', () => {
 
         it('names the node and its export path after the 3dmol folder', () => {
             const html = renderer.render(
-                { id: 'mol-1', type: '3dmol', order: 0, content: '<div class="dmole-IDevice"></div>' },
+                { id: 'mol-1', type: '3dmol', order: 0, content: '<div class="dmole-IDevice"></div>', properties: {} },
                 { basePath: '../', includeDataAttributes: true },
             );
 
@@ -2008,7 +2018,7 @@ describe('IdeviceRenderer', () => {
 
         it('keeps resolving a legacy alias to the folder it names', () => {
             const html = renderer.render(
-                { id: 'dl-1', type: 'download-package', order: 0, content: '<p>x</p>' },
+                { id: 'dl-1', type: 'download-package', order: 0, content: '<p>x</p>', properties: {} },
                 { basePath: '', includeDataAttributes: true },
             );
 

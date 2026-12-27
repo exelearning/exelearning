@@ -31,7 +31,8 @@ describe('texts tab', () => {
 
     it('stores the default texts of every definition', () => {
         form = new EditionForm<Data>(host(), { texts: empty(), defaultTexts: empty() }, [textsSection(() => activity)]);
-        expect(defaultTexts([...activity, ...grading.definitions])).toEqual({
+        const texts: Record<string, string> = defaultTexts([...activity, ...grading.definitions]);
+        expect(texts).toEqual({
             check: 'Check',
             score: 'Score: %1 / %2',
             msgYouScore: 'Your score',

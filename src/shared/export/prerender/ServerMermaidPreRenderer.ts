@@ -31,6 +31,9 @@ let renderCounter = 0;
 const CHAR_WIDTH = 8;
 const LINE_HEIGHT = 16;
 
+/** Width of a Gantt chart, whose container jsdom cannot measure. */
+const GANTT_WIDTH = 1200;
+
 /** Elements that draw nothing where they stand, so take no room in their parent's box. */
 const NOT_DRAWN = new Set([
     'style',
@@ -275,23 +278,18 @@ export class ServerMermaidPreRenderer implements ServerMermaidPreRendererInterfa
             };
         }
 
-        // Set up minimal browser globals that Mermaid expects
-        // @ts-expect-error - Adding globals for Mermaid compatibility
-        global.window = window;
-        // @ts-expect-error - Adding globals for Mermaid compatibility
-        global.document = window.document;
-        // @ts-expect-error - Adding globals for Mermaid compatibility
-        global.navigator = window.navigator;
-        // @ts-expect-error - Adding globals for Mermaid compatibility
-        global.Element = window.Element;
-        // @ts-expect-error - Adding globals for Mermaid compatibility
-        global.HTMLElement = window.HTMLElement;
-        // @ts-expect-error - Adding globals for Mermaid compatibility
-        global.SVGElement = window.SVGElement;
+        // Set up minimal browser globals that Mermaid expects.
+        // jsdom's DOMWindow is not assignable to lib.dom Window; install them by name.
+        const globalScope = globalThis as unknown as Record<string, unknown>;
+        globalScope.window = window;
+        globalScope.document = window.document;
+        globalScope.navigator = window.navigator;
+        globalScope.Element = window.Element;
+        globalScope.HTMLElement = window.HTMLElement;
+        globalScope.SVGElement = window.SVGElement;
         // Mermaid builds each diagram's styles in a constructed stylesheet; without it every
         // diagram fails to render and the export keeps the source instead.
-        // @ts-expect-error - Adding globals for Mermaid compatibility
-        global.CSSStyleSheet = window.CSSStyleSheet;
+        globalScope.CSSStyleSheet = window.CSSStyleSheet;
 
         try {
             // Import mermaid from npm package (cached for subsequent initializations)
@@ -321,7 +319,10 @@ export class ServerMermaidPreRenderer implements ServerMermaidPreRendererInterfa
                 // Use simple settings for server-side rendering
                 flowchart: { useMaxWidth: true },
                 sequence: { useMaxWidth: true },
-                gantt: { useMaxWidth: true },
+                // A Gantt chart takes its width from its container, and jsdom measures none: at
+                // 0px the chart is drawn with bars of negative width and cannot be seen. Give it
+                // the width Mermaid itself falls back to when there is nothing to measure.
+                gantt: { useMaxWidth: true, useWidth: GANTT_WIDTH },
             });
 
             this.initialized = true;
@@ -394,7 +395,7 @@ export class ServerMermaidPreRenderer implements ServerMermaidPreRendererInterfa
         if (this.initializationFailed || !this.mermaid) {
             return {
                 html,
-                hasMermaid: hasMermaidInHtml || hasMermaidInJson,
+                hasMermaid: Boolean(hasMermaidInHtml || hasMermaidInJson),
                 mermaidRendered: false,
                 count: 0,
             };
@@ -513,7 +514,7 @@ export class ServerMermaidPreRenderer implements ServerMermaidPreRendererInterfa
 
         return {
             html: result,
-            hasMermaid: hasMermaidInHtml || hasMermaidInJson,
+            hasMermaid: Boolean(hasMermaidInHtml || hasMermaidInJson),
             mermaidRendered: renderedCount > 0,
             count: renderedCount,
         };
@@ -529,20 +530,14 @@ export class ServerMermaidPreRenderer implements ServerMermaidPreRendererInterfa
         this.initialized = false;
 
         // Clean up global references
-        // @ts-expect-error - Cleaning up globals
-        delete global.window;
-        // @ts-expect-error - Cleaning up globals
-        delete global.document;
-        // @ts-expect-error - Cleaning up globals
-        delete global.navigator;
-        // @ts-expect-error - Cleaning up globals
-        delete global.Element;
-        // @ts-expect-error - Cleaning up globals
-        delete global.HTMLElement;
-        // @ts-expect-error - Cleaning up globals
-        delete global.SVGElement;
-        // @ts-expect-error - Cleaning up globals
-        delete global.CSSStyleSheet;
+        const globalScope = globalThis as unknown as Record<string, unknown>;
+        delete globalScope.window;
+        delete globalScope.document;
+        delete globalScope.navigator;
+        delete globalScope.Element;
+        delete globalScope.HTMLElement;
+        delete globalScope.SVGElement;
+        delete globalScope.CSSStyleSheet;
     }
 }
 
@@ -565,5 +560,5 @@ interface MermaidConfig {
     secure?: string[];
     flowchart?: { useMaxWidth?: boolean; htmlLabels?: boolean };
     sequence?: { useMaxWidth?: boolean };
-    gantt?: { useMaxWidth?: boolean };
+    gantt?: { useMaxWidth?: boolean; useWidth?: number };
 }

@@ -486,6 +486,11 @@ interface Theme {
     type: 'base' | 'site' | 'admin' | 'user';
     url: string; // Used by Theme class to build path
     description: string;
+    version?: string;
+    author?: string;
+    authorUrl?: string;
+    license?: string;
+    licenseUrl?: string;
     valid: boolean;
     downloadable: string;
     cssFiles: string[]; // CSS files to load for the theme
@@ -881,6 +886,7 @@ export function generateStaticHtml(bundleData: object): string {
 
     // Replace placeholders with dynamic content
     html = html.replace(/\{\{BUILD_VERSION\}\}/g, buildVersion);
+    html = html.replace('{{UI_LOCALES_JSON}}', JSON.stringify(LOCALES));
     html = html.replace('{{MENU_STRUCTURE_HTML}}', generateMenuStructureHtml());
     html = html.replace('{{MENU_IDEVICES_HTML}}', generateMenuIdevicesHtml());
     html = html.replace('{{MENU_HEAD_TOP_HTML}}', generateMenuHeadTopHtml());
@@ -1071,8 +1077,8 @@ self.addEventListener('fetch', (event) => {
 /**
  * Generate service worker using current build version and hash
  */
-export function generateServiceWorker(): string {
-    return generateServiceWorkerContent(buildVersion, buildHash);
+export function generateServiceWorker(withTemml = false): string {
+    return generateServiceWorkerContent(buildVersion, withTemml ? buildHash + '-temml' : buildHash);
 }
 
 /**

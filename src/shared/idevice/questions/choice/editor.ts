@@ -160,12 +160,14 @@ export function renderChoice<T, Q extends ChoiceQuestion>(
         if (next && !options.contains(next)) form.touch(correctPath);
     });
 
+    // The fields every question of this kind has, whatever its type.
+    const common: ChoiceQuestion = question;
     const feedback = (key: 'feedbackRight' | 'feedbackWrong', label: string) =>
-        richTextField(form, { target: question, key, path: `${path}.${key}`, label, editor: 'optional' });
+        richTextField(form, { target: common, key, path: `${path}.${key}`, label, editor: 'optional' });
 
     return [
         richTextField(form, {
-            target: question,
+            target: common,
             key: 'text',
             path: `${path}.text`,
             label: _('Statement'),
@@ -182,7 +184,7 @@ export function renderChoice<T, Q extends ChoiceQuestion>(
             },
             feedback('feedbackRight', _('Message shown when answer is correct')),
             feedback('feedbackWrong', _('Message shown when answer is wrong')),
-            textField(form, { target: question, key: 'hint', path: `${path}.hint`, label: _('Hint') }),
+            textField(form, { target: common, key: 'hint', path: `${path}.hint`, label: _('Hint') }),
         ),
     ];
 }

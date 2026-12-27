@@ -19,6 +19,7 @@ RUN bun install
 # Build stage - Compile TypeScript and assets
 ################################################################################
 FROM deps AS builder
+ARG EXE_ENABLE_TEMML=false
 COPY tsconfig.json ./
 COPY src/ ./src/
 COPY scripts/ ./scripts/
