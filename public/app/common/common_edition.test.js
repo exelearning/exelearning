@@ -1788,6 +1788,13 @@ describe('common_edition.js', () => {
       const promptText = () =>
         globalThis.$exeDevicesEdition.iDevice.gamification.share.buildIAPromptText(11);
 
+      it('targets the CircuiTikZ version bundled with TikZJax', () => {
+        const text = promptText();
+        expect(text).toContain('CircuiTikZ version 1.0');
+        expect(text).not.toContain('0.9.6');
+        expect(text).not.toContain('1.0 or later');
+      });
+
       it('lists the LED and the logic gates under their CircuiTikZ names', () => {
         const text = promptText();
         expect(text).toContain('leD (LED)');
