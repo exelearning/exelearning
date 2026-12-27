@@ -1,4 +1,4 @@
-import type { BooleanKey, NumberKey, StringKey } from '../contract';
+import type { BooleanKey, NumberKey, StringKey } from '../contract.types';
 import { h } from './dom';
 import type { EditionForm } from './form';
 import { icon } from './icons';

@@ -1,4 +1,4 @@
-import type { Issue } from '../../contract';
+import type { Issue } from '../../contract.types';
 import { format } from '../../format';
 import { confirmLoss } from '../../editor/confirm';
 import { button, h, hiddenText } from '../../editor/dom';

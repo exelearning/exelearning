@@ -1,4 +1,4 @@
-import type { DataContract } from '../../shared/idevice/contract';
+import type { DataContract } from '../../shared/idevice/contract.types';
 import { asBoolean, asOneOf, isRecord, parseList } from '../../shared/idevice/data';
 import { createGrading, GRADING_TEXT_KEYS, type GradingData, parseGrading } from '../../shared/idevice/grading';
 import { asRichText, type RichText } from '../../shared/idevice/richText';

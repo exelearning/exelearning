@@ -1,12 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import type { Issue } from '../contract';
+import type { Issue } from '../contract.types';
 import { asId, asString, newId } from '../data';
 import { h } from '../editor/dom';
 import { EditionForm } from '../editor/form';
 import { buttonNamed, installDom } from '../testing/dom';
-import { knowsQuestions, type Question, type QuestionData, questionParser } from './data';
+import type { Question, QuestionData } from './data';
 import { type QuestionEditor, questionList, validateQuestions } from './editor';
-import { type ActiveQuestion, mountQuestions, type QuestionRuntime, renderQuestions } from './runtime';
 
 const data = (type: string): QuestionData => ({
     type,
@@ -20,44 +19,19 @@ const editor = (type: string): QuestionEditor => ({
     render: (_form, _question, path) => [h('input', { class: type, 'data-kit-path': `${path}.text` })],
     validate: (question, path): Issue[] => (question.text ? [] : [{ path: `${path}.text`, message: `${type} empty` }]),
 });
-const runtime = (type: string): QuestionRuntime => ({
-    type,
-    render: (question, _texts, actions) => `<div data-question="${question.id}">${type}${actions}</div>`,
-    mount: (element, _question, _texts, _instanceId, signal) => {
-        signal.addEventListener('abort', () => element.remove());
-        return { element } as ActiveQuestion;
-    },
-});
 
-const types = [data('one'), data('two')] as const;
 const editors = [editor('one'), editor('two')] as const;
-const runtimes = [runtime('one'), runtime('two')];
-const texts = { right: '', wrong: '', hint: '', choose: '' };
 const stored = (): Question[] => [
     { id: 'a', type: 'two', text: 'A' },
     { id: 'b', type: 'one', text: '' },
 ];
 
-describe('types of question', () => {
+describe('editors of the types of question', () => {
     let restore: () => void;
     beforeEach(() => {
         restore = installDom();
     });
     afterEach(() => restore());
-
-    it('reads each question as its type, and one without it as the first', () => {
-        const parse = questionParser(types);
-        expect(parse({ id: 'a', type: 'two', text: 'A' })).toEqual({ id: 'a', type: 'two', text: 'A' });
-        expect(parse({ id: 'b' }).type).toBe('one');
-        expect(() => parse({ type: 'three' })).toThrow('three');
-    });
-
-    it('tells whether it knows every question', () => {
-        expect(knowsQuestions(types, stored())).toBe(true);
-        expect(knowsQuestions(types, [{ text: 'No type' }, null])).toBe(true);
-        expect(knowsQuestions(types, undefined)).toBe(true);
-        expect(knowsQuestions(types, [...stored(), { type: 'three' }])).toBe(false);
-    });
 
     it('edits each question with the editor of its type', () => {
         const items = stored();
@@ -108,17 +82,5 @@ describe('types of question', () => {
         ]);
         expect(validateQuestions([], 'questions', editors)[0].path).toBe('questions');
         expect(() => validateQuestions([{ id: 'c', type: 'three', text: '' }], 'questions', editors)).toThrow('three');
-    });
-
-    it('shows and starts each question with its type', () => {
-        document.body.innerHTML = renderQuestions(runtimes, stored(), texts, '!');
-        expect(document.body.textContent).toBe('two!\none!');
-        const missing = { id: 'not drawn', type: 'one', text: '' };
-        const page = new AbortController();
-        const active = mountQuestions(runtimes, document.body, [...stored(), missing], texts, 'x', page.signal);
-        expect(active.map(question => question.element.dataset.question)).toEqual(['a', 'b']);
-        page.abort();
-        expect(document.querySelector('[data-question]')).toBeNull();
-        expect(() => renderQuestions(runtimes, [{ ...missing, type: 'three' }], texts, '')).toThrow('three');
     });
 });

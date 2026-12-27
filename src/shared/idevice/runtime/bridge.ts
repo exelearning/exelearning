@@ -1,4 +1,4 @@
-import type { DataContract, VersionedData } from '../contract';
+import type { DataContract, VersionedData } from '../contract.types';
 import { isRecord, isUnsupported, loadData } from '../data';
 import { unsupportedText } from '../texts';
 import { escapeHtml } from './html';

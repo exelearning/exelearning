@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import type { DataContract } from './contract';
+import type { DataContract } from './contract.types';
 import {
     asArray,
     asBoolean,

@@ -1,4 +1,4 @@
-import type { Issue } from '../contract';
+import type { Issue } from '../contract.types';
 import { format } from '../format';
 import {
     type GradingData,

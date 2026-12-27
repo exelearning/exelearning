@@ -1,4 +1,4 @@
-import type { Issue } from '../contract';
+import type { Issue } from '../contract.types';
 import { format } from '../format';
 import { button, h, hiddenText } from './dom';
 import { requiredMark } from './fields';

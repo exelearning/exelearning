@@ -1,4 +1,4 @@
-import type { Issue } from '../contract';
+import type { Issue } from '../contract.types';
 import { selectField } from '../editor/fields';
 import type { EditionForm } from '../editor/form';
 import { itemList } from '../editor/itemList';

@@ -1,4 +1,4 @@
-import type { DataContract, VersionedData } from '../contract';
+import type { DataContract, VersionedData } from '../contract.types';
 import { isUnsupported, loadData, normalizeForStorage } from '../data';
 import { h } from './dom';
 import { EditionForm, type Section } from './form';
