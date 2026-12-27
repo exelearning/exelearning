@@ -103,6 +103,11 @@ label[for="udlContentType-expression"].active {
     background-size: 20px 20px;
 }
 
+.udlContentFormBlockLabel {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
 .udlContentFormBlockHeaderLinks {
     float: right;
 }

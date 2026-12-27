@@ -365,7 +365,10 @@ test.describe('UDL Content iDevice', () => {
     });
 
     test.describe('Multiple Blocks', () => {
-        test('should add multiple blocks with different content', async ({ authenticatedPage, createProject }) => {
+        test('keeps block headings with their content when reopened, moved and deleted', async ({
+            authenticatedPage,
+            createProject,
+        }) => {
             const page = authenticatedPage;
 
             const projectUuid = await createProject(page, 'UDL Multiple Blocks Test');
@@ -378,7 +381,12 @@ test.describe('UDL Content iDevice', () => {
             await enterEditMode(page);
 
             // Edit first block
-            await setButtonText(page, 'Block 1', 0);
+            const headings = page.locator('.udlContentFormBlockHeader > h2');
+            const panels = page.locator('.udlContentFormBlockContent');
+            await expect(headings).toHaveText(['Block 1']);
+            await setButtonText(page, 'Objectives', 0);
+            await expect(page.locator('#udlContentFormBlockButtonTxt-0')).toBeFocused();
+            await expect(headings).toHaveText(['Block 1 — Objectives']);
             await typeInTinyMCE(page, 'Content for block 1');
 
             // Add second block
@@ -388,19 +396,19 @@ test.describe('UDL Content iDevice', () => {
             await page.locator('.udlContentFormBlock').nth(1).waitFor({ state: 'visible', timeout: 10000 });
 
             // Edit second block
-            await setButtonText(page, 'Block 2', 1);
+            await expect(headings).toHaveText(['Block 1 — Objectives', 'Block 2']);
+            await expect(panels.first()).toBeHidden();
+            await setButtonText(page, 'X'.repeat(160), 1);
+            const secondHeader = page.locator('.udlContentFormBlockHeader').nth(1);
+            expect(await secondHeader.evaluate(header => header.scrollWidth <= header.clientWidth)).toBe(true);
+            await setButtonText(page, 'Activity', 1);
+            await expect(headings).toHaveText(['Block 1 — Objectives', 'Block 2 — Activity']);
 
-            // Click on the second block's editor to type in it
-            const secondBlockEditor = page
-                .locator('.udlContentFormBlock')
-                .nth(1)
-                .locator('iframe.tox-edit-area__iframe');
-            const frameEl = await secondBlockEditor.elementHandle();
-            const frame = await frameEl?.contentFrame();
-            if (frame) {
-                await frame.focus('body');
-                await frame.type('body', 'Content for block 2', { delay: 5 });
-            }
+            await panels
+                .last()
+                .frameLocator('iframe.tox-edit-area__iframe')
+                .locator('body')
+                .fill('Content for block 2');
 
             // Save the iDevice
             await saveIdevice(page);
@@ -410,8 +418,25 @@ test.describe('UDL Content iDevice', () => {
             await expect(blocks).toHaveCount(2, { timeout: 10000 });
 
             // Verify content of both blocks
-            await expect(page.locator('#node-content')).toContainText('Block 1', { timeout: 10000 });
-            await expect(page.locator('#node-content')).toContainText('Block 2', { timeout: 10000 });
+            await expect(blocks.locator('.exe-udlContent-header')).toHaveText(['Objectives', 'Activity']);
+            await expect(blocks.first()).toContainText('Content for block 1');
+            await expect(blocks.last()).toContainText('Content for block 2');
+
+            const device = page.locator('#node-content .idevice_node.udl-content');
+            await editIdevice(page, (await device.getAttribute('id'))!);
+            await expect(headings).toHaveText(['Block 1 — Objectives', 'Block 2 — Activity']);
+            await headings.first().click();
+            await expect(panels.first()).toBeVisible();
+            await headings.first().click();
+            await expect(panels.first()).toBeHidden();
+
+            await device.locator('.udlContentFormBlockUp').last().click();
+            await expect(headings).toHaveText(['Block 1 — Activity', 'Block 2 — Objectives']);
+            await device.locator('.udlContentFormBlockDeleter').first().click();
+            await page.locator('#modalConfirm .confirm').click();
+            await expect(headings).toHaveText(['Block 1 — Objectives']);
+            await setButtonText(page, '', 0);
+            await expect(headings).toHaveText(['Block 1']);
         });
     });
 
