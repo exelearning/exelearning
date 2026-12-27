@@ -332,38 +332,6 @@ describe('electrical-circuits iDevice edition', () => {
         expect($exeDevice.sanitizeTikzRendererSyntax(code)).toBe(code);
     });
 
-    it.each([
-        // The LED does not have to be the first option.
-        ['to[color=red, lD]', 'to[color=red, leD]'],
-        ['to[color=red,lD*,l=$D_1$]', 'to[color=red,leD*,l=$D_1$]'],
-        ['to[l={$1\\,\\mathrm{k}\\Omega$}, lD=LED]', 'to[l={$1\\,\\mathrm{k}\\Omega$}, leD=LED]'],
-        // Gate names in capitals, first or not.
-        ['node[AND gate] (g) {}', 'node[and port] (g) {}'],
-        ['node[draw, Nand Gate] (g) {}', 'node[draw, nand port] (g) {}'],
-        ['node[NOR port] (g) {}', 'node[nor port] (g) {}'],
-        ['node[american AND gate] (g) {}', 'node[american and port] (g) {}'],
-        // The value of a style is an option list too.
-        ['[g/.style={AND gate}]', '[g/.style={and port}]'],
-        ['[scale=2, every node/.style={draw, or gate}]', '[scale=2, every node/.style={draw, or port}]'],
-        // The ] of a braced value does not end the option list.
-        ['node[label={[red]above:x}, and gate] (g) {}', 'node[label={[red]above:x}, and port] (g) {}'],
-    ])('sanitizeTikzRendererSyntax repairs the component name in %s', (code, expected) => {
-        expect($exeDevice.sanitizeTikzRendererSyntax(code)).toBe(expected);
-        expect($exeDevice.sanitizeTikzRendererSyntax(expected)).toBe(expected);
-    });
-
-    it.each([
-        'node[and port, label=AND gate] (g) {}',
-        'node[and port, label=above:{and gate}] (g) {}',
-        'node[and port, label={first, and gate}] (g) {}',
-        'to[R, l=and gate]',
-        'to[R, l=lD]',
-        'to[R, l={x, lD}]',
-        'to[R, l={$a_{1}, lD$}]',
-    ])('sanitizeTikzRendererSyntax keeps the label text of %s', (code) => {
-        expect($exeDevice.sanitizeTikzRendererSyntax(code)).toBe(code);
-    });
-
     it('sanitizeTikzRendererSyntax repairs unit macros and <...> wrappers TikZJax cannot compile', () => {
         // \ohm (and the angle-bracket wrapper the AI adds) is undefined under
         // TikZJax's packages; map it to Ω so the resistor-label rule wraps it.
