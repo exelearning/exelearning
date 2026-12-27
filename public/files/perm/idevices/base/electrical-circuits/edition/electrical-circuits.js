@@ -622,6 +622,27 @@ var $exeDevice = {
         const formatNumber = (value) =>
             String(value).trim().replace(/(\d),(\d)/g, '$1{,}$2');
 
+        // A braced value, with up to three levels of braces.
+        const braced = String.raw`\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}`;
+        const optionList = new RegExp(
+            String.raw`(\bto\s*)?\[((?:${braced}|[^\]{}])*)\]`,
+            'g'
+        );
+        // Rename an option anywhere in a [...] list. Only its name can change:
+        // values hold text that learners read, such as label=AND gate. Braced and
+        // $math$ values are skipped whole, because a comma inside them does not
+        // start another option. A style is the exception: its value is a list too.
+        const style = String.raw`style\s*=\s*\{`;
+        const renameOption = (options, name, rename) =>
+            options.replace(
+                new RegExp(
+                    String.raw`(^|,|${style})(\s*)(${name.source})|${style}|${braced}|\$[^$]*\$`,
+                    name.flags + 'g'
+                ),
+                (match, start, space, found) =>
+                    found ? start + space + rename(found) : match
+            );
+
         return code
             .replace(/\\\\,/g, '\\,')
             // Drop angle brackets the AI wraps around a unit macro (<\ohm> -> \ohm)
@@ -635,7 +656,6 @@ var $exeDevice = {
                     ? $exeDevice.tikzUnitMacroReplacements[name]
                     : match
             )
-            .replace(/\bto\s*\[\s*lD\b/g, 'to[leD')
             // Repair clear circuitikz component-name mistakes the AI makes: the
             // symbol is unambiguous, only the key is wrong. "open switch" /
             // "closed switch" are not valid keys (pgfkeys "I do not know the key"
@@ -678,20 +698,23 @@ var $exeDevice = {
                 });
                 return `={$${fixed}$}`;
             })
-            // Repair logic-gate syntax: the AI emits pgf's shapes.gates.logic
+            // Repair the component names the AI gets wrong. circuitikz calls the LED
+            // leD, not lD. For logic gates the AI emits pgf's shapes.gates.logic
             // names (node[and gate], anchors .input/.output) from a library that
-            // is not loaded here, while circuitikz uses `... port` shapes with
-            // .in/.out anchors. Rewrite the shape only inside [...] and the
-            // anchors only inside (...), so node labels ({...}), transistor .gate
-            // anchors and any other code are left untouched.
-            .replace(/\[([^\]]*)\]/g, (_match, options) =>
-                '[' +
-                options.replace(
-                    /\b(and|or|not|nand|nor|xnor|xor|buffer)\s+gate\b/g,
-                    '$1 port'
-                ) +
-                ']'
-            )
+            // is not loaded here, sometimes in capitals, while circuitikz uses
+            // `... port` shapes with .in/.out anchors. Anchors are rewritten only
+            // inside (...), so transistor .gate anchors and any other code are left
+            // untouched.
+            .replace(optionList, (_match, to, options) => {
+                const gates = renameOption(
+                    options,
+                    /(?:(?:american|european)\s+)?(?:and|or|not|nand|nor|xnor|xor|buffer)\s+(?:gate|port)\b/i,
+                    (name) => name.toLowerCase().replace(/\s+gate$/, ' port')
+                );
+                return to
+                    ? `${to}[${renameOption(gates, /lD\b/, () => 'leD')}]`
+                    : `[${gates}]`;
+            })
             .replace(/\(([^)]*)\)/g, (_match, reference) =>
                 '(' + reference.replace(/\.input\b/g, '.in').replace(/\.output\b/g, '.out') + ')'
             );
