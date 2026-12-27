@@ -61,6 +61,7 @@ import {
 import type { ZipDecompressionLimits, ArchiveInspection, ArchiveEntryInfo } from './importPolicy';
 
 import { LegacyXmlParser } from './LegacyXmlParser';
+import { importForm } from '../../idevices/form-builder/importForm';
 import { generateId } from '../ids';
 import type { LegacyParseResult, LegacyPage, LegacyBlock, LegacyIdevice, LegacyMetadata } from './LegacyXmlParser';
 import { generateOdeId } from '../export/utils/odeId';
@@ -1821,7 +1822,8 @@ export class ElpxImporter {
     /**
      * Create Y.Map from plain component data (called INSIDE transaction)
      */
-    private createComponentYMap(compData: ComponentData): Y.Map<unknown> {
+    private createComponentYMap(original: ComponentData): Y.Map<unknown> {
+        const compData = importForm(original);
         const compMap = new Y.Map();
 
         compMap.set('id', compData.id);

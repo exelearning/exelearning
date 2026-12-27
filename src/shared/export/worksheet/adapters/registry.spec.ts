@@ -40,6 +40,7 @@ describe('worksheet adapter registry', () => {
             'electrical-circuits',
             'flipcards',
             'form',
+            'form-builder',
             'guess',
             'hidden-image',
             'identify',

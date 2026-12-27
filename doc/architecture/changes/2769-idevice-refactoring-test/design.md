@@ -398,10 +398,24 @@ Chosen on 2026-12-23, implemented on 2026-12-27.
 - Formulas: written as they are by the author and converted by the exporter, both in the page and in the data, which is
   why `form-builder` is in `RECURSIVE_JSON_LATEX_IDEVICES` (`LatexPreRenderer.js` and `ServerLatexPreRenderer.ts`).
 
+### D21. A Form of selection questions becomes a Form builder when a project is imported
+
+- `form-builder/importForm.ts`, called once in `ElpxImporter.ts`. It also serves eXeLearning 2.9, whose Multichoice and
+  Multiselect the importer already turns into a `form`. No button, report or way back: it is a demonstration.
+- One check: every question of selection, and no time limit, share of the questions or text after the activity. With
+  anything else the activity stays a `form`, whole.
+- Not kept: the button to show the answers and the slider, which the Form builder does not have. The feedback of each
+  option of 2.9, which `form` stores and does not show, goes to the feedback of the question.
+- What was imported as a `form` could be printed, so the Form builder has its own worksheet adapter
+  (`FormBuilderWorksheetAdapter.ts`), which reads the data with the code of the iDevice.
+- The data goes through `formBuilderForStorage` and `render`, the same as when the editor saves.
+- Limits: a project already on a server is not converted, nor an import made by the server or the CLI, where the
+  texts for learners cannot be translated. The default texts are those of the content language in use when importing,
+  until the activity is saved again.
+
 ### D12. First version: what is left out
 
-- Not yet: rich text, and the feedback per option of D2. Instructions are plain text. Grading is in (D16), not yet
-  checked in a real LMS.
+- Not yet: the feedback per option of D2. Grading is in (D16), not yet checked in a real LMS.
 
 ## From the issue (accepted scope)
 

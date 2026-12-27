@@ -5,6 +5,8 @@ import {
     editIdevice,
     getPreviewFrame,
     gotoWorkarea,
+    navigateToPageByTitle,
+    openElpFile,
     saveIdevice,
     saveProject,
     selectFirstPage,
@@ -315,5 +317,27 @@ test.describe('form-builder iDevice', () => {
         await page.keyboard.press('Enter');
         await expect(form.locator('.exe-kit-item')).toHaveCount(0);
         await expect(form.getByRole('button', { name: 'Add question' })).toBeFocused();
+    });
+
+    test('opens the multiple choice of eXeLearning 2.9, ready to edit and to answer', async ({
+        authenticatedPage: page,
+        createProject,
+    }) => {
+        test.setTimeout(60000);
+        await gotoWorkarea(page, await createProject(page, 'Form builder import'));
+        await waitForAppReady(page);
+        await openElpFile(page, 'test/fixtures/old_manual_exe29_compressed.elp', 5);
+        await navigateToPageByTitle(page, 'Pregunta de selección múltiple');
+        const node = page.locator('.idevice_node.form-builder').first();
+        await expect(node.locator('.exe-activity-option')).toHaveCount(3);
+
+        const id = (await node.getAttribute('id')) as string;
+        await editIdevice(page, id);
+        await expect(node.locator('.exe-kit-option .exe-kit-input').first()).toHaveValue(/Fuente Vaqueros/);
+        await expect(node.locator('.exe-kit-option input[type="checkbox"]').first()).toBeChecked();
+        await saveIdevice(page, id);
+        await node.locator('input[type="checkbox"]').first().check();
+        await node.locator('.exe-activity-check').click();
+        await expect(node.locator('.exe-activity-result')).toHaveClass(/is-wrong/);
     });
 });
