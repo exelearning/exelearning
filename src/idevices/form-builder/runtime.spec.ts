@@ -166,15 +166,39 @@ describe('form-builder runtime', () => {
         const all = query<HTMLButtonElement>('.exe-activity-check', host);
         expect(host.querySelectorAll('.exe-activity-check')).toHaveLength(1);
         card(host, 0).answer('a');
-        all.click();
-        expect(card(host, 1).result().className).toContain('is-unanswered');
-        expect(all.hidden).toBe(false);
         card(host, 1).answer('b');
         all.click();
         expect(all.hidden).toBe(true);
         expect(score(host)).toBe('Score: 1 / 2');
         expect(document.activeElement).toBe(query('.exe-activity-score', host));
         expect(host.querySelector('.exe-activity-retry')).toBeNull();
+    });
+
+    it('ends the activity when correcting at the end, with what has no answer as not right', () => {
+        const host = show(sample({ feedback: 'end' }));
+        card(host, 0).answer('a');
+        query<HTMLButtonElement>('.exe-activity > .exe-activity-check', host).click();
+        expect(score(host)).toBe('Score: 1 / 2');
+        const blank = card(host, 1);
+        expect(blank.result().className).toContain('is-wrong');
+        expect(blank.element.querySelectorAll('input:disabled')).toHaveLength(2);
+        expect(blank.retry().hidden).toBe(false);
+    });
+
+    it('shows the feedback itself and not a copy, also after trying again', () => {
+        const html = { format: 'html', value: '<p class="effect">Read</p>' };
+        const data = { ...sample(), questions: [{ ...question('q1'), feedbackWrong: html }] };
+        const host = show(data as unknown as ReturnType<typeof sample>);
+        const effect = query('.effect', host);
+        const first = card(host, 0);
+        for (let time = 0; time < 2; time++) {
+            first.answer('b');
+            first.check().click();
+            expect(first.result().contains(effect)).toBe(true);
+            first.retry().click();
+            expect(first.result().childNodes).toHaveLength(0);
+        }
+        expect(host.querySelectorAll('.effect')).toHaveLength(1);
     });
 
     it('adds the numbers to a result without placeholders, also one with a literal %', () => {

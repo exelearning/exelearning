@@ -39,6 +39,8 @@ ${actions}
 class ActiveChoice implements ActiveQuestion {
     private readonly result: HTMLElement;
     private readonly inputs: HTMLInputElement[];
+    /** Where what the result shows came from. */
+    private source: Element | null = null;
 
     constructor(
         readonly element: HTMLElement,
@@ -52,10 +54,9 @@ class ActiveChoice implements ActiveQuestion {
         for (const input of this.inputs) input.name = name;
     }
 
-    /** Correct the answer, show the result and close the question. Without an answer, ask for one. */
-    check(): QuestionResult {
+    check(final = false): QuestionResult {
         const marked = this.inputs.filter(input => input.checked).map(input => input.value);
-        if (!marked.length) {
+        if (!marked.length && !final) {
             this.show('unanswered');
             return 'unanswered';
         }
@@ -71,7 +72,7 @@ class ActiveChoice implements ActiveQuestion {
             input.disabled = false;
         }
         this.result.className = 'exe-activity-result';
-        this.result.innerHTML = '';
+        this.putBack();
     }
 
     /** Focus the first option as it is seen, which may not be the first one written if they were shuffled. */
@@ -93,12 +94,19 @@ class ActiveChoice implements ActiveQuestion {
         // Bootstrap alert, which every export carries; the class of the kit lets a style tell it apart.
         const alert = { right: 'alert-success', wrong: 'alert-danger', unanswered: 'alert-warning' }[result];
         this.result.className = `exe-activity-result exe-activity-text alert ${alert} exe-activity-alert is-${result}`;
-        const content = this.element.querySelector(`[data-result="${result}"]`)?.cloneNode(true);
-        this.result.replaceChildren(...(content?.childNodes ?? []));
+        this.putBack();
+        this.source = this.element.querySelector(`[data-result="${result}"]`);
+        // Moved, not copied: a copy would lose the behaviour of effects such as an accordion.
+        this.result.append(...(this.source?.childNodes ?? []));
+    }
+
+    private putBack(): void {
+        this.source?.append(...this.result.childNodes);
+        this.source = null;
     }
 }
 
-/** A type of question with options. `isRight` corrects the ids of the options marked, at least one. */
+/** A type of question with options. `isRight` corrects the ids of the options marked, if any. */
 export const choiceRuntime = <Q extends ChoiceQuestion>(
     type: Q['type'],
     control: Control,

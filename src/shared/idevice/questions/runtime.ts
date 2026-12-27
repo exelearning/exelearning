@@ -14,8 +14,11 @@ export type QuestionResult = 'right' | 'wrong' | 'unanswered';
 /** A question already in the page, whatever its type. */
 export interface ActiveQuestion {
     readonly element: HTMLElement;
-    /** Correct the answer, show the result and close the question. Without an answer, ask for one. */
-    check(): QuestionResult;
+    /**
+     * Correct the answer, show the result and close the question. Without an answer, ask for one, or, if `final`,
+     * correct it as it is.
+     */
+    check(final?: boolean): QuestionResult;
     reset(): void;
     focusAnswer(): void;
     focusResult(): void;

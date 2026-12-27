@@ -88,8 +88,8 @@ function mount(
     };
     const checkAll = root.querySelector<HTMLButtonElement>(`:scope > .${CHECK}`);
 
-    const check = (question: ActiveQuestion) => {
-        const result = question.check();
+    const check = (question: ActiveQuestion, final = false) => {
+        const result = question.check(final);
         if (result === 'unanswered') return false;
         results.set(question, result);
         const checkOne = question.element.querySelector<HTMLButtonElement>(`.${CHECK}`);
@@ -126,9 +126,9 @@ function mount(
     if (checkAll) {
         checkAll.hidden = false;
         checkAll.addEventListener('click', () => {
-            const pending = questions.filter(question => !results.has(question)).filter(question => !check(question));
-            const [first] = pending;
-            if (first) return first.focusAnswer();
+            // As in the activities of eXeLearning with one button for everything: it ends the activity, and what has no
+            // answer does not count as right.
+            for (const question of questions) if (!results.has(question)) check(question, true);
             checkAll.hidden = true;
             showScore();
             // The button is gone: the focus goes to the score, the closing of the activity.

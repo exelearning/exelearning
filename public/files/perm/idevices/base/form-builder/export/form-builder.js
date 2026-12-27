@@ -51,6 +51,7 @@ ${actions}
     isRight;
     result;
     inputs;
+    source = null;
     constructor(element, name, isRight) {
       this.element = element;
       this.isRight = isRight;
@@ -59,9 +60,9 @@ ${actions}
       for (const input of this.inputs)
         input.name = name;
     }
-    check() {
+    check(final = false) {
       const marked = this.inputs.filter((input) => input.checked).map((input) => input.value);
-      if (!marked.length) {
+      if (!marked.length && !final) {
         this.show("unanswered");
         return "unanswered";
       }
@@ -77,7 +78,7 @@ ${actions}
         input.disabled = false;
       }
       this.result.className = "exe-activity-result";
-      this.result.innerHTML = "";
+      this.putBack();
     }
     focusAnswer() {
       this.element.querySelector(".exe-activity-option input")?.focus();
@@ -92,8 +93,13 @@ ${actions}
     show(result) {
       const alert = { right: "alert-success", wrong: "alert-danger", unanswered: "alert-warning" }[result];
       this.result.className = `exe-activity-result exe-activity-text alert ${alert} exe-activity-alert is-${result}`;
-      const content = this.element.querySelector(`[data-result="${result}"]`)?.cloneNode(true);
-      this.result.replaceChildren(...content?.childNodes ?? []);
+      this.putBack();
+      this.source = this.element.querySelector(`[data-result="${result}"]`);
+      this.result.append(...this.source?.childNodes ?? []);
+    }
+    putBack() {
+      this.source?.append(...this.result.childNodes);
+      this.source = null;
     }
   }
   var choiceRuntime = (type, control, isRight) => ({
@@ -595,8 +601,8 @@ ${each ? "" : button(CHECK, "check")}
       grading?.update(right, finished);
     };
     const checkAll = root.querySelector(`:scope > .${CHECK}`);
-    const check = (question) => {
-      const result = question.check();
+    const check = (question, final = false) => {
+      const result = question.check(final);
       if (result === "unanswered")
         return false;
       results.set(question, result);
@@ -640,10 +646,9 @@ ${each ? "" : button(CHECK, "check")}
     if (checkAll) {
       checkAll.hidden = false;
       checkAll.addEventListener("click", () => {
-        const pending = questions.filter((question) => !results.has(question)).filter((question) => !check(question));
-        const [first] = pending;
-        if (first)
-          return first.focusAnswer();
+        for (const question of questions)
+          if (!results.has(question))
+            check(question, true);
         checkAll.hidden = true;
         showScore();
         score.focus();

@@ -416,6 +416,14 @@ Chosen on 2026-12-23, implemented on 2026-12-27.
 - A question without a right option marked is converted as it is. It should be an error of every import, also for
   `form`: to be done later.
 
+### D22. One button for everything ends the activity
+
+- With the correction at the end, checking closes the activity: a question without an answer does not count as right and
+  the score is over all of them, as in `form` and in the test mode of `trueorfalse`. One button per question still asks
+  for an answer, and reports the score so far without finishing the activity, as the games do.
+- The result of a question is moved into view, not copied: the effects in it (accordion, tabs) are started with the
+  page and a copy would lose them.
+
 ### D12. First version: what is left out
 
 - Not yet: the feedback per option of D2. Grading is in (D16), not yet checked in a real LMS.
