@@ -12,6 +12,7 @@
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
+import { recordBackgroundImages } from '../../../../../../app/test-helpers/background-images.test-util.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -1163,6 +1164,60 @@ describe('puzzle iDevice export', () => {
       vi.advanceTimersByTime(5000);
 
       expect($eXePuzzle.showCompletedWindows).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe('puzzle pieces image', () => {
+  const image = "../content/resources/Live Well (1) it's.jpg";
+  let $eXePuzzle;
+  let images;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    $eXePuzzle = loadExportIdevice(readFileSync(join(__dirname, 'puzzle.js'), 'utf-8'));
+    vi.spyOn($eXePuzzle, 'shuffle').mockImplementation(() => {});
+    vi.spyOn($eXePuzzle, 'checkCorrectPlaces').mockReturnValue(false);
+    document.body.innerHTML = `
+      <div id="pzlMultimedia-0">
+        <div id="pzlMainContainer-0"><div id="pzlImagePuzzle-0"></div></div>
+      </div>`;
+    images = recordBackgroundImages();
+  });
+
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  // Type 0 leaves the last place empty for the pieces to slide into.
+  describe.each([
+    [0, '.PZLP-Tile', 3],
+    [1, '.PZLP-TileChange', 4],
+  ])('in a puzzle of type %i', (type, piece, count) => {
+    const everyPiece = (number) => Array(number).fill(`url("${image}")`);
+
+    beforeEach(() => {
+      $eXePuzzle.options = [
+        { active: 0, lastwidth: 0, puzzlesGame: [{ columns: 2, rows: 2, type, url: image, data: { w: 80, h: 80, wm: 80 } }] },
+      ];
+    });
+
+    it('is drawn when they are placed and when they are resized, whatever characters its file name has', () => {
+      $eXePuzzle.placePuzzlePieces({ w: 80, h: 80 }, 0);
+      expect(images(piece)).toEqual(everyPiece(count));
+
+      $(piece).css('background-image', '');
+      $eXePuzzle.resizePuzzlePieces(0);
+      expect(images(piece)).toEqual(everyPiece(count));
+    });
+
+    it('is drawn when the solution is shown, whatever characters its file name has', () => {
+      $eXePuzzle.showSholution(0);
+
+      expect(images(piece)).toEqual(everyPiece(4));
     });
   });
 });

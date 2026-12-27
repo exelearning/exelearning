@@ -11,6 +11,7 @@
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
+import { recordBackgroundImages } from '../../../../../../app/test-helpers/background-images.test-util.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -785,6 +786,33 @@ describe('flipcards iDevice export', () => {
         expect(byCardCount).not.toHaveBeenCalled();
       });
     });
+  });
+});
+
+describe('flipcards card image', () => {
+  // The tests above replace the whole $exeDevices; this is the one they found.
+  const { helpers } = $exeDevices.iDevice.gamification;
+  const image = "../content/resources/Live Well (1) it's.jpg";
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  it('is shown on every card, whatever characters its file name has', () => {
+    $exeDevices.iDevice.gamification.helpers = helpers;
+    const $eXeFlipCards = loadExportIdevice(readFileSync(join(__dirname, 'flipcards.js'), 'utf-8'));
+    vi.spyOn($eXeFlipCards, 'createCardMemory').mockReturnValue(
+      '<div class="FLCDSP-CardContainerMemory"><div class="FLCDSP-CardFrontMemory"></div></div>'
+    );
+    vi.spyOn($eXeFlipCards, 'refreshCardsMemory').mockImplementation(() => {});
+    $eXeFlipCards.options = [{ imgCard: image, randomCards: false }];
+    document.body.innerHTML = '<div id="flcdsMultimedia-0"></div>';
+    const images = recordBackgroundImages();
+
+    $eXeFlipCards.addCardsMemory(0, [{ number: 0 }, { number: 1 }]);
+
+    expect(images('.FLCDSP-CardFrontMemory')).toEqual([`url("${image}")`, `url("${image}")`]);
   });
 });
 

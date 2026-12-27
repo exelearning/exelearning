@@ -285,7 +285,8 @@ var $eXeCrucigrama = {
                     : `${mOptions.urlBack}`;
 
             cache.crossword.css({
-                'background-image': `url(${backgroundUrl})`,
+                'background-image':
+                    $exeDevices.iDevice.gamification.helpers.toCssUrl(backgroundUrl),
             });
         } else {
             cache.crossword.addClass('CCGMP-NoBackground');

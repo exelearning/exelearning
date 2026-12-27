@@ -505,7 +505,7 @@ var $eXeCompleta = {
             const style = document.createElement('style');
             style.textContent = `
                 #cmptGameContainer-${instance}.has-background::before {
-                    background-image: url(${backgroundUrl});
+                    background-image: ${$exeDevices.iDevice.gamification.helpers.toCssUrl(backgroundUrl)};
                 }
             `;
             document.head.appendChild(style);

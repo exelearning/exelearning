@@ -13,6 +13,7 @@ import '../../../../../../../public/vitest.setup.js';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
+import { recordBackgroundImages } from '../../../../../../app/test-helpers/background-images.test-util.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -695,6 +696,30 @@ describe('classify iDevice export', () => {
         expect($eXeClasifica.options[0].counter).toBe(240);
       });
     });
+  });
+});
+
+describe('classify card image', () => {
+  const image = "../content/resources/Live Well (1) it's.jpg";
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  it('is shown on every card, whatever characters its file name has', () => {
+    $exeDevices.iDevice.gamification.helpers.shuffleAds = vi.fn((items) => items);
+    const $eXeClasifica = loadExportIdevice(readFileSync(join(__dirname, 'classify.js'), 'utf-8'));
+    vi.spyOn($eXeClasifica, 'createCard').mockReturnValue(
+      '<div class="CQP-CardContainer"><div class="CQP-CardFront"></div></div>'
+    );
+    $eXeClasifica.options = [{ imgCard: image }];
+    document.body.innerHTML = '<div id="clasificaMainContainer-0"><div id="clasificaSlide-0"></div></div>';
+    const images = recordBackgroundImages();
+
+    $eXeClasifica.addCards(0, [{}, {}]);
+
+    expect(images('.CQP-CardFront')).toEqual([`url("${image}")`, `url("${image}")`]);
   });
 });
 

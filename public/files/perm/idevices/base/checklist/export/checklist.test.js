@@ -8,6 +8,7 @@ import '../../../../../../../public/vitest.setup.js';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
+import { recordBackgroundImages } from '../../../../../../app/test-helpers/background-images.test-util.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -544,5 +545,60 @@ describe('checklist iDevice export', () => {
             expect($('#ctjScore-0').text()).toBe('Score: 2/6.');
             expect($('#ctjScore-0').css('display')).not.toBe('none');
         });
+    });
+});
+
+describe('checklist images', () => {
+    let $checklist;
+    let images;
+
+    beforeEach(() => {
+        $checklist = loadExportIdevice(readFileSync(join(__dirname, 'checklist.js'), 'utf-8'));
+        $checklist.idevicePath = 'idevices/checklist/';
+        vi.spyOn($checklist, 'createItems').mockReturnValue('');
+        images = recordBackgroundImages();
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        document.body.innerHTML = '';
+    });
+
+    const show = (urls) => {
+        $checklist.options = [{ hasLogo: true, hasCommunity: true, hasDecorative: true, msgs: {}, ...urls }];
+        document.body.innerHTML = $checklist.createInterfaceListaCotejo(0);
+        $checklist.showImages(0);
+    };
+
+    it("are the author's, each in its place, whatever characters their file names have", () => {
+        show({
+            urlCommunity: "../content/resources/Community (1) it's.jpg",
+            urlLogo: "../content/resources/Logo (1) it's.jpg",
+            urlDecorative: "../content/resources/Decorative (1) it's.jpg",
+        });
+
+        expect(images('.CTJP-ImgCommunity')).toEqual(['url("../content/resources/Community (1) it\'s.jpg")']);
+        expect(images('.CTJP-ImgLogo')).toEqual(['url("../content/resources/Logo (1) it\'s.jpg")']);
+        expect(images('.CTJP-ImgDecorative')).toEqual(['url("../content/resources/Decorative (1) it\'s.jpg")']);
+    });
+
+    it("are the checklist's own when the author gives none", () => {
+        show({});
+
+        expect(images('.CTJP-ImgCommunity')).toEqual(['url("idevices/checklist/cotejologocomunidad.png")']);
+        expect(images('.CTJP-ImgLogo')).toEqual(['url("idevices/checklist/cotejologo.png")']);
+        expect(images('.CTJP-ImgDecorative')).toEqual(['url("idevices/checklist/cotejoicon.png")']);
+    });
+
+    it('are shown when the list is loaded', () => {
+        vi.spyOn($checklist, 'loadDataGame').mockReturnValue({ msgs: {}, hasLogo: true });
+        vi.spyOn($checklist, 'addEvents').mockImplementation(() => {});
+        document.body.innerHTML =
+            '<div class="listacotejo-IDevice"><div class="listacotejo-DataGame"></div></div>';
+        $checklist.activities = $('.listacotejo-IDevice');
+
+        $checklist.loadGame();
+
+        expect(images('.CTJP-ImgLogo')).toEqual(['url("idevices/checklist/cotejologo.png")']);
     });
 });
