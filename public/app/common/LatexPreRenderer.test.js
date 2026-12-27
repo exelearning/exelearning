@@ -220,6 +220,19 @@ describe('LatexPreRenderer', () => {
             expect(result).toBe('\\[  x = 1 \\]');
         });
 
+        test('keeps a "<" that starts no well-formed tag as a comparison, even with a ">" after it', () => {
+            // A plain-text field, such as a form answer, keeps its comparisons raw.
+            expect(LatexPreRenderer._cleanLatexFromHtml('\\(a<b \\land b>0\\)')).toBe('\\(a<b \\land b>0\\)');
+            expect(LatexPreRenderer._cleanLatexFromHtml('\\(a < b \\land b > 0\\)')).toBe('\\(a < b \\land b > 0\\)');
+        });
+
+        test('removes well-formed tags and comments, with a ">" in a quoted attribute', () => {
+            const input =
+                '\\(a+<span style="color: #e03e2d;" title="1>0">b</span><!-- a<b> --><STRONG class=x>c</STRONG>\\)';
+
+            expect(LatexPreRenderer._cleanLatexFromHtml(input)).toBe('\\(a+bc\\)');
+        });
+
         test('decodes HTML entities', () => {
             const input = '\\(x &lt; y &amp;&amp; a &gt; b\\)';
             const result = LatexPreRenderer._cleanLatexFromHtml(input);
@@ -379,6 +392,89 @@ describe('LatexPreRenderer', () => {
             expect(result.html).toContain('\\(invalid\\)');
         });
 
+        describe('TikZ code, which TikZJax draws', () => {
+            const circuit =
+                '\\begin{circuitikz}\\begin{scope}[shift={(1,0)}]\\draw (0,0) to[R] (2,0);\\end{scope}\\end{circuitikz}';
+            // The formulas MathJax was asked to draw
+            const drawn = () => globalThis.MathJax.tex2svg.mock.calls.map(([latex]) => latex);
+
+            test('is left whole, a scope inside it included', async () => {
+                const result = await LatexPreRenderer.preRender(`<p>\\(x\\) and ${circuit}</p>`);
+
+                expect(result.count).toBe(1);
+                expect(result.html).toContain(circuit);
+            });
+
+            // Inside an iDevice, as in a preview: its pass has no fallback for text
+            // nodes, which would find these formulas again.
+            test('is not opened by a \\begin in code or an attribute, which is a mention', async () => {
+                const html =
+                    '<div class="idevice_node">' +
+                    String.raw`<p><code>\begin{circuitikz}</code> then \(a\)</p>` +
+                    String.raw`<p><a href="#" title="\begin{tikzpicture}">link</a> then \(b\)</p>` +
+                    String.raw`<p>Write <code>\begin{tikzpicture}</code>, then \(c\), then <code>\end{tikzpicture}</code>.</p>` +
+                    '</div>';
+
+                const result = await LatexPreRenderer.preRender(html);
+
+                expect(result.count).toBe(3);
+                expect(drawn()).toEqual(['a', 'b', 'c']);
+            });
+
+            test('is not opened by a \\begin that is never closed, which is a mention', async () => {
+                await LatexPreRenderer.preRender(
+                    String.raw`<div class="idevice_node"><p>Write \begin{tikzpicture} to start a drawing, then \(x\).</p></div>`
+                );
+
+                expect(drawn()).toEqual(['x']);
+            });
+
+            test('is not opened by a \\begin in code in an HTML field of a game', async () => {
+                const data = { questionsGame: [{ quextion: String.raw`<code>\begin{circuitikz}</code> then \(x\)` }] };
+                const encrypted = LatexPreRenderer._encrypt(JSON.stringify(data));
+
+                await LatexPreRenderer.preRenderDataGameLatex(
+                    `<div class="quick-questions-DataGame js-hidden">${encrypted}</div>`
+                );
+
+                expect(drawn()).toEqual(['x']);
+            });
+
+            test('is not opened by a \\begin in code in an HTML field of a JSON iDevice', async () => {
+                const node = document.createElement('div');
+                node.className = 'idevice_node';
+                node.setAttribute('data-idevice-type', 'trueorfalse');
+                node.setAttribute(
+                    'data-idevice-json-data',
+                    JSON.stringify({ questionsGame: [{ question: String.raw`<code>\begin{circuitikz}</code> then \(x\)` }] })
+                );
+
+                await LatexPreRenderer.preRender(node.outerHTML);
+
+                expect(drawn()).toEqual(['x']);
+            });
+
+            test('is left whole by the pass for text nodes', async () => {
+                const result = await LatexPreRenderer.preRender(`<span>${circuit}</span>`);
+
+                expect(result.count).toBe(0);
+                expect(result.html).toContain(circuit);
+            });
+
+            test('is left whole in the circuit of a game', async () => {
+                const data = { questionsGame: [{ quextion: 'Is \\(R_1\\) right?', tikzCode: circuit }] };
+                const encrypted = LatexPreRenderer._encrypt(JSON.stringify(data));
+                const html = `<div class="electrical-circuits-DataGame js-hidden">${encrypted}</div>`;
+
+                const result = await LatexPreRenderer.preRenderDataGameLatex(html);
+
+                const inner = result.html.match(/js-hidden">([\s\S]*?)<\/div>/)[1];
+                const [question] = JSON.parse(LatexPreRenderer._decrypt(inner)).questionsGame;
+                expect(question.quextion).toContain('exe-math-rendered');
+                expect(question.tikzCode).toBe(circuit);
+            });
+        });
+
         test('preserves special characters in data-latex attribute', async () => {
             const html = '<p>\\(x < y\\)</p>';
             const result = await LatexPreRenderer.preRender(html);
@@ -434,6 +530,30 @@ describe('LatexPreRenderer', () => {
             expect(result.html).toContain('title="Se escribe: \\( \\LaTeX \\)"');
             // The text content should be rendered
             expect(result.html).toContain('exe-math-rendered');
+        });
+
+        test('renders the formula after a tag whose attribute holds an opening delimiter', async () => {
+            // The "\(" of the title used to pair with the "\)" of the formula
+            // and take it out with the skipped match.
+            const html = String.raw`<p><a href="#" title="\(">link</a> then \(x+1\)</p>`;
+            const result = await LatexPreRenderer.preRender(html);
+
+            expect(result.count).toBe(1);
+            expect(result.html).toContain(String.raw`title="\("`);
+            expect(globalThis.MathJax.tex2svg).toHaveBeenCalledExactlyOnceWith('x+1', { display: false });
+        });
+
+        test('renders the formula after an attribute delimiter in a JSON HTML field', async () => {
+            const node = document.createElement('div');
+            node.className = 'idevice_node';
+            node.setAttribute('data-idevice-type', 'trueorfalse');
+            node.setAttribute(
+                'data-idevice-json-data',
+                JSON.stringify({ questionsGame: [{ question: String.raw`<a title="\(">link</a> then \(x+1\)` }] })
+            );
+            await LatexPreRenderer.preRender(node.outerHTML);
+
+            expect(globalThis.MathJax.tex2svg).toHaveBeenCalledExactlyOnceWith('x+1', { display: false });
         });
 
         test('does NOT process LaTeX inside data-* attributes', async () => {
@@ -1094,6 +1214,89 @@ describe('LatexPreRenderer', () => {
             // Should still process but keep original LaTeX on render error
             expect(result.count).toBe(1);
         });
+
+        describe('JSON written as text (trivial)', () => {
+            const asText = json => json.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            const fromText = text =>
+                text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+            // As trivial's edition stores it, and as its game reads it back.
+            const withSolution = (q, solution) => ({ q, s: btoa(encodeURIComponent(String(q.length) + solution)) });
+            const solutionOf = q => unescape(atob(q.s)).slice(String(q.q.length).length);
+            const dataGameOf = html => html.match(/<div class="trivial-DataGame js-hidden">([\s\S]*?)<\/div>/)[1];
+
+            test('pre-renders its questions and keeps their solutions', async () => {
+                const game = {
+                    typeGame: 'Trivial',
+                    temas: [[{ ...withSolution('Is \\(a<b\\) & true?', 'B'), o: ['\\(x\\)', 'No'] }]],
+                };
+                const html = `<div class="trivial-DataGame js-hidden">${asText(JSON.stringify(game))}</div>`;
+
+                const result = await LatexPreRenderer.preRenderDataGameLatex(html);
+
+                expect(result.count).toBe(1);
+                const stored = dataGameOf(result.html);
+                // Still text: no markup the page would read as elements.
+                expect(stored).not.toContain('<');
+                const [question] = JSON.parse(fromText(stored)).temas[0];
+                expect(question.q).toContain('exe-math-rendered');
+                expect(question.q).toContain(' & true?');
+                expect(question.o[0]).toContain('exe-math-rendered');
+                // The rendered question is longer, so its solution was stored again.
+                expect(String(question.q.length).length).toBeGreaterThan(2);
+                expect(solutionOf(question)).toBe('B');
+            });
+
+            test('keeps the solution of a question without formulas', async () => {
+                const game = {
+                    typeGame: 'Trivial',
+                    temas: [[withSolution('Plain', 'A'), withSolution('\\(x\\)', 'C')]],
+                };
+                const html = `<div class="trivial-DataGame js-hidden">${asText(JSON.stringify(game))}</div>`;
+
+                const result = await LatexPreRenderer.preRenderDataGameLatex(html);
+
+                const questions = JSON.parse(fromText(dataGameOf(result.html))).temas[0];
+                expect(questions[0]).toEqual(game.temas[0][0]);
+                expect(questions[1].q).toContain('exe-math-rendered');
+                expect(questions.map(solutionOf)).toEqual(['A', 'C']);
+            });
+
+            test('keeps a "$" of a formula, which is no replacement pattern', async () => {
+                const game = { typeGame: 'Trivial', temas: [[withSolution('\\(x\\) costs $$5', 'A')]] };
+                const html = `<div class="trivial-DataGame js-hidden">${asText(JSON.stringify(game))}</div>`;
+
+                const result = await LatexPreRenderer.preRenderDataGameLatex(html);
+
+                const [question] = JSON.parse(fromText(dataGameOf(result.html))).temas[0];
+                expect(question.q).toContain('exe-math-rendered');
+                expect(question.q).toContain('costs $$5');
+            });
+
+            test('keeps its dollars through the page pass, which sets it aside', async () => {
+                // "$$", "$&", "$'" and "$`" are replacement patterns of String.replace.
+                const tail = "costs $$5, a $& b, it's $' here, before $` after";
+                const game = { typeGame: 'Trivial', temas: [[withSolution(`\\(x\\) ${tail}`, 'A')]] };
+                const html = `<p>\\(y\\)</p><div class="trivial-DataGame js-hidden">${asText(JSON.stringify(game))}</div>`;
+
+                const first = await LatexPreRenderer.preRenderDataGameLatex(html);
+                const result = await LatexPreRenderer.preRender(first.html);
+
+                expect(result.count).toBe(1);
+                expect(dataGameOf(result.html)).toBe(dataGameOf(first.html));
+                const [question] = JSON.parse(fromText(dataGameOf(result.html))).temas[0];
+                expect(question.q).toContain(tail);
+                expect(solutionOf(question)).toBe('A');
+            });
+
+            test('leaves alone a DataGame whose markup the page reads as elements', async () => {
+                const html = '<div class="mapa-DataGame js-hidden">{"title":"<b>\\(x\\)</b>"}</div>';
+
+                const result = await LatexPreRenderer.preRenderDataGameLatex(html);
+
+                expect(result.count).toBe(0);
+                expect(result.html).toBe(html);
+            });
+        });
     });
 
     describe('renderLatexExpression with tex2svgPromise', () => {
@@ -1339,6 +1542,23 @@ describe('LatexPreRenderer', () => {
             const result = await LatexPreRenderer.preRender(html);
 
             expect(result.html).toContain('<base href="http://test.com">');
+        });
+
+        test("leaves a game's DataGame to preRenderDataGameLatex", async () => {
+            const dataGame = '<div class="trivial-DataGame js-hidden">{"q":"Is \\(a&lt;b\\)?"}</div>';
+            const result = await LatexPreRenderer.preRender(`${dataGame}<p>\\(y\\)</p>`);
+
+            expect(result.html).toContain(dataGame);
+            expect(result.count).toBe(1);
+        });
+
+        test('gives back the DataGame of a page with nothing else to render', async () => {
+            const html =
+                '<div class="idevice_node trivial"><div class="trivial-DataGame js-hidden">{"q":"\\(x\\)"}</div></div>';
+            const result = await LatexPreRenderer.preRender(html);
+
+            expect(result.count).toBe(0);
+            expect(result.html).toBe(html);
         });
     });
 
@@ -1801,6 +2021,125 @@ describe('LatexPreRenderer', () => {
             expect(newJsonData.questionsData[0].answers[0][1]).toContain('exe-math-rendered');
             // ...but dropdown distractors (placed in <option value>) stay raw.
             expect(newJsonData.questionsData[0].wrongAnswersValue).toBe('\\(z\\)|other');
+        });
+
+        test('keeps the comparisons of a form answer, which is plain text, and of its question', async () => {
+            const jsonData = {
+                questionsData: [
+                    {
+                        baseText: '<p>When is \\(a < b \\land b > 0\\) true?</p>',
+                        answers: [[true, '\\(a<b \\land b>0\\)'], [false, 'Never']],
+                    },
+                ],
+            };
+            const jsonStr = JSON.stringify(jsonData).replace(/"/g, '&quot;');
+            const html = `<div class="idevice_node form" data-idevice-type="form" data-idevice-json-data="${jsonStr}"></div>`;
+
+            await LatexPreRenderer.preRender(html);
+
+            // Read as HTML, "<b \land b>" and "< b \land b >" were removed as tags.
+            expect(globalThis.MathJax.tex2svg.mock.calls.map(([latex]) => latex).sort()).toEqual([
+                'a < b \\land b > 0',
+                'a<b \\land b>0',
+            ]);
+        });
+
+        describe('plain-text Form options', () => {
+            const build = (data, type = 'form') => {
+                const node = document.createElement('div');
+                node.className = 'idevice_node';
+                node.setAttribute('data-idevice-type', type);
+                node.setAttribute('data-idevice-json-data', JSON.stringify(data));
+                return node.outerHTML;
+            };
+            const decode = result => JSON.parse(
+                new globalThis.DOMParser().parseFromString(result.html, 'text/html')
+                    .querySelector('[data-idevice-json-data]').getAttribute('data-idevice-json-data')
+            );
+            const withAnswer = answer => ({
+                questionsData: [{ answers: [[true, answer], [false, 'Literal <tag> &lt;']] }],
+            });
+
+            test.each([
+                String.raw`x<y>z`,
+                String.raw`a<b>c`,
+                String.raw`a<b \land b>0`,
+                String.raw`a < b \land b > 0`,
+                String.raw`\text{&lt; &#60; &#x3C; &quot;}`,
+                String.raw`\begin{aligned}a&<b\\c&>d\end{aligned}`,
+            ])('passes the exact option TeX to MathJax: %s', async latex => {
+                const formula = `\\(${latex}\\)`;
+                const result = decode(await LatexPreRenderer.preRender(build(withAnswer(formula))));
+
+                expect(globalThis.MathJax.tex2svg).toHaveBeenCalledExactlyOnceWith(latex, { display: false });
+                const wrapper = new globalThis.DOMParser().parseFromString(
+                    result.questionsData[0].answers[0][1], 'text/html'
+                ).querySelector('.exe-math-rendered');
+                expect(wrapper.getAttribute('data-latex')).toBe(formula);
+                expect(result.questionsData[0].answers[0][0]).toBe(true);
+                expect(result.questionsData[0].answers[1]).toEqual([false, 'Literal <tag> &lt;']);
+            });
+
+            test('keeps surrounding text and finds later formulas after a literal less-than sign', async () => {
+                const prefix = 'Literal <unfinished &lt; ';
+                const suffix = ' &amp; <b>end</b>';
+                const input = prefix + String.raw`\(x<y>z\) between \(a>b\)` + suffix;
+                const result = decode(await LatexPreRenderer.preRender(build(withAnswer(input))));
+                const answer = result.questionsData[0].answers[0][1];
+
+                expect(globalThis.MathJax.tex2svg.mock.calls.map(([latex]) => latex)).toEqual(['x<y>z', 'a>b']);
+                expect(answer.startsWith(prefix)).toBe(true);
+                expect(answer).toContain('</span> between <span');
+                expect(answer.endsWith(suffix)).toBe(true);
+            });
+
+            test('handles answer tuples represented as objects by the export URL transformation', async () => {
+                const data = { questionsData: [{ answers: [{ 0: true, 1: String.raw`\(x<y>z\)` }] }] };
+                const result = decode(await LatexPreRenderer.preRender(build(data)));
+
+                expect(globalThis.MathJax.tex2svg).toHaveBeenCalledExactlyOnceWith('x<y>z', { display: false });
+                expect(result.questionsData[0].answers[0][0]).toBe(true);
+                expect(Array.isArray(result.questionsData[0].answers[0])).toBe(false);
+                expect(result.questionsData[0].answers[0][1]).toContain('exe-math-rendered');
+            });
+
+            test('keeps HTML processing for stems, feedback, other paths and other iDevices', async () => {
+                const formula = String.raw`\(a+<span>b</span>\)`;
+                const data = withAnswer(formula);
+                data.questionsData[0].baseText = `<p>${formula}</p>`;
+                data.questionsData[0].feedbackRight = formula;
+                data.answers = [[true, formula]];
+                await LatexPreRenderer.preRender(build(data));
+
+                expect(globalThis.MathJax.tex2svg.mock.calls.map(([latex]) => latex)).toEqual([
+                    'a+<span>b</span>', 'a+b', 'a+b', 'a+b',
+                ]);
+                globalThis.MathJax.tex2svg.mockClear();
+                await LatexPreRenderer.preRender(build(withAnswer(formula), 'trueorfalse'));
+                expect(globalThis.MathJax.tex2svg).toHaveBeenCalledExactlyOnceWith('a+b', { display: false });
+            });
+
+            test.each([String.raw`\(x<y>z\)`, String.raw`\[x<y>z\]`])(
+                'preserves existing math on repeat passes and renders newly appended text: %s', async formula => {
+                    const first = await LatexPreRenderer.preRender(build(withAnswer(formula)));
+                    const data = decode(first);
+                    const originalAnswer = data.questionsData[0].answers[0][1];
+                    globalThis.MathJax.tex2svg.mockClear();
+                    expect(decode(await LatexPreRenderer.preRender(first.html))).toEqual(data);
+                    expect(globalThis.MathJax.tex2svg).not.toHaveBeenCalled();
+
+                    data.questionsData[0].answers[0][1] += String.raw` and \(a<b>c\)`;
+                    const next = decode(await LatexPreRenderer.preRender(build(data)));
+                    expect(next.questionsData[0].answers[0][1].startsWith(originalAnswer + ' and ')).toBe(true);
+                    expect(globalThis.MathJax.tex2svg).toHaveBeenCalledExactlyOnceWith('a<b>c', { display: false });
+                }
+            );
+
+            test('leaves the original plain-text formula intact if conversion fails', async () => {
+                globalThis.MathJax.tex2svg.mockImplementation(() => { throw new Error('Conversion failed'); });
+                const data = withAnswer(String.raw`Before \(x<y>z\) after`);
+                expect(decode(await LatexPreRenderer.preRender(build(data)))).toEqual(data);
+            });
         });
 
         test('does not pre-render scrambled-list buttonText (rendered in an input value)', async () => {

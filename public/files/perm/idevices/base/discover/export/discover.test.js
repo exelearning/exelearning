@@ -74,6 +74,27 @@ describe('discover iDevice export', () => {
     });
   });
 
+  describe('setFontSize', () => {
+    afterEach(() => {
+      document.body.innerHTML = '';
+    });
+
+    it('sizes the text of a card with a formula', () => {
+      document.body.innerHTML = `
+        <div id="descubreMultimedia-0">
+          <div class="DescubreQP-CardContainer">
+            <div class="DescubreQP-EText"><div class="DescubreQP-ETextDinamyc">\\(x&lt;y\\)</div></div>
+          </div>
+        </div>`;
+      $eXeDescubre.options[0] = { gameMode: 0, wordsGame: [{}, {}] };
+
+      expect(() => $eXeDescubre.setFontSize(0)).not.toThrow();
+      // Four cards, out of full screen.
+      expect(document.querySelector('.DescubreQP-EText').style.fontSize).toBe('14px');
+      expect($eXeDescubre.options[0].refrescards).toBe(false);
+    });
+  });
+
   describe('clear', () => {
     it('trims whitespace', () => {
       expect($eXeDescubre.clear('  hello  ')).toBe('hello');

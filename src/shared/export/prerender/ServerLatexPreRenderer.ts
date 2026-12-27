@@ -33,12 +33,48 @@ const LATEX_PATTERNS: Array<{ regex: RegExp; display: 'inline' | 'block' }> = [
     // Display: $$...$$ (may span multiple lines with <br>)
     { regex: /\$\$([\s\S]*?)\$\$/g, display: 'block' },
     // Block: \begin{...}...\end{...} (may span multiple lines with <br>)
-    { regex: /\\begin\{[^}]+\}[\s\S]*?\\end\{[^}]+\}/g, display: 'block' },
+    // Exclude TikZ/circuitikz environments (handled by TikZJax, not MathJax),
+    // as LatexPreRenderer.js does: electrical-circuits keeps its circuits in them.
+    { regex: /\\begin\{(?!(?:tikzpicture|circuitikz)\})[^}]+\}[\s\S]*?\\end\{[^}]+\}/g, display: 'block' },
     // Inline: \(...\) (typically single line but support multi)
     { regex: /\\\([\s\S]*?\\\)/g, display: 'inline' },
     // Bare \ref{...} and \eqref{...} - used in text mode to reference equations
     { regex: /\\(?:eq)?ref\{[^}]+\}/g, display: 'inline' },
 ];
+
+// TikZ code, which TikZJax draws, not MathJax. Nothing inside it is a formula,
+// not even an environment such as a circuit's \begin{scope}. Only a closed block
+// counts: a \begin that is never closed is a mention, not code TikZJax could draw.
+// Mirrors TIKZ_BLOCK in LatexPreRenderer.js.
+const TIKZ_BLOCK = /\\begin\{(tikzpicture|circuitikz)\}[\s\S]*?\\end\{\1\}/g;
+
+interface TextRange {
+    start: number;
+    end: number;
+}
+
+/**
+ * The TikZ code of a text, where no formula is searched. In HTML, a \begin
+ * inside an attribute or an element whose content is skipped, such as code,
+ * opens no block: it is a mention, and the search goes on from its next character.
+ */
+function findTikzRanges(text: string, html = true): TextRange[] {
+    const ranges: TextRange[] = [];
+    TIKZ_BLOCK.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = TIKZ_BLOCK.exec(text)) !== null) {
+        if (html && shouldSkipPosition(text, match.index)) {
+            TIKZ_BLOCK.lastIndex = match.index + 1;
+            continue;
+        }
+        ranges.push({ start: match.index, end: match.index + match[0].length });
+    }
+    return ranges;
+}
+
+function overlapsRanges(ranges: TextRange[], start: number, end: number): boolean {
+    return ranges.some(range => start < range.end && end > range.start);
+}
 
 // Patterns for numbered equation environments (define labels, must be processed first)
 const NUMBERED_EQUATION_ENVS = new Set(['equation', 'align', 'gather', 'multline', 'flalign', 'alignat', 'eqnarray']);
@@ -62,14 +98,101 @@ const RECURSIVE_JSON_LATEX_IDEVICES = new Set(['trueorfalse', 'adaptative-quiz',
 // Mirrors NON_RENDERABLE_JSON_KEYS in public/app/common/LatexPreRenderer.js.
 const NON_RENDERABLE_JSON_KEYS = new Set(['codeAccess', 'buttonText', 'wrongAnswersValue']);
 
+// The markup inside a formula: a comment or a well-formed tag, as
+// protectImportedLatex reads it in public/app/common/common_edition.js. Any other
+// "<" is a comparison, even with a ">" after it, as in "a<b \land b>0" or
+// "a < b \land b > 0": plain-text fields, such as form answers, keep it raw.
+// Mirrors FORMULA_MARKUP in public/app/common/LatexPreRenderer.js.
+const FORMULA_MARKUP =
+    /<!--[\s\S]*?-->|<\/?[A-Za-z][\w:-]*(?:\s+[A-Za-z_:][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/g;
+
+// A game's DataGame div and its content: encrypted JSON, or JSON written as
+// text (trivial). Mirrors DATA_GAME_DIV in public/app/common/LatexPreRenderer.js.
+const DATA_GAME_DIV = /(<div\b[^>]*\bclass="[^"]*DataGame[^"]*"[^>]*>)([\s\S]*?)(<\/div>)/gi;
+
+// Entities a page may write in a DataGame written as text.
+const GAME_TEXT_ENTITIES: Record<string, string> = {
+    amp: '&',
+    lt: '<',
+    gt: '>',
+    quot: '"',
+    apos: "'",
+    nbsp: '\u00a0',
+};
+
+/**
+ * The text of a DataGame written as text, as the game reads it with .text().
+ */
+function decodeGameText(text: string): string {
+    return text.replace(/&(?:#(\d+)|#x([\da-f]+)|([a-z]+));/gi, (entity, dec, hex, name) => {
+        const code = dec ? Number(dec) : hex ? Number.parseInt(hex, 16) : null;
+        if (code !== null) return code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+        return GAME_TEXT_ENTITIES[name] ?? entity;
+    });
+}
+
+/**
+ * Write JSON as the text of a DataGame, as trivial does.
+ */
+function escapeGameText(json: string): string {
+    return json.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/**
+ * The JSON of a DataGame: encrypted, or written as text (trivial). null when
+ * it cannot be read.
+ */
+function readGameData(content: string): { json: string; plain: boolean } | null {
+    // Encrypted JSON is escape()d, so it never starts with "{".
+    if (!content.startsWith('{')) return { json: decryptDataGame(content), plain: false };
+    // Markup in it is read by the page, not as text: leave it alone.
+    if (content.includes('<')) return null;
+    return { json: decodeGameText(content), plain: true };
+}
+
+interface TrivialQuestion {
+    q?: unknown;
+    s?: unknown;
+}
+
+/**
+ * Keep trivial's solutions after its questions are pre-rendered. Each question
+ * stores its solution in "s" after the number of digits of the question's
+ * length, so a longer question needs that prefix again.
+ * Mirrors keepTrivialSolutions in public/app/common/LatexPreRenderer.js.
+ */
+function keepTrivialSolutions(original: unknown, processed: unknown): void {
+    const game = original as { typeGame?: unknown; temas?: unknown };
+    if (game?.typeGame !== 'Trivial' || !Array.isArray(game.temas)) return;
+    const processedTemas = (processed as { temas?: unknown })?.temas;
+    game.temas.forEach((tema: unknown, z: number) => {
+        if (!Array.isArray(tema)) return;
+        tema.forEach((question: TrivialQuestion, i: number) => {
+            const target = (
+                Array.isArray(processedTemas) && Array.isArray(processedTemas[z]) ? processedTemas[z][i] : undefined
+            ) as TrivialQuestion | undefined;
+            if (!question || !target || typeof question.q !== 'string' || typeof question.s !== 'string') return;
+            if (typeof target.q !== 'string' || target.q === question.q) return;
+            try {
+                // "s" is btoa(encodeURIComponent(length + solution)): the
+                // length is digits, which encodeURIComponent leaves as they are.
+                const encodedSolution = atob(question.s).slice(String(question.q.length).length);
+                target.s = btoa(String(target.q.length) + encodedSolution);
+            } catch {
+                // An "s" that is not base64 is kept as it was.
+            }
+        });
+    });
+}
+
 /**
  * Clean LaTeX string by removing HTML tags and decoding entities
  */
 function cleanLatexFromHtml(latexWithHtml: string): string {
     // Remove <br> tags - replace with newlines
     let clean = latexWithHtml.replace(/<br\s*\/?>/gi, '\n');
-    // Remove any other HTML tags
-    clean = clean.replace(/<[^>]+>/g, '');
+    // Remove the other markup, before decoding entities
+    clean = clean.replace(FORMULA_MARKUP, '');
     // Decode common HTML entities
     clean = clean
         .replace(/&nbsp;/gi, ' ')
@@ -199,8 +322,8 @@ function shouldSkipPosition(html: string, position: number): boolean {
 /**
  * Check if LaTeX is a numbered equation environment
  */
-function isNumberedEquationEnv(latex: string): boolean {
-    const clean = cleanLatexFromHtml(latex);
+function isNumberedEquationEnv(latex: string, plainText = false): boolean {
+    const clean = plainText ? latex : cleanLatexFromHtml(latex);
     const match = clean.match(/\\begin\{([^}*]+)(\*)?\}/);
     if (!match) return false;
     const envName = match[1];
@@ -211,8 +334,8 @@ function isNumberedEquationEnv(latex: string): boolean {
 /**
  * Check if LaTeX contains a reference (\ref or \eqref)
  */
-function containsReference(latex: string): boolean {
-    const clean = cleanLatexFromHtml(latex);
+function containsReference(latex: string, plainText = false): boolean {
+    const clean = plainText ? latex : cleanLatexFromHtml(latex);
     return /\\(?:eq)?ref\{[^}]+\}/.test(clean);
 }
 
@@ -352,13 +475,30 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
      *
      * Runs two passes: first the data-idevice-json-data attributes of nested-field
      * JSON iDevices (the body pass skips attribute values), then the visible body.
+     * A game's DataGame is data, not text of the page: only preRenderDataGameLatex
+     * reads it. Read as text, the formulas in trivial's JSON broke the JSON.
      */
     async preRender(html: string): Promise<LatexPreRenderResult> {
         const jsonPass = await this.preRenderJsonDataAttributes(html);
-        const bodyResult = await this.preRenderHtmlBody(jsonPass.html);
+
+        const games: string[] = [];
+        const body =
+            typeof jsonPass.html === 'string'
+                ? jsonPass.html.replace(DATA_GAME_DIV, (_match, openTag: string, content: string, closeTag: string) => {
+                      games.push(content);
+                      return `${openTag}__LATEX_DATAGAME_${games.length - 1}__${closeTag}`;
+                  })
+                : jsonPass.html;
+        const bodyResult = await this.preRenderHtmlBody(body);
+        const restored = games.length
+            ? bodyResult.html.replace(
+                  /__LATEX_DATAGAME_(\d+)__/g,
+                  (match, index: string) => games[Number(index)] ?? match,
+              )
+            : bodyResult.html;
 
         return {
-            html: bodyResult.html,
+            html: restored,
             hasLatex: bodyResult.hasLatex || jsonPass.count > 0,
             latexRendered: bodyResult.latexRendered || jsonPass.count > 0,
             count: bodyResult.count + jsonPass.count,
@@ -399,14 +539,14 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
 
             try {
                 const data = JSON.parse(jsonStr);
-                const newJsonStr = JSON.stringify(await this.preRenderLatexInGameData(data));
+                const newJsonStr = JSON.stringify(await this.preRenderLatexInGameData(data, ideviceType));
                 if (newJsonStr === jsonStr) continue;
 
-                const newTag = match[0].replace(
-                    `data-idevice-json-data="${escapedJson}"`,
-                    `data-idevice-json-data="${escapeHtmlAttribute(newJsonStr)}"`,
-                );
-                result = result.replace(match[0], newTag);
+                // Function replacers: the JSON is text, so a "$$", "$&" or "$'" in it
+                // must not be read as a replacement pattern.
+                const newAttribute = `data-idevice-json-data="${escapeHtmlAttribute(newJsonStr)}"`;
+                const newTag = match[0].replace(`data-idevice-json-data="${escapedJson}"`, () => newAttribute);
+                result = result.replace(match[0], () => newTag);
                 count++;
             } catch (error) {
                 console.warn('[ServerLatexPreRenderer] Failed to process JSON data attribute:', error);
@@ -419,7 +559,7 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
     /**
      * Pre-render all LaTeX expressions in the visible HTML body.
      */
-    private async preRenderHtmlBody(html: string): Promise<LatexPreRenderResult> {
+    private async preRenderHtmlBody(html: string, plainText = false): Promise<LatexPreRenderResult> {
         // Quick check: any LaTeX at all?
         if (!html || !HAS_LATEX_PATTERN.test(html)) {
             return {
@@ -432,16 +572,44 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
 
         // Collect all matches
         const allMatches: LatexMatch[] = [];
-        const formattingTagPattern = /<(strong|em|b|i|u|mark|s|del|ins|sub|sup)\b[^>]*>/i;
+        // A plain-text option may already contain our generated wrappers on a
+        // second export pass. Preserve those fragments, without interpreting
+        // the rest of the option as HTML. This is only an idempotence check;
+        // the runtime still validates rendered math before displaying it.
+        const renderedMathPattern =
+            /<span class="exe-math-rendered" data-latex="[^"]*"(?: data-display="(?:block|inline)")?><svg\b[\s\S]*?<\/svg>(?:<math\b[\s\S]*?<\/math>)?<\/span>/g;
+        const renderedRanges = plainText
+            ? [...html.matchAll(renderedMathPattern)].map(match => ({
+                  start: match.index,
+                  end: match.index + match[0].length,
+              }))
+            : [];
+        // A formatting tag marks the formula as an example of LaTeX code. Only a
+        // well-formed one counts, as in FORMULA_MARKUP: "<b \land b>" in a
+        // plain-text field is a comparison.
+        const formattingTagPattern =
+            /<(?:strong|em|b|i|u|mark|s|del|ins|sub|sup)(?:\s+[A-Za-z_:][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/i;
 
+        const tikzRanges = findTikzRanges(html, !plainText);
         for (const pattern of LATEX_PATTERNS) {
             pattern.regex.lastIndex = 0;
             let match: RegExpExecArray | null;
             while ((match = pattern.regex.exec(html)) !== null) {
-                if (shouldSkipPosition(html, match.index)) {
+                const matchStart = match.index;
+                const matchEnd = matchStart + match[0].length;
+                // TikZ code is skipped in any field. A skipped match is searched
+                // again from its next character, so that a delimiter in a
+                // title="\(" does not take with it the formula after the tag.
+                if (
+                    overlapsRanges(tikzRanges, matchStart, matchEnd) ||
+                    (plainText
+                        ? overlapsRanges(renderedRanges, matchStart, matchEnd)
+                        : shouldSkipPosition(html, match.index))
+                ) {
+                    pattern.regex.lastIndex = matchStart + 1;
                     continue;
                 }
-                if (formattingTagPattern.test(match[0])) {
+                if (!plainText && formattingTagPattern.test(match[0])) {
                     continue;
                 }
                 allMatches.push({
@@ -486,8 +654,8 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
 
         // Classify each match
         for (const m of filteredMatches) {
-            m.isNumberedEquation = isNumberedEquationEnv(m.matchWithHtml);
-            m.hasReference = containsReference(m.matchWithHtml);
+            m.isNumberedEquation = isNumberedEquationEnv(m.matchWithHtml, plainText);
+            m.hasReference = containsReference(m.matchWithHtml, plainText);
         }
 
         // Separate matches by type for phased rendering
@@ -503,7 +671,7 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
 
         // PHASE 1: Render numbered equations first (registers labels)
         for (const m of equations) {
-            const cleanLatex = cleanLatexFromHtml(m.matchWithHtml);
+            const cleanLatex = plainText ? m.matchWithHtml : cleanLatexFromHtml(m.matchWithHtml);
             try {
                 const { svg, mathml } = await this.renderLatexExpression(cleanLatex, m.display);
                 m.rendered = this.createRenderedWrapperHtml(m.matchWithHtml, cleanLatex, m.display, svg, mathml);
@@ -517,7 +685,7 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
 
         // PHASE 2: Render expressions with references
         for (const m of withReferences) {
-            const cleanLatex = cleanLatexFromHtml(m.matchWithHtml);
+            const cleanLatex = plainText ? m.matchWithHtml : cleanLatexFromHtml(m.matchWithHtml);
             try {
                 const { svg, mathml } = await this.renderLatexExpression(cleanLatex, m.display);
                 m.rendered = this.createRenderedWrapperHtml(m.matchWithHtml, cleanLatex, m.display, svg, mathml);
@@ -531,7 +699,7 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
 
         // PHASE 3: Render other LaTeX
         for (const m of others) {
-            const cleanLatex = cleanLatexFromHtml(m.matchWithHtml);
+            const cleanLatex = plainText ? m.matchWithHtml : cleanLatexFromHtml(m.matchWithHtml);
             try {
                 const { svg, mathml } = await this.renderLatexExpression(cleanLatex, m.display);
                 m.rendered = this.createRenderedWrapperHtml(m.matchWithHtml, cleanLatex, m.display, svg, mathml);
@@ -564,26 +732,43 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
     /**
      * Pre-render a single string value (for JSON properties)
      */
-    private async preRenderString(text: string): Promise<string> {
+    private async preRenderString(text: string, plainText = false): Promise<string> {
         if (!text || typeof text !== 'string' || !this.hasLatex(text)) {
             return text;
         }
 
-        const result = await this.preRenderHtmlBody(text);
+        const result = await this.preRenderHtmlBody(text, plainText);
         return result.html;
     }
 
     /**
      * Recursively process game data, pre-rendering LaTeX in string fields
      */
-    private async preRenderLatexInGameData(data: unknown): Promise<unknown> {
+    private async preRenderLatexInGameData(
+        data: unknown,
+        ideviceType = '',
+        path: Array<string | number> = [],
+    ): Promise<unknown> {
         if (typeof data === 'string') {
-            return await this.preRenderString(data);
+            // Form selection options are [isCorrect, plainText]. Scope by the
+            // complete field path so other iDevices and HTML fields keep their
+            // current contract. Legacy questions may omit activityType.
+            // IdeviceRenderer's URL pass turns nested tuples into objects with
+            // numeric keys, so the exported label can also have the key "1".
+            const plainText =
+                ideviceType === 'form' &&
+                path.length === 5 &&
+                path[0] === 'questionsData' &&
+                typeof path[1] === 'number' &&
+                path[2] === 'answers' &&
+                typeof path[3] === 'number' &&
+                (path[4] === 1 || path[4] === '1');
+            return await this.preRenderString(data, plainText);
         }
         if (Array.isArray(data)) {
             const result: unknown[] = [];
-            for (const item of data) {
-                result.push(await this.preRenderLatexInGameData(item));
+            for (const [index, item] of data.entries()) {
+                result.push(await this.preRenderLatexInGameData(item, ideviceType, [...path, index]));
             }
             return result;
         }
@@ -591,7 +776,9 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
             const result: Record<string, unknown> = {};
             for (const [key, value] of Object.entries(data)) {
                 // Leave literal-compared fields (codes/identifiers) untouched.
-                result[key] = NON_RENDERABLE_JSON_KEYS.has(key) ? value : await this.preRenderLatexInGameData(value);
+                result[key] = NON_RENDERABLE_JSON_KEYS.has(key)
+                    ? value
+                    : await this.preRenderLatexInGameData(value, ideviceType, [...path, key]);
             }
             return result;
         }
@@ -599,7 +786,7 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
     }
 
     /**
-     * Pre-render LaTeX inside encrypted DataGame divs
+     * Pre-render LaTeX inside DataGame divs, encrypted or written as text
      */
     async preRenderDataGameLatex(html: string): Promise<{ html: string; count: number }> {
         if (!html || typeof html !== 'string') {
@@ -623,25 +810,27 @@ export class ServerLatexPreRenderer implements ServerLatexPreRendererInterface {
 
             if (!encryptedContent) continue;
 
-            // Decrypt the content
-            const decrypted = decryptDataGame(encryptedContent);
-
-            // Quick check for LaTeX
-            if (!this.hasLatex(decrypted)) continue;
-
             try {
+                // Decrypt the content, or read it as JSON written as text
+                const game = readGameData(encryptedContent);
+
+                // Quick check for LaTeX
+                if (!game || !this.hasLatex(game.json)) continue;
+
                 // Parse JSON
-                const data = JSON.parse(decrypted);
+                const data = JSON.parse(game.json);
 
                 // Pre-render LaTeX in all string fields
                 const processedData = await this.preRenderLatexInGameData(data);
+                keepTrivialSolutions(data, processedData);
 
-                // Re-encrypt
-                const newEncrypted = encryptDataGame(JSON.stringify(processedData));
+                // Write it back as it was written: encrypted, or as text
+                const json = JSON.stringify(processedData);
+                const newEncrypted = game.plain ? escapeGameText(json) : encryptDataGame(json);
 
-                // Replace in HTML
-                const newDiv = fullMatch.replace(encryptedContent, newEncrypted);
-                result = result.replace(fullMatch, newDiv);
+                // Replace in HTML ("$" in a formula is no replacement pattern)
+                const newDiv = fullMatch.replace(encryptedContent, () => newEncrypted);
+                result = result.replace(fullMatch, () => newDiv);
 
                 totalCount++;
             } catch (error) {

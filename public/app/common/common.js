@@ -3044,6 +3044,189 @@ var $exeDevices = {
                     return /\\\(|\\\[|\\begin\{|\$\$/.test(stripped);
                 },
 
+                /**
+                 * Plain text written for HTML, keeping the formulas that
+                 * LatexPreRenderer rendered in it: <span class="exe-math-rendered"
+                 * data-latex="…"> holding MathJax's SVG and, at most, its MathML.
+                 * Everything else is escaped, and so is a fragment that only has
+                 * the shape of a formula: the text can come from an imported
+                 * file, so a fragment is kept only if isRenderedMath accepts it.
+                 *
+                 * @param {*} str
+                 * @returns {string}
+                 */
+                escapeHtmlButKeepRenderedMath: function (str) {
+                    var self = $exeDevices.iDevice.gamification.math;
+                    var text = String(str == null ? '' : str);
+                    var escape = function (part) {
+                        return part.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                    };
+                    var renderedMath =
+                        /<span class="exe-math-rendered" data-latex="[^"]*"(?: data-display="block")?><svg\b[\s\S]*?<\/svg>(?:<math\b[\s\S]*?<\/math>)?<\/span>/g;
+                    var out = '';
+                    var last = 0;
+                    var match;
+                    while ((match = renderedMath.exec(text)) !== null) {
+                        out += escape(text.slice(last, match.index));
+                        out += self.isRenderedMath(match[0]) ? match[0] : escape(match[0]);
+                        last = match.index + match[0].length;
+                    }
+                    return out + escape(text.slice(last));
+                },
+
+                /**
+                 * Whether a fragment is a formula as LatexPreRenderer writes it.
+                 * It is read in a template, where nothing loads or runs, and
+                 * accepted only as one span.exe-math-rendered holding an SVG and,
+                 * at most, a MathML element, with every element inside one that
+                 * MathJax 4 writes for TeX, \mathtip's hidden tip included, no
+                 * event handler, and no style, nor attribute on the SVG the page
+                 * lays out, but those MathJax writes, so that nothing covers the
+                 * page. A link from \href may be a
+                 * relative path or a web, mail or project address, but never a
+                 * javascript: or data: one; any other link points to a part of
+                 * the formula ("#…").
+                 *
+                 * @param {string} html
+                 * @returns {boolean}
+                 */
+                isRenderedMath: function (html) {
+                    var SVG = 'http://www.w3.org/2000/svg';
+                    var MATHML = 'http://www.w3.org/1998/Math/MathML';
+                    var HTML = 'http://www.w3.org/1999/xhtml';
+                    // MathML is checked by name in either namespace: a parser
+                    // that does not know MathML, as some test environments, puts
+                    // it in the HTML one, where an unknown element runs nothing.
+                    var mathml = ['math', 'mi', 'mn', 'mo', 'ms', 'mtext', 'mspace', 'mrow', 'mfrac', 'msqrt',
+                        'mroot', 'mstyle', 'merror', 'mpadded', 'mphantom', 'mfenced', 'menclose', 'msub', 'msup',
+                        'msubsup', 'munder', 'mover', 'munderover', 'mmultiscripts', 'mprescripts', 'none', 'mtable',
+                        'mtr', 'mtd', 'mlabeledtr', 'semantics', 'annotation', 'maction', 'maligngroup', 'malignmark'];
+                    // A web, mail or project address, or one with no scheme (a
+                    // relative path), as DOMPurify checks them. javascript: and
+                    // data: have a scheme and are not in the list.
+                    var safeUri =
+                        /^(?:(?:(?:f|ht)tps?|mailto|tel|asset|exe-node|exe-package):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
+                    var allowed = {};
+                    allowed[SVG] = ['svg', 'g', 'path', 'use', 'defs', 'rect', 'line', 'ellipse', 'circle', 'polygon',
+                        'polyline', 'text', 'a', 'title'];
+                    allowed[MATHML] = mathml;
+                    allowed[HTML] = mathml;
+                    var template = document.createElement('template');
+                    template.innerHTML = String(html == null ? '' : html);
+                    var content = template.content;
+                    var span = content.firstElementChild;
+                    if (!span || content.childNodes.length !== 1 || span.localName !== 'span') return false;
+                    if (span.getAttribute('class') !== 'exe-math-rendered') return false;
+                    var i;
+                    for (i = 0; i < span.attributes.length; i++) {
+                        if (['class', 'data-latex', 'data-display'].indexOf(span.attributes[i].name) === -1) return false;
+                    }
+                    for (i = 0; i < span.childNodes.length; i++) {
+                        var node = span.childNodes[i];
+                        if (node.nodeType !== 1 && !(node.nodeType === 3 && !node.nodeValue.trim())) return false;
+                    }
+                    var parts = span.children;
+                    if (parts.length < 1 || parts.length > 2) return false;
+                    if (parts[0].namespaceURI !== SVG || parts[0].localName !== 'svg') return false;
+                    if (parts[1] && (parts[1].namespaceURI === SVG || parts[1].localName !== 'math')) return false;
+                    // \mathtip hides its tip, the formula as a second SVG, in
+                    // rect > foreignObject > mjx-tool > mjx-tip > svg. That
+                    // chain, and nothing else, may hold HTML elements. The two
+                    // mjx- ones are unknown, inert elements in either namespace:
+                    // some test environments leave them in the SVG one.
+                    var isTipPart = function (element) {
+                        var name = element.localName.toLowerCase();
+                        var parent = element.parentNode.localName.toLowerCase();
+                        var children = element.children;
+                        var inert = element.namespaceURI === HTML || element.namespaceURI === SVG;
+                        if (name === 'foreignobject') {
+                            return element.namespaceURI === SVG && parent === 'rect' && children.length === 1 &&
+                                children[0].localName === 'mjx-tool';
+                        }
+                        if (name === 'mjx-tool') {
+                            return inert && parent === 'foreignobject' && children.length === 1 &&
+                                children[0].localName === 'mjx-tip';
+                        }
+                        if (name === 'mjx-tip') {
+                            if (!inert || parent !== 'mjx-tool') return false;
+                            for (var k = 0; k < children.length; k++) {
+                                if (children[k].namespaceURI !== SVG || children[k].localName !== 'svg') return false;
+                            }
+                            return true;
+                        }
+                        return false;
+                    };
+                    // The styles MathJax writes: where an SVG sits and how wide
+                    // it is, the hidden box of a \mathtip tip and, on a part of
+                    // the formula, what \style and \bbox ask for, read through
+                    // the list MathJax's own safe extension keeps, without
+                    // cursor. None of them can lay the formula over the page or
+                    // load anything: no position or size, and no url() or other
+                    // function but a colour.
+                    var length = /^-?(?:\d+\.?\d*|\.\d+)(?:ex|em|px)?$/;
+                    var partStyle = new RegExp('^(?:color|background-color|opacity|text-shadow|' +
+                        'font-(?:family|size|style|weight)|' +
+                        '(?:border|margin|padding|outline)(?:-(?:top|right|bottom|left))?(?:-(?:width|style|color))?)$');
+                    var colour = /(?:rgba?|hsla?)\([\d\s.,%\/+-]*\)/gi;
+                    var isMathJaxStyle = function (element, style) {
+                        var name = element.localName.toLowerCase();
+                        if (element.namespaceURI !== SVG && mathml.indexOf(name) === -1) return false;
+                        var declarations = style.split(';');
+                        for (var d = 0; d < declarations.length; d++) {
+                            var declaration = declarations[d].trim();
+                            if (!declaration) continue;
+                            var colon = declaration.indexOf(':');
+                            if (colon < 1) return false;
+                            var property = declaration.slice(0, colon).trim().toLowerCase();
+                            var value = declaration.slice(colon + 1).trim();
+                            if (name === 'svg') {
+                                if ((property !== 'vertical-align' && property !== 'min-width') || !length.test(value)) {
+                                    return false;
+                                }
+                            } else if (name === 'foreignobject') {
+                                if (property !== 'display' || value !== 'none') return false;
+                            } else if (!partStyle.test(property) || /[(\\]/.test(value.replace(colour, ''))) {
+                                return false;
+                            }
+                        }
+                        return true;
+                    };
+                    // An SVG the page lays out, the formula's own and the one in
+                    // a \mathtip tip, has only the attributes MathJax writes on
+                    // it: a class or a transform would let the page's own CSS
+                    // place it over the rest. An SVG inside one is not a box.
+                    var boxAttributes = ['xmlns', 'xmlns:xlink', 'width', 'height', 'viewbox', 'role', 'focusable',
+                        'aria-hidden', 'aria-label', 'aria-labelledby', 'style', 'data-mjx-viewbox'];
+                    var elements = span.querySelectorAll('*');
+                    for (i = 0; i < elements.length; i++) {
+                        var element = elements[i];
+                        var names = allowed[element.namespaceURI];
+                        var known = names && names.indexOf(element.localName) !== -1;
+                        if (!known && !isTipPart(element)) return false;
+                        var box = element.localName === 'svg' && (element.parentNode.namespaceURI !== SVG ||
+                            element.parentNode.localName.toLowerCase() === 'mjx-tip');
+                        for (var j = 0; j < element.attributes.length; j++) {
+                            var name = element.attributes[j].name.toLowerCase();
+                            if (name.indexOf('on') === 0) return false;
+                            if (box && boxAttributes.indexOf(name) === -1) return false;
+                            if (name === 'style' && !isMathJaxStyle(element, element.attributes[j].value)) return false;
+                            if (/(^|:)href$/.test(name) || name === 'src') {
+                                // Browsers drop these characters from a URL, so
+                                // "java&#9;script:" still names javascript:.
+                                var value = element.attributes[j].value.replace(
+                                    /[\u0000-\u0020\u00A0\u1680\u180E\u2000-\u2029\u205F\u3000]/g,
+                                    ''
+                                );
+                                if (value.charAt(0) === '#') continue;
+                                var linkable = element.localName === 'a' || element.namespaceURI !== SVG;
+                                if (linkable && safeUri.test(value)) continue;
+                                return false;
+                            }
+                        }
+                    }
+                    return true;
+                },
+
                 updateLatex: function (target, opts) {
                     var self = $exeDevices.iDevice.gamification.math;
                     var options = opts || {};

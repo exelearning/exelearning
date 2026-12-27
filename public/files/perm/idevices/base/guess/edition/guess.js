@@ -617,7 +617,7 @@ var $exeDevice = {
 
     updateQuestionsNumber: function () {
         const percentInput = parseInt(
-            $exeDevice.removeTags($('#adivinaEPercentajeQuestions').val())
+            $exeDevicesEdition.iDevice.common.removeTags($('#adivinaEPercentajeQuestions').val())
         );
         if (isNaN(percentInput)) return;
         const percentaje = Math.min(Math.max(percentInput, 1), 100),
@@ -1406,7 +1406,7 @@ var $exeDevice = {
     },
 
     validateData: function () {
-        const clear = $exeDevice.removeTags,
+        const clear = $exeDevicesEdition.iDevice.common.removeTags,
             instructions = tinyMCE.get('eXeGameInstructions').getContent(),
             textFeedBack = tinyMCE.get('adivinaEFeedBackEditor').getContent(),
             textAfter = tinyMCE.get('eXeIdeviceTextAfter').getContent(),
@@ -1860,7 +1860,6 @@ var $exeDevice = {
                     !file.type ||
                     !(
                         file.type.match('text/plain') ||
-                        file.type.match('application/json') ||
                         file.type.match('application/xml') ||
                         file.type.match('text/xml')
                     )
@@ -2088,10 +2087,18 @@ var $exeDevice = {
         );
     },
 
+    /**
+     * A line for each word, "word#definition", each written by
+     * writeTextFileField so that a "#" in it separates no fields.
+     *
+     * @param {Object[]} words
+     * @returns {string[]}
+     */
     getLinesQuestions: function (words) {
+        const { writeTextFileField } = $exeDevicesEdition.iDevice.common;
         let lineswords = [];
         for (let i = 0; i < words.length; i++) {
-            let word = `${words[i].word}#${words[i].definition}`;
+            let word = `${writeTextFileField(words[i].word)}#${writeTextFileField(words[i].definition)}`;
             lineswords.push(word);
         }
         return lineswords;
@@ -2483,62 +2490,20 @@ var $exeDevice = {
     },
 
     importGame: function (content, filetype) {
-        const game =
-            $exeDevices.iDevice.gamification.helpers.isJsonString(content);
-        if (content && content.includes('\u0000')) {
-            $exeDevice.showMessage(_('Sorry, wrong file format'));
-            return;
-        } else if (!game && content) {
-            if (filetype.match('text/plain')) {
-                $exeDevice.importText(content);
-            } else if (
-                filetype.match('application/xml') ||
-                filetype.match('text/xml')
-            ) {
-                $exeDevice.importMoodle(content);
-            } else {
-                eXe.app.alert(_('Sorry, wrong file format'));
-            }
-            return;
-        } else if (!game || typeof game.typeGame === 'undefined') {
+        if (!content) {
             $exeDevice.showMessage($exeDevice.msgs.msgESelectFile);
-            return;
-        } else if (game.typeGame === 'Adivina') {
-            game.id = $exeDevice.getIdeviceID();
-            $exeDevice.updateFieldGame(game);
-            const instructions =
-                    game.instructionsExe || game.instructions || '',
-                tAfter = game.textAfter || '',
-                textFeedBack = game.textFeedBack || '';
-            if (tinyMCE.get('eXeGameInstructions')) {
-                tinyMCE
-                    .get('eXeGameInstructions')
-                    .setContent(unescape(instructions));
-            } else {
-                $('#eXeGameInstructions').val(unescape(instructions));
-            }
-            if (tinyMCE.get('eXeIdeviceTextAfter')) {
-                tinyMCE.get('eXeIdeviceTextAfter').setContent(unescape(tAfter));
-            } else {
-                $('#eXeIdeviceTextAfter').val(unescape(tAfter));
-            }
-            if (tinyMCE.get('adivinaEFeedBackEditor')) {
-                tinyMCE
-                    .get('adivinaEFeedBackEditor')
-                    .setContent(unescape(textFeedBack));
-            } else {
-                $('#adivinaEFeedBackEditor').val(unescape(textFeedBack));
-            }
+        } else if (content.includes('\u0000')) {
+            $exeDevice.showMessage(_('Sorry, wrong file format'));
+        } else if (filetype.match('text/plain')) {
+            $exeDevice.importText(content);
+        } else if (
+            filetype.match('application/xml') ||
+            filetype.match('text/xml')
+        ) {
+            $exeDevice.importMoodle(content);
         } else {
-            eXe.app.alert($exeDevice.msgs.msgESelectFile);
-            return;
+            eXe.app.alert(_('Sorry, wrong file format'));
         }
-
-        $exeDevice.active = 0;
-        $exeDevice.showQuestion($exeDevice.active);
-        $exeDevice.deleteEmptyQuestion();
-        $exeDevice.updateQuestionsNumber();
-        //$('.exe-form-tabs li:first-child a').click();
     },
 
     importText: function (content) {
@@ -2549,12 +2514,17 @@ var $exeDevice = {
     insertWords: function (lines) {
         const lineFormat = /^([^#]+)#([^#]+)(#([^#]+))?(#([^#]+))?$/;
         let words = [];
+        // A line comes from a text file or from Create with AI, and the game
+        // shows the definition as HTML: it is sanitized. The word is drawn
+        // letter by letter, as text. A "#" in either is written as &num; (see
+        // writeTextFileField).
+        const { sanitizeImportedHtml, readTextFileField } = $exeDevicesEdition.iDevice.common;
         lines.forEach((line) => {
             if (lineFormat.test(line)) {
                 const p = $exeDevice.getCuestionDefault();
-                const parts = line.split('#');
+                const parts = line.split('#').map(readTextFileField);
                 p.word = parts[0];
-                p.definition = parts[1];
+                p.definition = sanitizeImportedHtml(parts[1]);
                 if (p.word && p.definition) {
                     words.push(p);
                 }
@@ -2564,8 +2534,9 @@ var $exeDevice = {
     },
 
     importMoodle: function (xmlString) {
-        const xmlDoc = $.parseXML(xmlString),
-            $xml = $(xmlDoc);
+        const xmlDoc = $exeDevicesEdition.iDevice.common.readImportedXml(xmlString);
+        if (!xmlDoc) return false;
+        const $xml = $(xmlDoc);
         if ($xml.find('GLOSSARY').length > 0) {
             $exeDevice.importGlosary(xmlString);
         } else if ($xml.find('quiz').length > 0) {
@@ -2586,12 +2557,13 @@ var $exeDevice = {
         if ($entries.length === 0) return false;
 
         const words = [];
+        // A glossary keeps the text of its definitions, which the game shows
+        // as HTML: read without running anything, then written as text, with
+        // the "<" of a formula kept.
+        const { removeTags, escapeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         $entries.find('ENTRY').each(function () {
             const concept = $(this).find('CONCEPT').text(),
-                definition = $(this)
-                    .find('DEFINITION')
-                    .text()
-                    .replace(/<[^>]*>/g, '');
+                definition = escapeTags(removeTags(protectImportedLatex($(this).find('DEFINITION').text())));
             if (concept && definition) {
                 let wd = {
                     word: concept,
@@ -2618,6 +2590,7 @@ var $exeDevice = {
         }
 
         const words = [];
+        const { removeTags, escapeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         $quiz.find('question').each(function () {
             const $question = $(this),
                 type = $question.attr('type');
@@ -2644,8 +2617,12 @@ var $exeDevice = {
             });
             if (word && questionText) {
                 let wd = {
-                    word: $exeDevice.removeTags(word),
-                    definition: $exeDevice.removeTags(questionText),
+                    // A "<" that opens no tag, as in "a<b", is part of it.
+                    word: removeTags(protectImportedLatex(word)),
+                    // The definition is shown as HTML: its text is written for
+                    // it, so a tag written as entities shows as written, with
+                    // the "<" of a formula kept.
+                    definition: escapeTags(removeTags(protectImportedLatex(questionText))),
                 };
                 words.push(wd);
             }
@@ -2752,9 +2729,5 @@ var $exeDevice = {
             'z-index': 3,
         });
         $cursor.show();
-    },
-
-    removeTags: function (str) {
-        return $('<div>').html(str).text();
     },
 };

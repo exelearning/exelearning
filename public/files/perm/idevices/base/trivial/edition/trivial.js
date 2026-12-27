@@ -1089,7 +1089,7 @@ var $exeDevice = {
                                         <input type="text" id="trivialNameTema" class="form-control w-100" />
                                     </div>
                                     <div class="d-flex align-items-center flex-wrap gap-2 mb-3">
-                                        <span>${_('Load')}:</span><input type="file" name="trivialLoadGame" id="trivialLoadGame" accept=".json" />
+                                        <span>${_('Load')}:</span><input type="file" name="trivialLoadGame" id="trivialLoadGame" accept=".txt, .xml" />
                                     </div>                                    
                                     <div class="d-flex align-items-center flex-wrap gap-2 mb-3">
                                         <span>${_('Type')}:</span>
@@ -1743,9 +1743,16 @@ var $exeDevice = {
         let html = '<div class="trivial-IDevice">';
         html += divIntrunstion;
         html += `<div class="game-evaluation-ids js-hidden" data-id="${$exeDevice.getIdeviceID()}" data-evaluationb="${dataGame.evaluation}" data-evaluationid="${dataGame.evaluationID}"></div>`;
+        // The game reads its data back with .text(). Written as text, the
+        // JSON keeps each question as stored, markup included; written as
+        // it is, the page parsed that markup and the reading decoded it.
         html +=
             '<div class="trivial-DataGame js-hidden">' +
-            $exeDevice.Encrypt(dataGame) +
+            $exeDevice
+                .Encrypt(dataGame)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;') +
             '</div>';
         html += linksImages;
         html += linksAudios;
@@ -2113,176 +2120,6 @@ var $exeDevice = {
         }
         return html;
     },
-    exportGame: function () {
-        if (!$exeDevice.validateQuestion()) return;
-
-        const dataGame = this.validateData();
-        if (!dataGame) return false;
-
-        const newBlob = new Blob([JSON.stringify(dataGame)], {
-            type: 'text/plain',
-        });
-        return $exeDevicesEdition.iDevice.gamification.share.downloadBlob(
-            newBlob,
-            `${_('Activity')}-TriviEx.json`,
-            'gameQEIdeviceForm'
-        );
-    },
-    importQuExt: function (data) {
-        for (let i = 0; i < data.questionsGame.length; i++) {
-            const p = $exeDevice.getCuestionDefault(),
-                cuestion = data.questionsGame[i],
-                solution = 'ABCD';
-
-            p.typeSelect = 0;
-            p.type = cuestion.type;
-            p.time = cuestion.time;
-            p.numberOptions = cuestion.numberOptions;
-            p.url = cuestion.url;
-            p.x = cuestion.x;
-            p.y = cuestion.y;
-            p.author = cuestion.author;
-            p.alt = cuestion.alt;
-            p.soundVideo = cuestion.soundVideo;
-            p.imageVideo = cuestion.imageVideo;
-            p.iVideo = cuestion.iVideo;
-            p.fVideo = cuestion.fVideo;
-            p.eText = cuestion.eText;
-
-            if (p.type == 3) {
-                p.eText = p.eText;
-            }
-
-            p.quextion = cuestion.quextion;
-            p.options = [];
-
-            for (var j = 0; j < cuestion.options.length; j++) {
-                p.options.push(cuestion.options[j]);
-            }
-
-            let numOpt = 0;
-            for (let j = 0; j < p.options.length; j++) {
-                if (p.options[j].trim().length == 0) {
-                    p.numberOptions = numOpt;
-                    break;
-                }
-                numOpt++;
-            }
-            if (p.type == 3) {
-                p.eText = p.eText;
-            }
-
-            p.audio =
-                typeof cuestion.audio == 'undefined' ? '' : cuestion.audio;
-            p.options = cuestion.options;
-            p.solution = solution.charAt(cuestion.solution);
-            p.silentVideo = cuestion.silentVideo;
-            p.tSilentVideo = cuestion.tSilentVideo;
-            p.solutionQuestion = '';
-            p.percentageShow = 35;
-            $exeDevice.temas[$exeDevice.activeTema].push(p);
-        }
-    },
-
-    importSelecciona: function (data) {
-        for (let i = 0; i < data.selectsGame.length; i++) {
-            const p = $exeDevice.getCuestionDefault(),
-                cuestion = data.selectsGame[i];
-            p.typeSelect = cuestion.typeSelect;
-            p.type = cuestion.type;
-            p.time = cuestion.time;
-            p.numberOptions = cuestion.numberOptions;
-            p.url = cuestion.url;
-            p.x = cuestion.x;
-            p.y = cuestion.y;
-            p.author = cuestion.author;
-            p.alt = cuestion.alt;
-            p.soundVideo = cuestion.soundVideo;
-            p.imageVideo = cuestion.imageVideo;
-            p.iVideo = cuestion.iVideo;
-            p.fVideo = cuestion.fVideo;
-            p.eText = cuestion.eText;
-            p.quextion = cuestion.quextion;
-            p.options = [];
-
-            for (let j = 0; j < cuestion.options.length; j++) {
-                p.options.push(cuestion.options[j]);
-            }
-            let numOpt = 0;
-            for (let j = 0; j < p.options.length; j++) {
-                if (p.options[j].trim().length == 0) {
-                    p.numberOptions = numOpt;
-                    break;
-                }
-                numOpt++;
-            }
-            if (p.type == 3) {
-                p.eText = p.eText;
-            }
-            p.audio =
-                typeof cuestion.audio == 'undefined' ? '' : cuestion.audio;
-            p.options = cuestion.options;
-            p.solution = cuestion.solution;
-            p.silentVideo = cuestion.silentVideo;
-            p.tSilentVideo = cuestion.tSilentVideo;
-            p.solutionQuestion = cuestion.solutionQuestion;
-            p.percentageShow = cuestion.percentageShow;
-            $exeDevice.temas[$exeDevice.activeTema].push(p);
-        }
-    },
-
-    importGame: function (content) {
-        content = $exeDevices.iDevice.gamification.helpers.sanitizeJSONString(content);
-        const game =
-            $exeDevices.iDevice.gamification.helpers.isJsonString(content);
-        if (!game || typeof game.typeGame == 'undefined') {
-            $exeDevice.showMessage($exeDevice.msgs.msgESelectFile);
-        } else if (game.typeGame == 'Trivial') {
-            game.trivialID = $exeDevice.getId();
-            game.id = $exeDevice.getIdeviceID();
-            let temas = [];
-            for (let i = 0; i < 6; i++) {
-                let tema = [];
-                const question = $exeDevice.getCuestionDefault();
-                tema.push(question);
-                if (i < game.numeroTemas) {
-                    let ntema = game.temas[i];
-                    for (let j = 0; j < ntema.length; j++) {
-                        let numOpt = 0;
-                        let p = ntema[j];
-                        for (let z = 0; z < p.options.length; z++) {
-                            if (p.options[z].trim().indexOf('<' == 0)) {
-                                p.options[z] = p.options[z].replace('<', ' ');
-                            }
-                            if (p.options[z].trim().length == 0) {
-                                p.numberOptions = numOpt;
-                                break;
-                            }
-                            numOpt++;
-                        }
-                        if (p.type == 3) {
-                            p.eText = p.eText;
-                        }
-                        ntema[j] = p;
-                    }
-                    tema = ntema;
-                }
-                temas.push(tema);
-            }
-
-            $exeDevice.temas = temas;
-            game.temas = $exeDevice.temas;
-            $exeDevice.numeroTemas = game.numeroTemas;
-            $exeDevice.nombresTemas = game.nombresTemas;
-            $exeDevice.updateFieldGame(game);
-            $exeDevice.changeNumberTemas(game.numeroTemas);
-            const instructions = game.instructionsExe || game.instructions;
-            tinymce.editors[0].setContent(unescape(instructions));
-            //$('.exe-form-tabs li:first-child a').click();
-        } else {
-            $exeDevice.showMessage($exeDevice.msgs.msgESelectFile);
-        }
-    },
 
     updateNumberTema: function (tema) {
         for (let i = 0; i < tema.length; i++) {
@@ -2298,41 +2135,6 @@ var $exeDevice = {
         return tema;
     },
 
-    importAdivina: function (data) {
-        for (let i = 0; i < data.wordsGame.length; i++) {
-            const p = $exeDevice.getCuestionDefault(),
-                cuestion = data.wordsGame[i];
-            p.typeSelect = 2;
-            p.type = cuestion.url.length > 10 ? 1 : 0;
-            p.time =
-                cuestion.time || $exeDevice.getIndexTime(data.timeQuestion);
-            p.numberOptions = 4;
-            p.url = cuestion.url;
-            p.x = cuestion.x;
-            p.y = cuestion.y;
-            p.author = cuestion.author;
-            p.alt = cuestion.alt;
-            p.soundVideo = 1;
-            p.imageVideo = 1;
-            p.iVideo = 0;
-            p.fVideo = 0;
-            p.eText = '';
-            p.quextion = cuestion.definition;
-            p.options = [];
-            p.options.push('');
-            p.options.push('');
-            p.options.push('');
-            p.options.push('');
-            p.audio =
-                typeof cuestion.audio == 'undefined' ? '' : cuestion.audio;
-            p.solution = '';
-            p.silentVideo = 0;
-            p.tSilentVideo = 0;
-            p.solutionQuestion = cuestion.word;
-            p.percentageShow = cuestion.percentageShow || data.percentageShow;
-            $exeDevice.temas[$exeDevice.activeTema].push(p);
-        }
-    },
     getIndexTime: function (time) {
         const timeIndexMap = {
             15: 0,
@@ -2346,51 +2148,6 @@ var $exeDevice = {
         return timeIndexMap.hasOwnProperty(time) ? timeIndexMap[time] : time;
     },
 
-    importRosco: function (data) {
-        for (let i = 0; i < data.wordsGame.length; i++) {
-            const p = $exeDevice.getCuestionDefault(),
-                cuestion = data.wordsGame[i],
-                start = (cuestion.type = 1
-                    ? $exeDevice.msgs.msgContaint.replace('%1', cuestion.letter)
-                    : $exeDevice.msgs.msgStartWith.replace(
-                          '%1',
-                          cuestion.letter
-                      ));
-
-            p.typeSelect = 2;
-            p.type = cuestion.url.length > 10 ? 1 : 0;
-            p.time =
-                cuestion.time || $exeDevice.getIndexTime(data.timeQuestion);
-            p.numberOptions = 4;
-            p.url = cuestion.url;
-            p.x = cuestion.x;
-            p.y = cuestion.y;
-            p.author = cuestion.author;
-            p.alt = cuestion.alt;
-            p.soundVideo = 1;
-            p.imageVideo = 1;
-            p.iVideo = 0;
-            p.fVideo = 0;
-            p.eText = '';
-            p.quextion = start + ': ' + cuestion.definition;
-            p.options = [];
-            p.options.push('');
-            p.options.push('');
-            p.options.push('');
-            p.options.push('');
-            p.audio =
-                typeof cuestion.audio == 'undefined' ? '' : cuestion.audio;
-            p.solution = '';
-            p.silentVideo = 0;
-            p.tSilentVideo = 0;
-            p.solutionQuestion = cuestion.word;
-            p.percentageShow = cuestion.percentageShow || data.percentageShow;
-            if (p.solutionQuestion.trim().length > 0) {
-                $exeDevice.temas[$exeDevice.activeTema].push(p);
-            }
-        }
-    },
-
     getIdeviceID: function () {
         const ideviceid =
             $('#gameQEIdeviceForm')
@@ -2402,7 +2159,7 @@ var $exeDevice = {
     validateData: function () {
         $exeDevice.numeroTemas = parseInt($('input[name=tvlnt]:checked').val());
 
-        const clear = $exeDevice.removeTags,
+        const clear = $exeDevicesEdition.iDevice.common.removeTags,
             instructions = $('#eXeGameInstructions').text(),
             instructionsExe = tinyMCE.get('eXeGameInstructions').getContent(),
             textAfter = '',
@@ -2557,12 +2314,6 @@ var $exeDevice = {
             globalTime: globalTime,
             id: id,
         };
-    },
-
-    removeTags: function (str) {
-        let wrapper = $('<div></div>');
-        wrapper.html(str);
-        return wrapper.text();
     },
 
     showTypeQuestion: function (type) {
@@ -2775,37 +2526,22 @@ var $exeDevice = {
             window.FileList &&
             window.Blob
         ) {
-            $('#eXeGameExportImport').show();
-            $('#eXeGameImportGame').on('change', function (e) {
-                const file = e.target.files[0];
-                if (!file) {
-                    return;
-                }
-                const reader = new FileReader();
-                self.$lifecycle.ownFileReader(reader);
-                reader.onload = self.$lifecycle.bind(function (e) {
-                    this.importGame(e.target.result);
-                });
-                reader.readAsText(file);
-            });
-
-            $('#trivialLoadGame').attr('accept', '.txt, .json, .xml');
+            $('#trivialLoadGame').attr('accept', '.txt, .xml');
             $('#trivialLoadGame').on('change', function (e) {
                 const file = e.target.files[0];
                 if (!file) {
-                    eXe.app.alert(_('Select a file') + ' (txt, json)');
+                    eXe.app.alert(_('Select a file') + ' (txt, xml)');
                     return;
                 }
                 if (
                     !file.type ||
                     !(
                         file.type.match('text/plain') ||
-                        file.type.match('application/json') ||
                         file.type.match('application/xml') ||
                         file.type.match('text/xml')
                     )
                 ) {
-                    eXe.app.alert(_('Select a file') + ' (txt, json)');
+                    eXe.app.alert(_('Select a file') + ' (txt, xml)');
                     return;
                 }
                 const reader = new FileReader();
@@ -2815,11 +2551,6 @@ var $exeDevice = {
                 });
                 reader.readAsText(file);
             });
-            $('#eXeGameExportQuestions').on('click', function () {
-                $exeDevice.exportGame();
-            });
-        } else {
-            $('#eXeGameExportImport').hide();
         }
 
         $('#trivialEInitVideo').css('color', '#2c6d2c');
@@ -3012,8 +2743,10 @@ var $exeDevice = {
     },
 
     importMoodle(xmlString) {
-        const xmlDoc = $.parseXML(xmlString),
-            $xml = $(xmlDoc);
+        const xmlDoc = $exeDevicesEdition.iDevice.common.readImportedXml(xmlString);
+        // null: the author was already told the file cannot be read.
+        if (!xmlDoc) return null;
+        const $xml = $(xmlDoc);
         if ($xml.find('GLOSSARY').length > 0) {
             return $exeDevice.importGlosary(xmlString);
         } else if ($xml.find('quiz').length > 0) {
@@ -3023,6 +2756,10 @@ var $exeDevice = {
         }
     },
     importCuestionaryXML: function (xmlText) {
+        // The question and its options are shown as HTML: their text is
+        // written for it, so a tag written as entities shows as written, with
+        // the "<" of a formula kept.
+        const { removeTags, escapeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         const parser = new DOMParser(),
             xmlDoc = parser.parseFromString(xmlText, 'text/xml');
         if ($(xmlDoc).find('parsererror').length > 0) {
@@ -3056,12 +2793,12 @@ var $exeDevice = {
             if (typeSelect == 0) {
                 for (let j = 0; j < answers.length; j++) {
                     let answer = answers[j],
-                        answerHtml = $exeDevice.removeTags(
-                            $(answer).find('text').eq(0).text().trim()
+                        answerHtml = removeTags(
+                            protectImportedLatex($(answer).find('text').eq(0).text().trim())
                         ),
                         answerTextParts = answerHtml.split('\n'),
                         answerText = answerTextParts[0].trim();
-                    options.push(answerText);
+                    options.push(escapeTags(answerText));
                     if ($(answer).attr('fraction') > 0) {
                         solution += String.fromCharCode(65 + j);
                     }
@@ -3084,7 +2821,7 @@ var $exeDevice = {
             }
             questionsJson.push({
                 typeSelect: typeSelect,
-                question: $exeDevice.removeTags(questionText.trim()),
+                question: escapeTags(removeTags(protectImportedLatex(questionText.trim()))),
                 options: options,
                 solution: solution,
                 solutionQuestion: solutionQuestion,
@@ -3156,13 +2893,14 @@ var $exeDevice = {
             return false;
         }
         let questionsJson = [];
+        // The definition becomes the question, which the game shows as HTML:
+        // it keeps only its text, written for it. The concept is drawn letter
+        // by letter and stays as it is.
+        const { removeTags, escapeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         $entries.find('ENTRY').each(function () {
             var $this = $(this),
                 concept = $this.find('CONCEPT').text(),
-                definition = $this
-                    .find('DEFINITION')
-                    .text()
-                    .replace(/<[^>]*>/g, ''); // Elimina HTML
+                definition = escapeTags(removeTags(protectImportedLatex($this.find('DEFINITION').text())));
             if (concept && definition) {
                 questionsJson.push({
                     solution: concept,
@@ -3186,46 +2924,29 @@ var $exeDevice = {
     },
 
     gameAdd: function (content, filetype) {
-        content = $exeDevices.iDevice.gamification.helpers.sanitizeJSONString(content);
-        const game =
-            $exeDevices.iDevice.gamification.helpers.isJsonString(content);
-
-        if (content && content.includes('\u0000')) {
+        if (!content) {
+            $exeDevice.showMessage($exeDevice.msgs.msgESelectFile);
+            $('#trivialLoadGame').val('');
+            return;
+        } else if (content.includes('\u0000')) {
             $exeDevice.showMessage(_('Sorry, wrong file format'));
             return;
-        } else if (!game && content) {
-            var questions = false;
-            if (filetype.match('text/plain')) {
-                questions = $exeDevice.importText(content);
-            } else if (
-                filetype.match('application/xml') ||
-                filetype.match('text/xml')
-            ) {
-                questions = $exeDevice.importMoodle(content);
-            }
-            if (questions && questions.length > 0) {
-                $exeDevice.temas[$exeDevice.activeTema] = questions;
-                $exeDevice.selectsGame =
-                    $exeDevice.temas[$exeDevice.activeTema];
-            } else {
-                $exeDevice.showMessage(_('Sorry, wrong file format'));
-                return;
-            }
-        } else if (!game || typeof game.typeGame == 'undefined') {
-            $exeDevice.showMessage($exeDevice.msgs.msgESelectFile);
-            $('#trivialLoadGame').val('');
-            return;
-        } else if (game.typeGame == 'Selecciona') {
-            $exeDevice.importSelecciona(game);
-        } else if (game.typeGame == 'QuExt') {
-            $exeDevice.importQuExt(game);
-        } else if (game.typeGame == 'Adivina') {
-            $exeDevice.importAdivina(game);
-        } else if (game.typeGame == 'Rosco') {
-            $exeDevice.importRosco(game);
+        }
+        let questions = false;
+        if (filetype.match('text/plain')) {
+            questions = $exeDevice.importText(content);
+        } else if (
+            filetype.match('application/xml') ||
+            filetype.match('text/xml')
+        ) {
+            questions = $exeDevice.importMoodle(content);
+            if (questions === null) return;
+        }
+        if (questions && questions.length > 0) {
+            $exeDevice.temas[$exeDevice.activeTema] = questions;
+            $exeDevice.selectsGame = $exeDevice.temas[$exeDevice.activeTema];
         } else {
-            $exeDevice.showMessage($exeDevice.msgs.msgESelectFile);
-            $('#trivialLoadGame').val('');
+            $exeDevice.showMessage(_('Sorry, wrong file format'));
             return;
         }
 
@@ -3254,6 +2975,10 @@ var $exeDevice = {
             questions = JSON.parse(
                 JSON.stringify($exeDevice.temas[$exeDevice.activeTema])
             );
+        // The game shows the question and options of each line as HTML: they
+        // are sanitized. The word of a written answer is drawn letter by
+        // letter, as text.
+        const { sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
 
         lines.forEach(function (line) {
             const p = $exeDevice.getCuestionDefault();
@@ -3268,11 +2993,11 @@ var $exeDevice = {
                     }
                 }
                 p.solution = solution;
-                p.quextion = linarray[1];
-                p.options[0] = linarray[2] || '';
-                p.options[1] = linarray[3] || '';
-                p.options[2] = linarray.length > 4 ? linarray[4] : '';
-                p.options[3] = linarray.length > 5 ? linarray[5] : '';
+                p.quextion = sanitizeImportedHtml(linarray[1]);
+                p.options[0] = sanitizeImportedHtml(linarray[2] || '');
+                p.options[1] = sanitizeImportedHtml(linarray[3] || '');
+                p.options[2] = sanitizeImportedHtml(linarray.length > 4 ? linarray[4] : '');
+                p.options[3] = sanitizeImportedHtml(linarray.length > 5 ? linarray[5] : '');
                 p.numberOptions = linarray.length - 2;
                 questions.push(p);
                 valids++;
@@ -3280,7 +3005,7 @@ var $exeDevice = {
                 var linarray1 = line.trim().split('#');
                 p.typeSelect = 2;
                 p.solutionQuestion = linarray1[0];
-                p.quextion = linarray1[1];
+                p.quextion = sanitizeImportedHtml(linarray1[1]);
                 p.percentageShow = 35;
                 if (p.quextion && p.solutionQuestion) {
                     questions.push(p);

@@ -143,16 +143,29 @@ var $exeDevice = {
      *
      * @return {String}
      */
-    save: function () {
-        this.instructions = '';
-        const inst = tinyMCE.get('eXeGameInstructions');
-        if (inst) {
-            this.instructions = inst.getContent();
-            inst.getContainer().classList.toggle(
-                'empty',
-                this.instructions === ''
-            );
+    /**
+     * The content of a rich-text field. Saving can come before TinyMCE has
+     * rendered its editor, or even registered it: until then the editor has
+     * no container, and its textarea still holds the content it will load,
+     * so that is what is read.
+     *
+     * @param {string} id
+     * @return {String}
+     */
+    readEditor: function (id) {
+        const editor = typeof tinyMCE !== 'undefined' ? tinyMCE.get(id) : null;
+        if (!editor || !editor.initialized) {
+            const textarea = this.ideviceBody.querySelector('#' + id);
+            return textarea ? textarea.value : '';
         }
+        const content = editor.getContent();
+        const container = editor.getContainer();
+        if (container) container.classList.toggle('empty', content === '');
+        return content;
+    },
+
+    save: function () {
+        this.instructions = this.readEditor('eXeGameInstructions');
 
         this.options = [];
         this.counter = 0;
@@ -194,12 +207,7 @@ var $exeDevice = {
             1
         );
 
-        this.textAfter = '';
-        const ta = tinyMCE.get('eXeIdeviceTextAfter');
-        if (ta) {
-            this.textAfter = ta.getContent();
-            ta.getContainer().classList.toggle('empty', this.textAfter === '');
-        }
+        this.textAfter = this.readEditor('eXeIdeviceTextAfter');
         this.afterElement = this.textAfter
             ? `<div class="exe-sortableList-textAfter">${this.textAfter}</div>`
             : '';
@@ -230,9 +238,9 @@ var $exeDevice = {
             afterElement: this.afterElement,
             options: this.options,
             time: 0,
-            buttonText: this.removeTags(this.buttonText),
-            rightText: this.removeTags(this.rightText),
-            wrongText: this.removeTags(this.wrongText),
+            buttonText: $exeDevicesEdition.iDevice.common.removeTags(this.buttonText),
+            rightText: $exeDevicesEdition.iDevice.common.removeTags(this.rightText),
+            wrongText: $exeDevicesEdition.iDevice.common.removeTags(this.wrongText),
             isScorm: scorm.isScorm,
             textButtonScorm: scorm.textButtonScorm,
             repeatActivity: scorm.repeatActivity,
@@ -427,7 +435,8 @@ var $exeDevice = {
     },
 
     importGame: function (content, filetype) {
-        if (content && filetype.match('text/plain')) {
+        // A file with a null byte is binary, not text.
+        if (content && filetype.match('text/plain') && !content.includes('\u0000')) {
             $exeDevice.importText(content);
         } else {
             eXe.app.alert(_('Sorry, wrong file format'));
@@ -442,9 +451,12 @@ var $exeDevice = {
     insertWords: function (lines) {
         const lineFormat = /^[^#]+(?:#[^#]+){2,}$/;
         let options = [];
+        // A line comes from a text file or from Create with AI, and the
+        // activity shows its elements as HTML: they are sanitized.
+        const { sanitizeImportedHtml } = $exeDevicesEdition.iDevice.common;
         lines.forEach((line) => {
             if (line && lineFormat.test(line)) {
-                options = line.split('#');
+                options = line.split('#').map(sanitizeImportedHtml);
                 $exeDevice.addQuestions(options);
                 return;
             }
@@ -461,15 +473,20 @@ var $exeDevice = {
             const isRequired = i < this.items_min;
             const requiredAttr = isRequired ? 'required' : '';
             const requiredClass = isRequired ? 'required' : '';
-            const value = i < options.length ? options[i] : '';
             inputList += `
                 <li class="${requiredClass}">
                     <label for="sortableListFormList${i}" class="sr-av"></label>
                     <input type="text" name="sortableListFormList${i}" id="sortableListFormList${i}"
-                        class="sortableListFormList form-control ${requiredClass}" ${requiredAttr} value="${value}" />
+                        class="sortableListFormList form-control ${requiredClass}" ${requiredAttr} />
                 </li>`;
         }
         $('#sortableListFormList ol').append(inputList);
+        // Through the DOM: written in the markup, a quotation mark in an
+        // imported element would end its value and turn the rest into
+        // attributes of the field, or into markup.
+        for (let i = 0; i < this.items_no && i < options.length; i++) {
+            $(`#sortableListFormList${i}`).val(options[i]);
+        }
         //$('.exe-form-tabs li:first-child a').trigger('click');
     },
 
@@ -699,17 +716,5 @@ var $exeDevice = {
                 </p>
                 <ol>${inputList}</ol>
             </div>`;
-    },
-
-    /**
-     * Function to remove HTML tags
-     *
-     * @param {*} str
-     * @returns string
-     */
-    removeTags: function (str) {
-        var wrapper = $('<div></div>');
-        wrapper.html(str);
-        return wrapper.text();
     },
 };

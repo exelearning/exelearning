@@ -1409,3 +1409,117 @@ describe('electrical-circuits minimum score text', () => {
         expect(device.ci18n.msgPassScore).toBe('Minimum score needed to pass this activity: %s');
     });
 });
+
+describe('electrical-circuits Moodle import', () => {
+    it('writes the question and its options for their HTML fields', () => {
+        global.$exeDevice = undefined;
+        const device = global.loadIdevice(join(__dirname, 'electrical-circuits.js'));
+        const addQuestions = vi.spyOn(device, 'addQuestions').mockImplementation(() => {});
+        device.importCuestionaryXML(`<?xml version="1.0" encoding="UTF-8"?>
+<quiz>
+  <question type="multichoice">
+    <questiontext format="html"><text>What does &amp;lt;p&amp;gt; do?</text></questiontext>
+    <answer fraction="100"><text>It starts a &amp;lt;p&amp;gt;</text></answer>
+    <answer fraction="0"><text>Nothing</text></answer>
+  </question>
+</quiz>`);
+        const [[[question]]] = addQuestions.mock.calls;
+
+        // Shown as HTML, each reads as written: "<p>", not a paragraph.
+        expect(question.quextion).toBe('What does &lt;p> do?');
+        expect(question.options.slice(0, 2)).toEqual(['It starts a &lt;p>', 'Nothing']);
+    });
+
+    it('keeps the "<" of the formulas of the question and of its options', () => {
+        global.$exeDevice = undefined;
+        const device = global.loadIdevice(join(__dirname, 'electrical-circuits.js'));
+        const addQuestions = vi.spyOn(device, 'addQuestions').mockImplementation(() => {});
+        device.importCuestionaryXML(String.raw`<quiz><question type="multichoice">
+          <questiontext format="html"><text>&lt;p&gt;When is \(x&lt;y\) true?&lt;/p&gt;</text></questiontext>
+          <answer fraction="100"><text>\(a&lt;b\)</text></answer>
+          <answer fraction="0"><text>Never</text></answer>
+        </question></quiz>`);
+        const [[[question]]] = addQuestions.mock.calls;
+
+        expect(question.quextion).toBe(String.raw`When is \(x&lt;y\) true?`);
+        expect(question.options.slice(0, 2)).toEqual([String.raw`\(a&lt;b\)`, 'Never']);
+    });
+
+    it.each([
+        [String.raw`When is \(x<y\land y>0\) true?`, String.raw`When is \(x<y\land y>0\) true?`],
+        [String.raw`\[a<b\] and $$c<d$$`, String.raw`\[a<b\] and $$c<d$$`],
+        [String.raw`\begin{align}a&<b\\c&<d\end{align}`, String.raw`\begin{align}a&<b\\c&<d\end{align}`],
+        [String.raw`<b>Given</b> \(x&lt;y\) after`, String.raw`Given \(x<y\) after`],
+    ])('preserves glossary TeX and surrounding text: %s', (definition, expectedText) => {
+        global.$exeDevice = undefined;
+        const device = global.loadIdevice(join(__dirname, 'electrical-circuits.js'));
+        const addQuestions = vi.spyOn(device, 'addQuestions').mockImplementation(() => {});
+        // happy-dom misreads CDATA; use Moodle's equivalent XML-escaped form here.
+        const xmlText = definition.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        device.importGlosary(`<GLOSSARY><INFO><ENTRIES><ENTRY>
+          <CONCEPT>WATER</CONCEPT><DEFINITION>${xmlText}</DEFINITION>
+        </ENTRY></ENTRIES></INFO></GLOSSARY>`);
+        const [[[question]]] = addQuestions.mock.calls;
+        const template = document.createElement('template');
+        template.innerHTML = question.quextion;
+        expect(template.content.textContent).toBe(expectedText);
+        expect(template.content.querySelector('*')).toBeNull();
+        expect(question.solutionQuestion).toBe('WATER');
+    });
+
+    it('writes the definition of a glossary entry, its question, as text, an unclosed tag included', () => {
+        global.$exeDevice = undefined;
+        const device = global.loadIdevice(join(__dirname, 'electrical-circuits.js'));
+        const addQuestions = vi.spyOn(device, 'addQuestions').mockImplementation(() => {});
+        // A pattern that drops complete tags let this one through, and the LaTeX prerenderer
+        // closed it with the markup it writes for the formula.
+        device.importGlosary(`<?xml version="1.0" encoding="UTF-8"?>
+<GLOSSARY><INFO><ENTRIES><ENTRY>
+  <CONCEPT>WATER</CONCEPT>
+  <DEFINITION>&lt;p&gt;H&lt;sub&gt;2&lt;/sub&gt;O &amp;lt;b&amp;gt; &lt;img src=x onerror=alert(1);// \\(x\\)</DEFINITION>
+</ENTRY></ENTRIES></INFO></GLOSSARY>`);
+        const [[[question]]] = addQuestions.mock.calls;
+
+        expect(question.solutionQuestion).toBe('WATER');
+        expect(question.quextion.startsWith('H2O &lt;b> ')).toBe(true);
+        // happy-dom keeps the attributes of the unclosed tag as text; a browser drops them. Neither opens a tag.
+        expect(question.quextion).not.toMatch(/<[A-Za-z/!?]/);
+    });
+});
+
+describe('electrical-circuits text import', () => {
+    const handler = '<img src="x" onerror="window.ran = true">';
+    let device;
+
+    beforeEach(() => {
+        global.$exeDevice = undefined;
+        device = global.loadIdevice(join(__dirname, 'electrical-circuits.js'));
+    });
+
+    afterEach(() => {
+        delete window.SanitizeHtml;
+    });
+
+    it('sanitizes the question and options of a line, from a file or from Create with AI', () => {
+        window.SanitizeHtml = { sanitizeImportedHtml: vi.fn(html => `sanitized:${html}`) };
+
+        const { questions } = device.parseAIQuestions([
+            `A <b>series</b> circuit#\draw (0,0) to[R] (2,0);#A#Which <b>type</b>?${handler}#Series${handler}#Parallel`,
+            `series#Which <b>type</b>?${handler}`,
+        ]);
+
+        expect(questions[0].quextion).toBe(`sanitized:Which <b>type</b>?${handler}`);
+        expect(questions[0].options.slice(0, 2)).toEqual([`sanitized:Series${handler}`, 'Parallel']);
+        // Shown with .text(): the markup reads as written.
+        expect(questions[0].description).toBe('A <b>series</b> circuit');
+        expect(questions[1].quextion).toBe(`sanitized:Which <b>type</b>?${handler}`);
+        expect(questions[1].solutionQuestion).toBe('series');
+    });
+
+    it('keeps plain text as it is', () => {
+        const { questions } = device.parseAIQuestions(['R&C#\draw (0,0) to[R] (2,0);#B#R&D or Q&A?#R&D#Q&A']);
+
+        expect(questions[0].quextion).toBe('R&D or Q&A?');
+        expect(questions[0].options.slice(0, 2)).toEqual(['R&D', 'Q&A']);
+    });
+});

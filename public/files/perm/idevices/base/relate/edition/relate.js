@@ -682,7 +682,7 @@ var $exeDevice = {
 
     updateCardsNumber: function () {
         let percentaje = parseInt(
-            $exeDevice.removeTags($('#rclEPercentajeCards').val())
+            $exeDevicesEdition.iDevice.common.removeTags($('#rclEPercentajeCards').val())
         );
         if (isNaN(percentaje)) return;
         percentaje = Math.min(Math.max(percentaje, 1), 100);
@@ -993,7 +993,7 @@ var $exeDevice = {
     },
 
     validateData: function () {
-        const clear = $exeDevice.removeTags,
+        const clear = $exeDevicesEdition.iDevice.common.removeTags,
             instructions = tinyMCE.get('eXeGameInstructions').getContent(),
             textAfter = tinyMCE.get('eXeIdeviceTextAfter').getContent(),
             showMinimize = $('#rclEShowMinimize').is(':checked'),
@@ -1239,7 +1239,6 @@ var $exeDevice = {
                     !file.type ||
                     !(
                         file.type.match('text/plain') ||
-                        file.type.match('application/json') ||
                         file.type.match('application/xml') ||
                         file.type.match('text/xml')
                     )
@@ -1344,7 +1343,7 @@ var $exeDevice = {
         $exeDevicesEdition.iDevice.gamification.itinerary.addEvents();
         $exeDevicesEdition.iDevice.gamification.share.addEvents(
             0,
-            $exeDevice.insertCards
+            $exeDevice.insertGeneratedCards
         );
 
         //eXe 3.0 Dismissible messages
@@ -1368,13 +1367,18 @@ var $exeDevice = {
         );
     },
 
+    /**
+     * A line for each pair, "front#back", with the text of each side as the
+     * author wrote it. writeTextFileField writes its "#" and its line breaks
+     * so that they separate no sides and no pairs.
+     *
+     * @param {Object[]} cards
+     * @returns {string[]}
+     */
     getLinesQuestions: function (cards) {
-        let lineswords = [];
-        for (let i = 0; i < cards.length; i++) {
-            let card = `${$exeDevice.decodeURIComponentSafe(cards[i].eText)}#${$exeDevice.decodeURIComponentSafe(cards[i].eTextBk)}`;
-            lineswords.push(card);
-        }
-        return lineswords;
+        const { writeTextFileField } = $exeDevicesEdition.iDevice.common;
+        const write = text => writeTextFileField($exeDevice.decodeURIComponentSafe(text));
+        return cards.map(card => `${write(card.eText)}#${write(card.eTextBk)}`);
     },
 
     reverseFaces: function () {
@@ -1511,150 +1515,34 @@ var $exeDevice = {
         $exeDevice.updateCardsNumber();
     },
 
-    exportGame: function () {
-        const dataGame = this.validateData();
-
-        if (!dataGame) return false;
-
-        const newBlob = new Blob([JSON.stringify(dataGame)], { type: 'text/plain' });
-        return $exeDevicesEdition.iDevice.gamification.share.downloadBlob(
-            newBlob,
-            `${_('Activity')}-Relaciona.json`,
-            'relateQIdeviceForm'
-        );
-    },
-
     importMoodle: function (xmlString) {
-        const xmlDoc = $.parseXML(xmlString),
-            $xml = $(xmlDoc);
+        const xmlDoc = $exeDevicesEdition.iDevice.common.readImportedXml(xmlString);
+        if (!xmlDoc) return false;
+        const $xml = $(xmlDoc);
         if ($xml.find('GLOSSARY').length > 0) {
             return $exeDevice.importGlosary(xmlString);
         } else if ($xml.find('quiz').length > 0) {
             return $exeDevice.importCuestionaryXML(xmlString);
-        } else {
-            return false;
         }
-    },
-
-    importCuestionaryXML: function (xmlText) {
-        const parser = new DOMParser(),
-            xmlDoc = parser.parseFromString(xmlText, 'text/xml'),
-            $xml = $(xmlDoc);
-
-        if ($xml.find('parsererror').length > 0) return false;
-
-        const $quiz = $xml.find('quiz').first();
-        if ($quiz.length === 0) {
-            return false;
-        }
-
-        const cardsJson = [];
-        $quiz.find('question').each(function () {
-            const $question = $(this),
-                type = $question.attr('type');
-            if (type !== 'shortanswer') {
-                return true;
-            }
-            const questionText = $question
-                    .find('questiontext')
-                    .first()
-                    .text()
-                    .trim(),
-                $answers = $question.find('answer');
-            let eText = '',
-                maxFraction = -1;
-            $answers.each(function () {
-                const $answer = $(this),
-                    answerText = $answer.find('text').eq(0).text(),
-                    currentFraction = parseInt($answer.attr('fraction'), 10);
-                if (currentFraction > maxFraction) {
-                    maxFraction = currentFraction;
-                    eText = answerText;
-                }
-            });
-            if (eText && questionText) {
-                cardsJson.push({
-                    eTextBk: $exeDevice.removeTags(questionText),
-                    eText: $exeDevice.removeTags(eText),
-                });
-            }
-        });
-
-        const validQuestions = [];
-        cardsJson.forEach((card) => {
-            const p = $exeDevice.getDefaultCard();
-            p.eTextBk = card.eTextBk;
-            p.eText = card.eText;
-            if (p.eText && p.eTextBk) {
-                $exeDevice.cardsGame.push(p);
-                validQuestions.push(p);
-            }
-        });
-        return validQuestions.length > 0 ? $exeDevice.cardsGame : false;
-    },
-
-    importGlosary: function (xmlText) {
-        const parser = new DOMParser(),
-            xmlDoc = parser.parseFromString(xmlText, 'text/xml'),
-            $xml = $(xmlDoc);
-
-        if ($xml.find('parsererror').length > 0) return false;
-
-        const $entries = $xml.find('ENTRIES').first();
-
-        if ($entries.length === 0) return false;
-
-        const cardsJson = [];
-        $entries.find('ENTRY').each(function () {
-            const $this = $(this),
-                concept = $this.find('CONCEPT').text(),
-                definition = $this
-                    .find('DEFINITION')
-                    .text()
-                    .replace(/<[^>]*>/g, ''); // Elimina HTML
-            if (concept && definition) {
-                cardsJson.push({
-                    eText: concept,
-                    eTextBk: definition,
-                });
-            }
-        });
-
-        let valids = 0;
-        cardsJson.forEach((card) => {
-            const p = $exeDevice.getDefaultCard();
-            p.eTextBk = card.eTextBk;
-            p.eText = card.eText;
-            if (p.eText && p.eTextBk) {
-                $exeDevice.cardsGame.push(p);
-                valids++;
-            }
-        });
-        return valids > 0 ? $exeDevice.cardsGame : false;
+        // Well formed, but neither a Moodle quiz nor a glossary.
+        eXe.app.alert(_('Sorry, wrong file format'));
+        return false;
     },
 
     importGame(content, filetype) {
-        const game =
-            $exeDevices.iDevice.gamification.helpers.isJsonString(content);
-        if (content && content.includes('\u0000')) {
+        if (!content) {
+            $exeDevice.showMessage($exeDevice.msgs.msgESelectFile);
+        } else if (content.includes('\u0000')) {
             $exeDevice.showMessage(_('Sorry, wrong file format'));
-            return;
-        } else if (!game && content) {
-            if (filetype.match('text/plain')) {
-                $exeDevice.importText(content);
-            } else if (
-                filetype.match('application/xml') ||
-                filetype.match('text/xml')
-            ) {
-                $exeDevice.importMoodle(content);
-            } else {
-                eXe.app.alert(_('Sorry, wrong file format'));
-            }
-            return;
-        } else if (game && game.typeGame && game.typeGame == 'Relaciona') {
-            return this.handleGame(game);
+        } else if (filetype.match('text/plain')) {
+            $exeDevice.importText(content);
+        } else if (
+            filetype.match('application/xml') ||
+            filetype.match('text/xml')
+        ) {
+            $exeDevice.importMoodle(content);
         } else {
-            return $exeDevice.showMessage($exeDevice.msgs.msgESelectFile);
+            eXe.app.alert(_('Sorry, wrong file format'));
         }
     },
 
@@ -1663,19 +1551,30 @@ var $exeDevice = {
         $exeDevice.insertCards(lines);
     },
 
-    insertCards: function (lines) {
+    /**
+     * The lines of a text file, read by readCardTextFileField, which also
+     * reads the %-encoded files that earlier versions of flipcards exported;
+     * or those of Create with AI when `exported` is false, which are taken as
+     * written.
+     */
+    insertCards: function (lines, exported = true) {
         const lineFormat = /^([^#]+)#([^#]+)(#([^#]+))?(#([^#]+))?$/;
+        const read = exported ? $exeDevicesEdition.iDevice.common.readCardTextFileField : text => text;
         let cards = [];
         lines.forEach(function (line) {
             let p = $exeDevice.getDefaultCard();
             if (lineFormat.test(line)) {
                 const linarray = line.trim().split('#');
-                p.eText = linarray[0];
-                p.eTextBk = linarray[1];
+                p.eText = read(linarray[0]);
+                p.eTextBk = read(linarray[1]);
                 cards.push(p);
             }
         });
         $exeDevice.addCards(cards);
+    },
+
+    insertGeneratedCards: function (lines) {
+        $exeDevice.insertCards(lines, false);
     },
 
     addCards: function (cards) {
@@ -1685,9 +1584,21 @@ var $exeDevice = {
             );
             return;
         }
+        // Every import (text file, Moodle XML, glossary and Create with AI)
+        // ends here. Its texts are read as text and written for the card,
+        // which is shown as HTML, so no markup reaches the card preview and a
+        // tag written as entities shows as written. They are stored encoded
+        // as the form stores them, so a %-encoded tag is not decoded into one
+        // there. Their formulas are protected first, so that the "<" of one,
+        // as in \(x<y\), is not read as the start of a tag.
+        const { removeTags, escapeTags, protectImportedLatex } = $exeDevicesEdition.iDevice.common;
         for (let i = 0; i < cards.length; i++) {
             let card = cards[i];
-            if (card.eTextBk && card.eText) {
+            const eText = escapeTags(removeTags(protectImportedLatex(card.eText))),
+                eTextBk = escapeTags(removeTags(protectImportedLatex(card.eTextBk)));
+            if (eTextBk && eText) {
+                card.eText = $exeDevice.encodeURIComponentSafe(eText);
+                card.eTextBk = $exeDevice.encodeURIComponentSafe(eTextBk);
                 $exeDevice.cardsGame.push(card);
             }
         }
@@ -1721,11 +1632,11 @@ var $exeDevice = {
                         eText = answerText;
                     }
                 });
+                // addCards reads the texts: read here too, the text of a
+                // tag written as entities would be read again as a tag.
                 const et = {
-                    eTextBk: $exeDevice.removeTags(
-                        $question.find('questiontext').first().text().trim()
-                    ),
-                    eText: $exeDevice.removeTags(eText),
+                    eTextBk: $question.find('questiontext').first().text().trim(),
+                    eText: eText,
                 };
                 return eText ? et : null;
             })
@@ -1757,11 +1668,9 @@ var $exeDevice = {
         const cardsJson = $entries
             .find('ENTRY')
             .map((_, entry) => {
+                // addCards reads both as text.
                 const concept = $(entry).find('CONCEPT').text(),
-                    definition = $(entry)
-                        .find('DEFINITION')
-                        .text()
-                        .replace(/<[^>]*>/g, '');
+                    definition = $(entry).find('DEFINITION').text();
                 return concept && definition
                     ? { eText: concept, eTextBk: definition }
                     : null;
@@ -1872,9 +1781,5 @@ var $exeDevice = {
                 'z-index': 50,
             })
             .show();
-    },
-
-    removeTags: function (str) {
-        return $('<div>').html(str).text();
     },
 };
