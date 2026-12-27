@@ -1020,6 +1020,15 @@ describe('Constants', () => {
             expect(PRERENDERED_LATEX_CSS).toContain('position: absolute');
         });
 
+        it('should hide the copy that the MathJax of an ePub reader makes of the MathML', () => {
+            const rule = PRERENDERED_LATEX_CSS.match(/\.exe-math-rendered mjx-container \{([^}]*)\}/)?.[1] ?? '';
+            // MathJax adds its styles later, so these have to win.
+            expect(rule).toContain('position: absolute !important');
+            expect(rule).toContain('clip-path: inset(50%) !important');
+            // Hidden from view only: screen readers still need it.
+            expect(rule).not.toContain('display: none');
+        });
+
         it('should NOT force vertical-align on the wrapper or svg (issue #1919)', () => {
             // Baseline alignment is driven by the SVG's own inline `vertical-align: -X.XXXex`.
             // Forcing `vertical-align: middle` centres the box on the line and breaks the baseline
