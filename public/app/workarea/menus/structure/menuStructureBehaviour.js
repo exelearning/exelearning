@@ -145,7 +145,12 @@ export default class MenuStructureBehaviour {
                 this.selectNode(navElement).then((nodeElement) => {
                     if (wasAlreadySelected && nodeElement) {
                         if (eXeLearning.app.project.checkOpenIdevice()) return;
-                        this.startInlinePageRename(nodeElement);
+                        // The tree may have been redrawn since the click: rename the node now on screen.
+                        const navId = nodeElement.getAttribute('nav-id');
+                        const currentElement = nodeElement.isConnected
+                            ? nodeElement
+                            : this.menuNav.querySelector(`.nav-element[nav-id="${navId}"]`);
+                        if (currentElement) this.startInlinePageRename(currentElement);
                     }
                 });
             });
