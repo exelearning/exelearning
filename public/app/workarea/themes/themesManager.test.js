@@ -362,7 +362,7 @@ describe('ThemesManager', () => {
       themesManager.app.menus = null;
       vi.spyOn(themesManager, 'selectTheme').mockResolvedValue(undefined);
 
-      await expect(themesManager.onRemoteThemeChange('remote-theme')).resolves.not.toThrow();
+      await themesManager.onRemoteThemeChange('remote-theme');
     });
 
     it('should reset isApplyingRemoteTheme after completion', async () => {
@@ -645,7 +645,7 @@ describe('ThemesManager', () => {
       themesManager.selected = mockPrevTheme;
       // mockPrevTheme does not have revokeIconBlobUrls
 
-      await expect(themesManager.selectTheme('test-theme')).resolves.not.toThrow();
+      await themesManager.selectTheme('test-theme');
       expect(themesManager.selected).toBe(mockTheme);
     });
 
@@ -747,13 +747,13 @@ describe('ThemesManager', () => {
     it('should not throw when bridge is not available', async () => {
       themesManager.app.project._yjsBridge = null;
 
-      await expect(themesManager._ensureUserThemeInYjs('user-theme', {})).resolves.not.toThrow();
+      await themesManager._ensureUserThemeInYjs('user-theme', {});
     });
 
     it('should not throw when documentManager is not available', async () => {
       mockBridge.getDocumentManager.mockReturnValue(null);
 
-      await expect(themesManager._ensureUserThemeInYjs('user-theme', {})).resolves.not.toThrow();
+      await themesManager._ensureUserThemeInYjs('user-theme', {});
     });
 
     it('should not copy if theme already in Yjs', async () => {
@@ -796,7 +796,7 @@ describe('ThemesManager', () => {
     it('should handle errors gracefully', async () => {
       mockResourceCache.getUserThemeRaw.mockRejectedValue(new Error('DB error'));
 
-      await expect(themesManager._ensureUserThemeInYjs('user-theme', {})).resolves.not.toThrow();
+      await themesManager._ensureUserThemeInYjs('user-theme', {});
     });
   });
 
@@ -815,13 +815,13 @@ describe('ThemesManager', () => {
     it('should not throw when bridge is not available', async () => {
       themesManager.app.project._yjsBridge = null;
 
-      await expect(themesManager._removeUserThemeFromYjs('user-theme')).resolves.not.toThrow();
+      await themesManager._removeUserThemeFromYjs('user-theme');
     });
 
     it('should not throw when documentManager is not available', async () => {
       mockBridge.getDocumentManager.mockReturnValue(null);
 
-      await expect(themesManager._removeUserThemeFromYjs('user-theme')).resolves.not.toThrow();
+      await themesManager._removeUserThemeFromYjs('user-theme');
     });
 
     it('should remove theme from Yjs themeFiles', async () => {
@@ -836,7 +836,7 @@ describe('ThemesManager', () => {
     it('should not throw if theme not in Yjs', async () => {
       mockThemeFilesMap.has.mockReturnValue(false);
 
-      await expect(themesManager._removeUserThemeFromYjs('non-existent')).resolves.not.toThrow();
+      await themesManager._removeUserThemeFromYjs('non-existent');
       expect(mockThemeFilesMap.delete).not.toHaveBeenCalled();
     });
   });

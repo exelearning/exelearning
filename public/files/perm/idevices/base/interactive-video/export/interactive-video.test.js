@@ -1257,8 +1257,10 @@ describe('interactive-video iDevice export', () => {
       node.setAttribute('mode', 'edition');
       await vi.waitFor(() => expect($interactivevideo.youtubeCounter).toBeNull());
       expect($interactivevideo.observers.size).toBe(0);
+      // Bun's fake clock also counts the timer happy-dom keeps for delivering mutations.
+      const timersBefore = vi.getTimerCount();
       events.onStateChange({ data: 1 });
-      expect(vi.getTimerCount()).toBe(0);
+      expect(vi.getTimerCount()).toBe(timersBefore);
     });
   });
 

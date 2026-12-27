@@ -2805,7 +2805,7 @@ describe('YjsDocumentManager', () => {
       global.localStorage.setItem('exe-needs-cleanup-test-project-123', 'true');
       manager._onLastTabClosedCallback = () => { throw new Error('cb error'); };
 
-      await expect(manager.initialize()).resolves.not.toThrow();
+      await manager.initialize();
     });
 
     it('skips the cleanup branch entirely when the needs-cleanup flag is absent', async () => {
