@@ -2720,7 +2720,7 @@ var $exeDevices = {
                     $header.find('.Games-ReportIconDiv').remove()
 
                     const sicon = `<div class="Games-ReportIconDiv d-flex justify-content-start align-items-center w-100 mb-1" style="gap: 0.1em;">
-                            <img src="${game.idevicePath}${icon}" style="width:16px; height:16px; display:block;"><span style="font-size:0.9em;">${text}</span>
+                            <img src="${game.idevicePath}${icon}" style="width:16px; height:16px; display:block;" /><span style="font-size:0.9em;">${text}</span>
                         </div>`;
 
                     $header.prepend(sicon);
