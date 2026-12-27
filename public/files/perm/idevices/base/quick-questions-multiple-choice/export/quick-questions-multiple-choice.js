@@ -1318,11 +1318,16 @@ var $quickquestionsmultiplechoice = {
         let message = '',
             messageColor = 2;
 
+        // `type` says how the game ended (0: all questions, 1: no lives left),
+        // not the score mode: "No score" (gameMode 2) hides the score here too,
+        // as it does on the scoreboard during the game.
+        const showScore = mOptions.gameMode !== 2;
+
         $seleccionaHistGame.hide();
         $seleccionaLostGame.hide();
-        $seleccionaOverPoint.show();
-        $seleccionaOverHits.show();
-        $seleccionaOverErrors.show();
+        $seleccionaOverPoint.toggle(showScore);
+        $seleccionaOverHits.toggle(showScore);
+        $seleccionaOverErrors.toggle(showScore);
         $seleccionaPShowClue.hide();
 
         switch (parseInt(type, 10)) {

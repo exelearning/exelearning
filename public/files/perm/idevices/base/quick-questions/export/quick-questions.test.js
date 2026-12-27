@@ -332,4 +332,74 @@ describe('quick-questions minimum score notice', () => {
             /mOption\.main = [^\n]+[\s\S]*?dl\.before\(\w+\)\.remove\(\);\s*\$exeDevices\.iDevice\.gamification\.report\.showPassScoreNotice\(mOption\);/
         );
     });
+
+    describe('end screen in "No score" mode', () => {
+        // showScoreGame(type) receives how the game ended (0: all questions,
+        // 1: no lives left), never 2, so the score mode has to decide whether
+        // the final score, hits and errors are shown.
+        function endGame(gameMode, type) {
+            document.body.innerHTML = `
+                <div id="quextGameContainer-0">
+                    <p id="quextPAuthor-0"></p>
+                    <div id="quextGamerOver-0" style="display:none">
+                        <div id="quextHistGame-0"></div>
+                        <div id="quextLostGame-0"></div>
+                        <p id="quextOverScore-0"></p>
+                        <p id="quextOverHits-0"></p>
+                        <p id="quextOverErrors-0"></p>
+                        
+                        <p id="quextPShowClue-0"></p>
+                    </div>
+                </div>`;
+            $quickquestions.options[0] = {
+                gameMode,
+                score: 3.333,
+                hits: 1,
+                errors: 2,
+                questionsGame: [{}, {}, {}],
+                itinerary: { showClue: false, clueGame: '', percentageClue: 0 },
+                msgs: {
+                    msgScore: 'Score',
+                    msgHits: 'Hits',
+                    msgErrors: 'Errors',
+                    msgCool: 'Cool!',
+                    msgAllQuestions: 'All questions answered',
+                    msgLostLives: 'You lost all your lives',
+                    msgInformationLooking: 'Information',
+                    msgNumQuestions: 'Questions',
+                },
+            };
+            $quickquestions.showScoreGame(type, 0);
+            const shown = id => getComputedStyle(document.getElementById(`${id}-0`)).display !== 'none';
+            return {
+                gameOver: shown('quextGamerOver'),
+                score: shown('quextOverScore'),
+                hits: shown('quextOverHits'),
+                errors: shown('quextOverErrors'),
+            };
+        }
+
+        it('hides the score, hits and errors when all the questions are answered', () => {
+            expect(endGame(2, 0)).toEqual({ gameOver: true, score: false, hits: false, errors: false });
+        });
+
+        it('hides them when the game ends with no lives left', () => {
+            expect(endGame(2, 1)).toEqual({ gameOver: true, score: false, hits: false, errors: false });
+        });
+
+        it('still shows them in the "From 0 to 10" and "Points and lives" modes', () => {
+            expect(endGame(1, 0)).toEqual({ gameOver: true, score: true, hits: true, errors: true });
+            expect(endGame(0, 1)).toEqual({ gameOver: true, score: true, hits: true, errors: true });
+            expect(document.getElementById('quextOverScore-0').textContent).toBe('Score: 3.333');
+        });
+
+        it('shows them again on the same end screen once the mode is no longer "No score"', () => {
+            endGame(2, 0);
+            $quickquestions.options[0].gameMode = 1;
+            $quickquestions.showScoreGame(0, 0);
+            for (const id of ['quextOverScore', 'quextOverHits', 'quextOverErrors']) {
+                expect(getComputedStyle(document.getElementById(`${id}-0`)).display).not.toBe('none');
+            }
+        });
+    });
 });

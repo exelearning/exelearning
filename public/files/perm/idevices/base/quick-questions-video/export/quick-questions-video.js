@@ -1238,11 +1238,16 @@ var $quickquestionsvideo = {
         let message = '',
             messageColor = 2;
 
+        // `type` says how the game ended (0: all questions, 1: no lives left),
+        // not the score mode: "No score" (gameMode 2) hides the score here too,
+        // as it does on the scoreboard during the game.
+        const showScore = mOptions.gameMode != 2;
+
         $quextHistGame.hide();
         $quextLostGame.hide();
-        $quextOverPoint.show();
-        $quextOverHits.show();
-        $quextOverErrors.show();
+        $quextOverPoint.toggle(showScore);
+        $quextOverHits.toggle(showScore);
+        $quextOverErrors.toggle(showScore);
         $quextPShowClue.hide();
 
         switch (parseInt(type)) {
