@@ -31,6 +31,15 @@ describe('build-idevices', () => {
         expect(readFileSync(script, 'utf8')).not.toContain('exe-kit');
     });
 
+    it('leaves the shared styles of learners in base.css, and adds only those of the iDevice', async () => {
+        for (const side of ['edition', 'export']) writeFileSync(join(folder, `${side}.entry.ts`), 'console.log(1);');
+        writeFileSync(join(folder, 'export.css'), '.exe-sample { color: red; }');
+        const [, , , css] = await buildIdevice('sample', folder, join(folder, 'out'));
+        expect(readFileSync(css, 'utf8')).toMatch(/^\/\*.*\*\/\n\.exe-sample \{ color: red; \}$/);
+        const base = readFileSync(join(root, 'public/style/workarea/base.css'), 'utf8');
+        expect(base).toContain('.exe-activity .exe-activity-button {');
+    });
+
     it('finds calls to the translation functions', () => {
         expect(callsTranslation("x = _('Play');")).toBe(true);
         expect(callsTranslation('x = c_( "Play");')).toBe(true);

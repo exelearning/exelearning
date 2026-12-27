@@ -197,6 +197,10 @@ The three shared sections cover distinct cases: one with a rich-text editor, one
 - Consistent with the application (colour, typeface, icons), different from the classic forms. Each component has a
   single form in the edition, and a single form in the export, where a style can override it with CSS variables
   (`--exe-activity-*`) or its own rules.
+- The styles that activities share for learners are in one block at the end of `public/style/workarea/base.css`, which
+  the editor and every export load once per page, before the iDevices and the theme. What a single iDevice needs goes
+  in its own `export.css`. Before, the build copied the shared part into each iDevice. Every page now carries it (about
+  6 KB), with or without activities of the kit.
 - What the catalogue does not cover is drawn by the iDevice inside `customField`, which still provides its label, help,
   error and focus.
 - Light and clean: thin borders still at 3:1 against white (WCAG 1.4.11), no character glyphs (arrows, `+`, `✓`,
