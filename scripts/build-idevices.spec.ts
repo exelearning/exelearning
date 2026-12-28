@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
 import { buildIdevice, callsTranslation, isEditorModule } from './build-idevices';
@@ -19,16 +19,28 @@ describe('build-idevices', () => {
         expect(isEditorModule('/kit/runtime/html.ts')).toBe(false);
     });
 
-    it('keeps the committed files of form-builder up to date', async () => {
+    it('builds form-builder, with no editor code for learners', async () => {
         const written = await buildIdevice('form-builder', undefined, folder);
-        expect(written).toHaveLength(4);
-        for (const path of written) {
-            const committed = path.replace(folder, join(root, 'public/files/perm/idevices/base/form-builder'));
-            expect(readFileSync(path, 'utf8')).toBe(readFileSync(committed, 'utf8').replace(/\r\n/g, '\n'));
+        expect(written).toEqual(
+            ['edition', 'export'].flatMap(side =>
+                ['js', 'css'].map(type => join(folder, side, `form-builder.${type}`)),
+            ),
+        );
+        const [edition, , script] = written.map(path => readFileSync(path, 'utf8'));
+        expect(edition).toContain('exe-kit');
+        expect(script).toContain('$formbuilder');
+        expect(script).not.toContain('exe-kit');
+    });
+
+    it('keeps the generated files of every iDevice out of Git', () => {
+        const ignored = readFileSync(join(root, '.gitignore'), 'utf8').split(/\r?\n/);
+        const idevices = readdirSync(join(root, 'src/idevices'), { withFileTypes: true }).filter(e => e.isDirectory());
+        expect(idevices.length).toBeGreaterThan(0);
+        for (const { name } of idevices) {
+            for (const type of ['js', 'css']) {
+                expect(ignored).toContain(`/public/files/perm/idevices/base/${name}/**/${name}.${type}`);
+            }
         }
-        const [, , script] = written;
-        expect(readFileSync(script, 'utf8')).toContain('$formbuilder');
-        expect(readFileSync(script, 'utf8')).not.toContain('exe-kit');
     });
 
     it('leaves the shared styles of learners in base.css, and adds only those of the iDevice', async () => {

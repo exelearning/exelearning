@@ -116,6 +116,12 @@ jobs:
           name: build-public
           path: public
 
+      # Generated from src/idevices/ in about a second, so the artifact above
+      # does not need a list of them.
+      - name: Build the iDevices of the kit
+        if: matrix.browser != 'static'
+        run: bun run bundle:idevices
+
       - name: Download static distribution
         if: matrix.browser == 'static'
         uses: actions/download-artifact@v8

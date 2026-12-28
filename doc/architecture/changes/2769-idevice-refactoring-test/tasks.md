@@ -24,7 +24,7 @@ In this order (chosen on 2026-12-28):
    - [x] Share of the questions (D29).
    - [x] Time limit (D30).
    - [x] Leave the activity as a `form` if a question or an option is not recognized.
-2. - [ ] Take the generated files out of Git (D25), also in the E2E by database, which do not run the whole build.
+2. - [x] Take the generated files out of Git (D25).
    - [ ] Test that fails if an iDevice of the kit is missing from a list of the core (D23).
 3. - [ ] Create questions with AI in `form-builder`.
 4. - [ ] Image gallery with the kit, in a minimal version: image field with alternative text and authorship, several
