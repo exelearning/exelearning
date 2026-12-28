@@ -44,11 +44,12 @@ export const FormBuilderWorksheetAdapter: WorksheetAdapter = {
         });
         if (items.length === 0) return null;
 
+        const { percentageQuestions, shuffleQuestions } = data.behaviour;
         const activity: PrintableActivity = {
             ideviceType: 'form-builder',
             title: options.title || FormBuilderWorksheetAdapter.defaultTitle,
             twoColumns: true,
-            items: selectQuestions(items, undefined, data.behaviour.shuffleQuestions, random),
+            items: selectQuestions(items, percentageQuestions, shuffleQuestions, random),
         };
         const instructions = sanitizeHtml(richHtml(data.instructions));
         if (instructions) activity.instructions = instructions;

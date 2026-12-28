@@ -59,6 +59,12 @@ describe('FormBuilderWorksheetAdapter', () => {
         expect(order({ shuffleOptions: true })?.[0][1]).toBe('No');
     });
 
+    it('prints the share of the questions that the activity asks', () => {
+        const questions = [question('q1'), question('q2'), question('q3'), question('q4')];
+        const activity = build(properties({ questions, behaviour: { percentageQuestions: 50 } }));
+        expect(activity?.items.map(item => item.prompt)).toEqual(['<p>Is q1 &lt; 3?</p>', '<p>Is q2 &lt; 3?</p>']);
+    });
+
     it('leaves out what cannot be asked, and says so', () => {
         const omitted: string[] = [];
         const onOmission = (reason: string) => omitted.push(reason);

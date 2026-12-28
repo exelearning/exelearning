@@ -347,6 +347,11 @@ describe('form-builder edition', () => {
             ['Answers', 'true'],
         ]);
         expect(document.querySelectorAll('.exe-kit-group-body:not([hidden]) input[type="checkbox"]')).toHaveLength(5);
+        const share = query<HTMLInputElement>('[data-kit-path="behaviour.percentageQuestions"]');
+        const { length } = stored().questions;
+        type(share, '1');
+        expect(query('output').textContent).toBe(`1 of ${length} questions`);
+        expect(save()).toMatchObject({ behaviour: { percentageQuestions: 1 } });
     });
 
     it('lets the author change every text the learner reads, in the Texts tab', () => {

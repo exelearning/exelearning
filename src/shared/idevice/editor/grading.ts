@@ -1,12 +1,7 @@
 import type { Issue } from '../contract.types';
+import { asPercentage } from '../data';
 import { format } from '../format';
-import {
-    type GradingData,
-    type GradingTextKey,
-    normalizePassScore,
-    normalizeWeight,
-    REPORT_ID_MIN_LENGTH,
-} from '../grading';
+import { type GradingData, type GradingTextKey, normalizePassScore, REPORT_ID_MIN_LENGTH } from '../grading';
 import { checkboxField, numberField, radioField, textField } from './fields';
 import type { Section } from './form';
 import { group } from './group';
@@ -87,7 +82,7 @@ export function gradingSection<T extends GradingData>(): Section<T> {
                             min: 1,
                             max: 100,
                             unit: '%',
-                            normalize: normalizeWeight,
+                            normalize: asPercentage,
                         }),
                 ),
                 group(

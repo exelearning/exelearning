@@ -11,6 +11,7 @@ describe('form-builder data', () => {
             retry: true,
             showAnswers: true,
             shuffleQuestions: false,
+            percentageQuestions: 100,
             shuffleOptions: false,
             oneByOne: false,
         });

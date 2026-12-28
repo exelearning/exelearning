@@ -57,7 +57,6 @@ export function fromForm(raw: Record<string, unknown>) {
         questions.length > 0 &&
         questions.every(question => question.activityType === 'selection') &&
         !(Number(raw.time) > 0) &&
-        !(Number(raw.percentageQuestions) < 100) &&
         !asString(raw.eXeIdeviceTextAfter).trim();
     if (!fits) return null;
     const scorm = isRecord(raw.exportScorm) ? raw.exportScorm : {};
@@ -76,6 +75,7 @@ export function fromForm(raw: Record<string, unknown>) {
             // On unless the author turned it off, as in the Form.
             showAnswers: raw.addBtnAnswers !== false,
             shuffleQuestions: raw.questionsRandom === true,
+            percentageQuestions: raw.percentageQuestions,
             oneByOne: raw.showSlider === true,
         },
     });

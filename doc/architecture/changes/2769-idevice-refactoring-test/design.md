@@ -412,12 +412,12 @@ Chosen on 2026-12-23, implemented on 2026-12-27.
   author would have to go activity by activity and tell apart two iDevices that are almost the same. What the Form
   builder cannot do yet stays a `form`, whole. Only selection questions, single and multiple, because this is a
   demonstration.
-- One check: every question of selection, and no time limit, share of the questions or text after the activity. With
+- One check: every question of selection, and no time limit or text after the activity. With
   anything else the activity stays a `form`, whole.
 - The button to show the answers is kept as the author left it (D27).
 - The slider is kept too, as one question at a time (D28). Nothing is lost without notice any more.
-- To come: the share of the questions and the time limit, so that those activities, which now stay a `form`, are
-  converted too. An entry of the list of questions or options that is not recognized is dropped or left empty today; it
+- So is the share of the questions (D29).
+- To come: the time limit, so that those activities, which now stay a `form`, are converted too. An entry of the list of questions or options that is not recognized is dropped or left empty today; it
   will leave the activity as a `form`.
 - The text after the activity is open to debate (see [tasks.md](tasks.md)); an activity that has it stays a `form`.
 - The feedback of each option of 2.9, which `form` stores and does not show, goes to the feedback of the question.
@@ -519,6 +519,15 @@ Chosen on 2026-12-28. Not implemented: they are still committed, as the issue as
 - When everything is corrected at the end, the button to check appears at the last question: it ends the activity (D22),
   and pressing it halfway would count the rest as wrong. In `form` it is always there.
 - Showing the answers goes to the first question that was failed.
+
+### D29. A share of the questions
+
+- "Percentage of questions", as in the classic iDevices and with the same result: at random if the questions are
+  shuffled, or else the first ones; at least one. The editor says how many that is, and that without random questions
+  they are always the same.
+- The others leave the page when the activity starts, and are not only hidden, so that they are not printed. The score
+  counts the ones the learner gets. The worksheet asks the same share. Without JavaScript the whole list is there.
+- The learner may get others on opening the page again, as in the classic iDevices.
 
 ### D12. First version: what is left out
 

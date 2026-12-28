@@ -257,6 +257,24 @@ describe('form-builder runtime', () => {
         expect(html).not.toContain('showAnswers');
     });
 
+    it('asks a share of the questions: the first ones or, if they are shuffled, any', () => {
+        const ids = (host: Element) =>
+            [...host.querySelectorAll<HTMLElement>('[data-question]')].map(item => item.dataset.question);
+        const data = sample({ percentageQuestions: 50 });
+        const host = show(data);
+        expect(ids(host)).toEqual(['q1']);
+        card(host, 0).answer('a');
+        card(host, 0).check().click();
+        expect(score(host)).toBe('Score: 1 / 1');
+        // Without JavaScript, all of them.
+        expect(runtime.renderView(data, null, '{content}')).toContain('data-question="q2"');
+
+        const random = Math.random;
+        Math.random = () => 0;
+        expect(ids(show(sample({ percentageQuestions: 50, shuffleQuestions: true }, 'two')))).toEqual(['q2']);
+        Math.random = random;
+    });
+
     describe('one question at a time', () => {
         const inView = (host: Element) =>
             [...host.querySelectorAll<HTMLElement>('.exe-activity-question')].filter(item => !item.hidden);
@@ -443,6 +461,7 @@ describe('form-builder data', () => {
             retry: true,
             showAnswers: false,
             shuffleQuestions: false,
+            percentageQuestions: 100,
             shuffleOptions: false,
             oneByOne: false,
         });

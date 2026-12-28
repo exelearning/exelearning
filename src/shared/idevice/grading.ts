@@ -4,7 +4,7 @@
  * The keys are the ones every scoring iDevice already stores and that the shared code of the export
  * (`$exeDevices.iDevice.gamification`, `$exe.passScore`) reads, so that an iDevice moved to the kit keeps its data.
  */
-import { asBoolean, asOneOf, asString } from './data';
+import { asBoolean, asNumber, asOneOf, asPercentage, asString } from './data';
 import { type TextData, textOf } from './texts';
 
 /** 0: the score is not saved. 1: it is saved by itself. 2: the learner saves it with a button. */
@@ -51,20 +51,11 @@ export const DEFAULT_PASS_SCORE = 5;
 /** Shortest identifier the progress report accepts. */
 export const REPORT_ID_MIN_LENGTH = 5;
 
-const asNumber = (value: unknown): number => (typeof value === 'number' ? value : Number.parseFloat(String(value)));
-
 /** A mark from 0 to 10 with one decimal at most. Anything else is the default, because 0 is a valid mark. */
 export function normalizePassScore(value: unknown): number {
     const parsed = asNumber(value);
     if (!Number.isFinite(parsed)) return DEFAULT_PASS_SCORE;
     return Math.round(Math.min(10, Math.max(0, parsed)) * 10) / 10;
-}
-
-/** A whole weight from 1 to 100. Anything else is 100. */
-export function normalizeWeight(value: unknown): number {
-    const parsed = asNumber(value);
-    if (!Number.isFinite(parsed)) return 100;
-    return Math.round(Math.min(100, Math.max(1, parsed)));
 }
 
 export const createGrading = (): GradingData => ({
@@ -83,7 +74,7 @@ export function parseGrading(raw: Record<string, unknown>): GradingData {
     return {
         isScorm: mode === 1 || mode === 2 ? mode : 0,
         textButtonScorm: asString(raw.textButtonScorm),
-        weighted: normalizeWeight(raw.weighted),
+        weighted: asPercentage(raw.weighted),
         repeatActivity: true,
         evaluation: asBoolean(raw.evaluation),
         evaluationID: asString(raw.evaluationID),

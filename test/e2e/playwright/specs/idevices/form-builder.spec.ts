@@ -233,6 +233,34 @@ test.describe('form-builder iDevice', () => {
         await page.emulateMedia({ media: null });
     });
 
+    test('asks only a share of the questions', async ({ authenticatedPage: page, createProject }) => {
+        await openWorkarea(page, await createProject(page, 'Form builder share'));
+        await addIdevice(page, 'form-builder');
+        const node = page.locator(NODE).first();
+        const id = (await node.getAttribute('id')) as string;
+        await node.getByRole('button', { name: 'Add question' }).click();
+        for (const [position, statement] of ['First one?', 'Second one?'].entries()) {
+            const item = node.locator('.exe-kit-item').nth(position);
+            await item.locator('textarea').first().fill(statement);
+            await item.locator('.exe-kit-option .exe-kit-input').nth(0).fill('Yes');
+            await item.locator('.exe-kit-option .exe-kit-input').nth(1).fill('No');
+            await item.locator('input[type="radio"]').first().check();
+        }
+        await node.getByRole('tab', { name: 'Settings' }).click();
+        await expect(node.getByText('2 of 2 questions')).toBeVisible();
+        await node.getByLabel('Percentage of questions').fill('50');
+        await expect(node.getByText('1 of 2 questions')).toBeVisible();
+        await saveIdevice(page, id);
+
+        expect(await waitForPreviewContent(page)).toBe(true);
+        const preview = getPreviewFrame(page).locator('.exe-form-builder');
+        await expect(preview.getByRole('group', { name: 'First one?' })).toBeVisible();
+        await expect(preview.locator('.exe-activity-question')).toHaveCount(1);
+        await preview.getByRole('radio', { name: 'Yes' }).check();
+        await preview.getByRole('button', { name: 'Check' }).click();
+        await expect(preview.locator('.exe-activity-score')).toContainText('1 / 1');
+    });
+
     test('lets the author change the texts of learners in the Texts tab, laid out in columns', async ({
         authenticatedPage: page,
         createProject,

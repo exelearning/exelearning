@@ -111,13 +111,15 @@ describe('fields of the form', () => {
                 max: 10,
                 step: 0.5,
                 unit: '%',
+                meaning: value => `${value} of 10`,
                 normalize: value => Math.min(10, Number(value) || 0),
             }),
         ]);
         const control = query<HTMLInputElement>('input');
         expect(control.getAttribute('inputmode')).toBe('decimal');
-        expect(query('.exe-kit-number').textContent).toBe('%');
+        expect(query('.exe-kit-number').textContent).toBe('%5 of 10');
         type(control, '99');
+        expect(query('output').textContent).toBe('10 of 10');
         expect([data.mark, control.value]).toEqual([10, '99']);
         control.dispatchEvent(new Event('blur'));
         expect(control.value).toBe('10');

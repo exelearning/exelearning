@@ -1,5 +1,5 @@
 import type { DataContract } from '../../shared/idevice/contract.types';
-import { asBoolean, asOneOf, isRecord, parseList } from '../../shared/idevice/data';
+import { asBoolean, asOneOf, asPercentage, isRecord, parseList } from '../../shared/idevice/data';
 import { createGrading, GRADING_TEXT_KEYS, type GradingData, parseGrading } from '../../shared/idevice/grading';
 import { asRichText, type RichText } from '../../shared/idevice/richText';
 import { knowsQuestions, type Question, type QuestionTypes, questionParser } from '../../shared/idevice/questions/data';
@@ -42,6 +42,8 @@ export interface FormBuilderData extends GradingData, TextData<TextKey> {
         /** Offer the right answers once the learner has failed. */
         showAnswers: boolean;
         shuffleQuestions: boolean;
+        /** Share of the questions each learner gets, from 1 to 100: at random if they are shuffled, or the first ones. */
+        percentageQuestions: number;
         shuffleOptions: boolean;
         /** One question at a time, instead of the whole list. */
         oneByOne: boolean;
@@ -62,6 +64,7 @@ export const formBuilderData: DataContract<FormBuilderData> = {
             retry: true,
             showAnswers: true,
             shuffleQuestions: false,
+            percentageQuestions: 100,
             shuffleOptions: false,
             oneByOne: false,
         },
@@ -84,6 +87,7 @@ export const formBuilderData: DataContract<FormBuilderData> = {
                 // Off in activities saved before it existed: they stay as they were, and do not have its texts.
                 showAnswers: asBoolean(behaviour.showAnswers),
                 shuffleQuestions: asBoolean(behaviour.shuffleQuestions),
+                percentageQuestions: asPercentage(behaviour.percentageQuestions),
                 shuffleOptions: asBoolean(behaviour.shuffleOptions),
                 oneByOne: asBoolean(behaviour.oneByOne),
             },

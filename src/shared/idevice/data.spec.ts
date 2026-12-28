@@ -5,6 +5,7 @@ import {
     asBoolean,
     asId,
     asOneOf,
+    asPercentage,
     asString,
     isRecord,
     isUnsupported,
@@ -149,5 +150,15 @@ describe('withUniqueIds', () => {
     it('never gives an id that another item has', () => {
         expect(ids(['', 'q1', 'q1-2'])).toEqual(['q1-3', 'q1', 'q1-2']);
         expect(ids(['q2', 'q2'])).toEqual(['q2', 'q2-2']);
+    });
+});
+
+describe('asPercentage', () => {
+    it('is whole, between 1 and 100', () => {
+        expect(['40', 250, 0, 33.4].map(asPercentage)).toEqual([40, 100, 1, 33]);
+    });
+
+    it('is everything when it is missing or not a number', () => {
+        expect(['abc', '', undefined, null].map(asPercentage)).toEqual([100, 100, 100, 100]);
     });
 });

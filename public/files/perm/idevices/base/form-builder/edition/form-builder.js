@@ -52,6 +52,13 @@
     }
     return contract.parse(raw);
   }
+  var asNumber = (value) => typeof value === "number" ? value : Number.parseFloat(String(value));
+  function asPercentage(value) {
+    const parsed = asNumber(value);
+    if (!Number.isFinite(parsed))
+      return 100;
+    return Math.round(Math.min(100, Math.max(1, parsed)));
+  }
 
   // src/shared/idevice/editor/icons.ts
   var ICONS = {
@@ -220,9 +227,12 @@
       inputmode: options.step && options.step < 1 ? "decimal" : "numeric"
     });
     control.value = String(options.target[options.key]);
+    const meaning = options.meaning && h("output", { for: control.id, class: "exe-kit-help" }, options.meaning(options.target[options.key]));
     const store = () => {
       const value = options.normalize(control.value);
       options.target[options.key] = value;
+      if (meaning)
+        meaning.textContent = options.meaning(value);
       return value;
     };
     control.addEventListener("input", store);
@@ -230,7 +240,7 @@
       control.value = String(store());
       form.touch(options.path);
     });
-    const box = options.unit ? h("span", { class: "exe-kit-number" }, control, h("span", { "aria-hidden": "true" }, options.unit)) : control;
+    const box = options.unit ? h("span", { class: "exe-kit-number" }, control, h("span", { "aria-hidden": "true" }, options.unit), meaning) : control;
     return h("div", { class: "exe-kit-field" }, h("label", { for: control.id, class: options.labelHidden ? "exe-kit-sr" : undefined }, options.label, options.required && requiredMark()), helpText(form, options), box, fieldError(form, options.path));
   }
   function radioField(form, options) {
@@ -555,18 +565,11 @@
   ];
   var DEFAULT_PASS_SCORE = 5;
   var REPORT_ID_MIN_LENGTH = 5;
-  var asNumber = (value) => typeof value === "number" ? value : Number.parseFloat(String(value));
   function normalizePassScore(value) {
     const parsed = asNumber(value);
     if (!Number.isFinite(parsed))
       return DEFAULT_PASS_SCORE;
     return Math.round(Math.min(10, Math.max(0, parsed)) * 10) / 10;
-  }
-  function normalizeWeight(value) {
-    const parsed = asNumber(value);
-    if (!Number.isFinite(parsed))
-      return 100;
-    return Math.round(Math.min(100, Math.max(1, parsed)));
   }
   var createGrading = () => ({
     isScorm: 0,
@@ -583,7 +586,7 @@
     return {
       isScorm: mode === 1 || mode === 2 ? mode : 0,
       textButtonScorm: asString(raw.textButtonScorm),
-      weighted: normalizeWeight(raw.weighted),
+      weighted: asPercentage(raw.weighted),
       repeatActivity: true,
       evaluation: asBoolean(raw.evaluation),
       evaluationID: asString(raw.evaluationID),
@@ -663,7 +666,7 @@
             min: 1,
             max: 100,
             unit: "%",
-            normalize: normalizeWeight
+            normalize: asPercentage
           })),
           group(form, { id: "report", title: _("Progress report") }, checkboxField(form, {
             target: data,
@@ -1466,6 +1469,9 @@
     validate: (question, path) => validateChoice(question, path, marks)
   };
 
+  // src/shared/idevice/questions/share.ts
+  var shareCount = (total, percentage) => Math.min(total, Math.max(1, Math.round(percentage * total / 100)));
+
   // src/shared/idevice/questions/single-choice/data.ts
   var createSingleChoice = () => ({
     ...createChoice("single-choice"),
@@ -1555,6 +1561,7 @@
         retry: true,
         showAnswers: true,
         shuffleQuestions: false,
+        percentageQuestions: 100,
         shuffleOptions: false,
         oneByOne: false
       },
@@ -1574,6 +1581,7 @@
           retry: asBoolean(behaviour.retry, true),
           showAnswers: asBoolean(behaviour.showAnswers),
           shuffleQuestions: asBoolean(behaviour.shuffleQuestions),
+          percentageQuestions: asPercentage(behaviour.percentageQuestions),
           shuffleOptions: asBoolean(behaviour.shuffleOptions),
           oneByOne: asBoolean(behaviour.oneByOne)
         },
@@ -1642,12 +1650,24 @@
     title: _("Settings"),
     render: (form) => {
       const target = form.data.behaviour;
+      const total = form.data.questions.length;
       return [
         group(form, { id: "presentation", title: _("Presentation") }, checkboxField(form, {
           target,
           key: "shuffleQuestions",
           path: "behaviour.shuffleQuestions",
           label: _("Random questions")
+        }), numberField(form, {
+          target,
+          key: "percentageQuestions",
+          path: "behaviour.percentageQuestions",
+          label: _("Percentage of questions"),
+          help: _("With random questions, each learner gets different ones. Otherwise, always the first ones."),
+          min: 1,
+          max: 100,
+          unit: "%",
+          meaning: (value) => format(_("%1 of %2 questions"), shareCount(total, value), total),
+          normalize: asPercentage
         }), checkboxField(form, {
           target,
           key: "shuffleOptions",

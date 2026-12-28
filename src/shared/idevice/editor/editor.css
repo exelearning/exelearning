@@ -689,6 +689,9 @@
     align-items: center;
     gap: 8px;
 }
+#node-content-container .exe-kit .exe-kit-number .exe-kit-help {
+    margin: 0;
+}
 #node-content-container .exe-kit .exe-kit-input.is-number {
     width: 10ch;
 }

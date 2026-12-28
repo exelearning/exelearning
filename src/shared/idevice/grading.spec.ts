@@ -5,7 +5,6 @@ import {
     gradingMessages,
     isGraded,
     normalizePassScore,
-    normalizeWeight,
     parseGrading,
 } from './grading';
 
@@ -18,14 +17,6 @@ describe('grading data', () => {
         // Not a number is the default, not 0: 0 means that any mark passes.
         expect(normalizePassScore('')).toBe(5);
         expect(normalizePassScore(undefined)).toBe(5);
-    });
-
-    it('keeps the weight whole, between 1 and 100', () => {
-        expect(normalizeWeight('40')).toBe(40);
-        expect(normalizeWeight(250)).toBe(100);
-        expect(normalizeWeight(0)).toBe(1);
-        expect(normalizeWeight(33.4)).toBe(33);
-        expect(normalizeWeight('abc')).toBe(100);
     });
 
     it('reads what the classic iDevices store', () => {

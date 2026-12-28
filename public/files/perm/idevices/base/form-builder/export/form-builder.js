@@ -200,6 +200,10 @@ ${actions}
   // src/shared/idevice/questions/multiple-choice/runtime.ts
   var multipleChoiceRuntime = choiceRuntime("multiple-choice", "checkbox", (question) => question.correctOptionIds);
 
+  // src/shared/idevice/questions/share.ts
+  var shareCount = (total, percentage) => Math.min(total, Math.max(1, Math.round(percentage * total / 100)));
+  var shareOf = (questions, percentage) => questions.slice(0, shareCount(questions.length, percentage));
+
   // src/shared/idevice/questions/single-choice/runtime.ts
   var singleChoiceRuntime = choiceRuntime("single-choice", "radio", (question) => [
     question.correctOptionId
@@ -255,6 +259,13 @@ ${actions}
       raw = contract.upgrades?.[version]?.(raw) ?? raw;
     }
     return contract.parse(raw);
+  }
+  var asNumber = (value) => typeof value === "number" ? value : Number.parseFloat(String(value));
+  function asPercentage(value) {
+    const parsed = asNumber(value);
+    if (!Number.isFinite(parsed))
+      return 100;
+    return Math.round(Math.min(100, Math.max(1, parsed)));
   }
 
   // src/shared/idevice/texts.ts
@@ -328,18 +339,11 @@ ${actions}
     "msgPassScore"
   ];
   var DEFAULT_PASS_SCORE = 5;
-  var asNumber = (value) => typeof value === "number" ? value : Number.parseFloat(String(value));
   function normalizePassScore(value) {
     const parsed = asNumber(value);
     if (!Number.isFinite(parsed))
       return DEFAULT_PASS_SCORE;
     return Math.round(Math.min(10, Math.max(0, parsed)) * 10) / 10;
-  }
-  function normalizeWeight(value) {
-    const parsed = asNumber(value);
-    if (!Number.isFinite(parsed))
-      return 100;
-    return Math.round(Math.min(100, Math.max(1, parsed)));
   }
   var createGrading = () => ({
     isScorm: 0,
@@ -356,7 +360,7 @@ ${actions}
     return {
       isScorm: mode === 1 || mode === 2 ? mode : 0,
       textButtonScorm: asString(raw.textButtonScorm),
-      weighted: normalizeWeight(raw.weighted),
+      weighted: asPercentage(raw.weighted),
       repeatActivity: true,
       evaluation: asBoolean(raw.evaluation),
       evaluationID: asString(raw.evaluationID),
@@ -623,6 +627,7 @@ ${actions}
         retry: true,
         showAnswers: true,
         shuffleQuestions: false,
+        percentageQuestions: 100,
         shuffleOptions: false,
         oneByOne: false
       },
@@ -642,6 +647,7 @@ ${actions}
           retry: asBoolean(behaviour.retry, true),
           showAnswers: asBoolean(behaviour.showAnswers),
           shuffleQuestions: asBoolean(behaviour.shuffleQuestions),
+          percentageQuestions: asPercentage(behaviour.percentageQuestions),
           shuffleOptions: asBoolean(behaviour.shuffleOptions),
           oneByOne: asBoolean(behaviour.oneByOne)
         },
@@ -696,10 +702,10 @@ ${each ? "" : button(CHECK, "check") + answers}
     const score = root.querySelector(".exe-activity-score");
     const results = new Map;
     const solved = new Set;
-    const questions = mountQuestions(QUESTION_RUNTIMES, list, data.questions, questionTexts(data), instanceId, signal);
-    const ordered = data.behaviour.shuffleQuestions ? shuffled(questions) : questions;
-    if (data.behaviour.shuffleQuestions)
-      list.append(...ordered.map((question) => question.element));
+    const { shuffleQuestions, percentageQuestions } = data.behaviour;
+    const asked = shareOf(shuffleQuestions ? shuffled(data.questions) : data.questions, percentageQuestions);
+    const questions = mountQuestions(QUESTION_RUNTIMES, list, asked, questionTexts(data), instanceId, signal);
+    list.replaceChildren(...questions.map((question) => question.element));
     const grading = ActivityGrading.create({
       root,
       data,
@@ -734,7 +740,7 @@ ${each ? "" : button(CHECK, "check") + answers}
         solved.add(question);
       }
       offerAnswers();
-      const first = ordered.find((question) => failed.includes(question));
+      const first = questions.find((question) => failed.includes(question));
       if (!first)
         return;
       pager?.show(first);
@@ -747,7 +753,7 @@ ${each ? "" : button(CHECK, "check") + answers}
         checkAll.hidden = results.size === questions.length || pager?.seenAll === false;
     };
     const pagerElement = root.querySelector(":scope > .exe-activity-pager");
-    const pager = pagerElement ? new QuestionPager(pagerElement, ordered, pagerTexts(data), () => offerCheck()) : null;
+    const pager = pagerElement ? new QuestionPager(pagerElement, questions, pagerTexts(data), () => offerCheck()) : null;
     const check = (question, final = false) => {
       const result = question.check(final);
       if (result === "unanswered")

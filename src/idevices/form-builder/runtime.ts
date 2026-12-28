@@ -7,6 +7,7 @@ import {
 } from '../../shared/idevice/questions/runtime';
 import { type PagerTexts, QuestionPager, renderPager } from '../../shared/idevice/questions/pager';
 import { multipleChoiceRuntime } from '../../shared/idevice/questions/multiple-choice/runtime';
+import { shareOf } from '../../shared/idevice/questions/share';
 import { singleChoiceRuntime } from '../../shared/idevice/questions/single-choice/runtime';
 import { type ClassicRuntime, createRuntime } from '../../shared/idevice/runtime/bridge';
 import { ActivityGrading, type GradingPage } from '../../shared/idevice/runtime/grading';
@@ -73,10 +74,12 @@ function mount(
     const results = new Map<ActiveQuestion, 'right' | 'wrong'>();
     /** Questions whose right answer is in view. */
     const solved = new Set<ActiveQuestion>();
-    const questions = mountQuestions(QUESTION_RUNTIMES, list, data.questions, questionTexts(data), instanceId, signal);
-    /** As the learner sees them. */
-    const ordered = data.behaviour.shuffleQuestions ? shuffled(questions) : questions;
-    if (data.behaviour.shuffleQuestions) list.append(...ordered.map(question => question.element));
+    const { shuffleQuestions, percentageQuestions } = data.behaviour;
+    const asked = shareOf(shuffleQuestions ? shuffled(data.questions) : data.questions, percentageQuestions);
+    /** Those of this learner, in the order they are seen. */
+    const questions = mountQuestions(QUESTION_RUNTIMES, list, asked, questionTexts(data), instanceId, signal);
+    // The others leave the page, and not only the view: they must not be printed either.
+    list.replaceChildren(...questions.map(question => question.element));
 
     const grading = ActivityGrading.create({
         root,
@@ -112,7 +115,7 @@ function mount(
             solved.add(question);
         }
         offerAnswers();
-        const first = ordered.find(question => failed.includes(question));
+        const first = questions.find(question => failed.includes(question));
         if (!first) return;
         pager?.show(first);
         // The button just pressed is gone.
@@ -126,7 +129,9 @@ function mount(
         if (checkAll) checkAll.hidden = results.size === questions.length || pager?.seenAll === false;
     };
     const pagerElement = root.querySelector<HTMLElement>(':scope > .exe-activity-pager');
-    const pager = pagerElement ? new QuestionPager(pagerElement, ordered, pagerTexts(data), () => offerCheck()) : null;
+    const pager = pagerElement
+        ? new QuestionPager(pagerElement, questions, pagerTexts(data), () => offerCheck())
+        : null;
 
     const check = (question: ActiveQuestion, final = false) => {
         const result = question.check(final);

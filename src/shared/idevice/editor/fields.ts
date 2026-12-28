@@ -156,6 +156,8 @@ export interface NumberFieldOptions<T extends object, K extends NumberKey<T>> ex
     step?: number;
     /** Text after the box, such as `%`. */
     unit?: string;
+    /** What the value means, e.g. "5 of 10 questions". It follows what is typed. */
+    meaning?(value: number): string;
     /** Value kept for whatever was typed; it is shown when the author leaves the field. */
     normalize(value: string): number;
 }
@@ -175,9 +177,13 @@ export function numberField<T extends object, K extends NumberKey<T>>(
         inputmode: options.step && options.step < 1 ? 'decimal' : 'numeric',
     });
     control.value = String(options.target[options.key]);
+    const meaning =
+        options.meaning &&
+        h('output', { for: control.id, class: 'exe-kit-help' }, options.meaning(options.target[options.key] as number));
     const store = () => {
         const value = options.normalize(control.value);
         options.target[options.key] = value as T[K];
+        if (meaning) meaning.textContent = options.meaning!(value);
         return value;
     };
     control.addEventListener('input', store);
@@ -186,7 +192,7 @@ export function numberField<T extends object, K extends NumberKey<T>>(
         form.touch(options.path);
     });
     const box = options.unit
-        ? h('span', { class: 'exe-kit-number' }, control, h('span', { 'aria-hidden': 'true' }, options.unit))
+        ? h('span', { class: 'exe-kit-number' }, control, h('span', { 'aria-hidden': 'true' }, options.unit), meaning)
         : control;
     return h(
         'div',

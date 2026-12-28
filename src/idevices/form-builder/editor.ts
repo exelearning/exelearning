@@ -1,13 +1,15 @@
 import { type ClassicEdition, createEdition } from '../../shared/idevice/editor/bridge';
-import { checkboxField, selectField } from '../../shared/idevice/editor/fields';
+import { checkboxField, numberField, selectField } from '../../shared/idevice/editor/fields';
 import type { Section } from '../../shared/idevice/editor/form';
 import { completeGrading, gradingSection, gradingTextDefinitions } from '../../shared/idevice/editor/grading';
 import { group } from '../../shared/idevice/editor/group';
 import { richTextField } from '../../shared/idevice/editor/richText';
 import { defaultTexts, type TextDefinition, textsSection } from '../../shared/idevice/editor/texts';
-import { normalizeForStorage } from '../../shared/idevice/data';
+import { asPercentage, normalizeForStorage } from '../../shared/idevice/data';
+import { format } from '../../shared/idevice/format';
 import { type QuestionEditors, questionList, validateQuestions } from '../../shared/idevice/questions/editor';
 import { multipleChoiceEditor } from '../../shared/idevice/questions/multiple-choice/editor';
+import { shareCount } from '../../shared/idevice/questions/share';
 import { singleChoiceEditor } from '../../shared/idevice/questions/single-choice/editor';
 import { type FormBuilderData, formBuilderData, type TextKey } from './data';
 
@@ -83,6 +85,7 @@ const settings = (): FormBuilderSection => ({
     title: _('Settings'),
     render: form => {
         const target = form.data.behaviour;
+        const total = form.data.questions.length;
         return [
             group(
                 form,
@@ -92,6 +95,20 @@ const settings = (): FormBuilderSection => ({
                     key: 'shuffleQuestions',
                     path: 'behaviour.shuffleQuestions',
                     label: _('Random questions'),
+                }),
+                numberField(form, {
+                    target,
+                    key: 'percentageQuestions',
+                    path: 'behaviour.percentageQuestions',
+                    label: _('Percentage of questions'),
+                    help: _(
+                        'With random questions, each learner gets different ones. Otherwise, always the first ones.',
+                    ),
+                    min: 1,
+                    max: 100,
+                    unit: '%',
+                    meaning: value => format(_('%1 of %2 questions'), shareCount(total, value), total),
+                    normalize: asPercentage,
                 }),
                 checkboxField(form, {
                     target,

@@ -21,7 +21,7 @@ In this order (chosen on 2026-12-28):
 1. Complete `form-builder` so that converting a Form loses nothing (D21):
    - [x] Button to show the answers (D27).
    - [x] Slider: one question at a time (D28).
-   - [ ] Share of the questions.
+   - [x] Share of the questions (D29).
    - [ ] Time limit.
    - [ ] Leave the activity as a `form` if a question or an option is not recognized.
 2. - [ ] Take the generated files out of Git (D25), also in the E2E by database, which do not run the whole build.

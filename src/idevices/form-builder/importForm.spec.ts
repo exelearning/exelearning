@@ -151,6 +151,12 @@ describe('import of a Form as a Form builder', () => {
         expect(fromForm({ ...form(), addBtnAnswers: false })?.behaviour.showAnswers).toBe(false);
     });
 
+    it('keeps the share of the questions', () => {
+        // The editor of the Form stores it as text.
+        expect(fromForm({ ...form(), percentageQuestions: '50' })?.behaviour.percentageQuestions).toBe(50);
+        expect(fromForm({ ...form(), percentageQuestions: undefined })?.behaviour.percentageQuestions).toBe(100);
+    });
+
     it('keeps one question at a time', () => {
         expect(fromForm({ ...form(), showSlider: true })?.behaviour.oneByOne).toBe(true);
         expect(fromForm(form())?.behaviour.oneByOne).toBe(false);
@@ -174,7 +180,6 @@ describe('import of a Form as a Form builder', () => {
             { ...form(), questionsData: [single(), { activityType: 'true-false', baseText: '', answer: '1' }] },
             { ...form(), questionsData: [] },
             { ...form(), time: '5' },
-            { ...form(), percentageQuestions: 50 },
             { ...form(), eXeIdeviceTextAfter: '<p>Bye</p>' },
             undefined,
         ];

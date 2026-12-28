@@ -104,3 +104,14 @@ export function loadData<T extends VersionedData>(contract: DataContract<T>, sto
     }
     return contract.parse(raw);
 }
+
+/** A number, also if it was stored as text. NaN if it is neither. */
+export const asNumber = (value: unknown): number =>
+    typeof value === 'number' ? value : Number.parseFloat(String(value));
+
+/** A whole percentage from 1 to 100. Anything else is 100. */
+export function asPercentage(value: unknown): number {
+    const parsed = asNumber(value);
+    if (!Number.isFinite(parsed)) return 100;
+    return Math.round(Math.min(100, Math.max(1, parsed)));
+}
