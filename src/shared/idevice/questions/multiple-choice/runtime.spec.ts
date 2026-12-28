@@ -13,7 +13,7 @@ const question: MultipleChoiceQuestion = {
     feedbackWrong: '',
     hint: '',
 };
-const texts = { right: 'Correct', wrong: 'Incorrect', hint: 'Hint', choose: 'Choose' };
+const texts = { right: 'Correct', wrong: 'Incorrect', hint: 'Hint', solution: 'Right one', choose: 'Choose' };
 
 describe('multiple-choice runtime', () => {
     let restore: () => void;
