@@ -462,7 +462,7 @@ Chosen on 2026-12-23, implemented on 2026-12-27.
 
 ### D23. No manifest: only the exceptions are declared
 
-Chosen on 2026-12-28. Not implemented: today `form-builder` is added by hand to several lists of the core.
+Chosen on 2026-12-28. The build does not write the lists yet: `form-builder` is added by hand to several of the core.
 
 - Being in `src/idevices/` is enough to register an iDevice. The build already goes through that folder and can write
   the lists. Only an exception is declared, inside the iDevice.
@@ -475,8 +475,9 @@ Chosen on 2026-12-28. Not implemented: today `form-builder` is added by hand to 
   - Conversion of older content: only if the iDevice brings a converter, so there is nothing to declare.
 - Additional libraries are found by the build too. Today the browser has them in lists written by hand
   (`IDEVICE_JS_DEPENDENCIES` and `IDEVICE_CSS_DEPENDENCIES`). The Image gallery, with `simple-lightbox`, will test it.
-- Until then, a test will fail if an iDevice of `src/idevices/` is missing from a list, or has neither a printable
-  version nor `print: false`. Today nothing warns about it.
+- Until then, `src/idevices/registration.spec.ts` fails, and says where, if an iDevice of `src/idevices/` is missing from
+  a list, has a library that the export would not load, or has neither a printable version nor
+  `export const print = false` in its `data.ts`.
 
 ### D24. The code of the kit is repeated in each iDevice, for now
 
