@@ -131,7 +131,7 @@
     "abcjs": "^6.7.3",
     "bootstrap": "^5.3.9",
     "cross-env": "^10.1.0",
-    "dompurify": "^3.5.1",
+    "dompurify": "^3.5.2",
     "edicuatex": "1.6.0",
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0",
