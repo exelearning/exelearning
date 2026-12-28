@@ -10,10 +10,10 @@ import { multipleChoiceRuntime } from '../../shared/idevice/questions/multiple-c
 import { shareOf } from '../../shared/idevice/questions/share';
 import { singleChoiceRuntime } from '../../shared/idevice/questions/single-choice/runtime';
 import { type ClassicRuntime, createRuntime } from '../../shared/idevice/runtime/bridge';
-import { ActivityGrading, type GradingPage } from '../../shared/idevice/runtime/grading';
-import { escapeHtml, richHtml } from '../../shared/idevice/runtime/html';
+import { ActivityGrading, type GradingPage, isPassed } from '../../shared/idevice/runtime/grading';
+import { escapeHtml, figure, richHtml } from '../../shared/idevice/runtime/html';
 import { ActivityTimer, renderTimer, type TimerTexts } from '../../shared/idevice/runtime/timer';
-import { formatCount } from '../../shared/idevice/format';
+import { countParts } from '../../shared/idevice/format';
 import { gradingMessages } from '../../shared/idevice/grading';
 import { type FormBuilderData, formBuilderData, textFor } from './data';
 
@@ -109,7 +109,15 @@ function mount(
     const showScore = () => {
         const right = [...results.values()].filter(result => result === 'right').length;
         const finished = results.size === questions.length;
-        score.textContent = finished ? formatCount(textFor(data, 'score'), right, questions.length) : '';
+        const parts = countParts(textFor(data, 'score'), right, questions.length);
+        score.replaceChildren(...(finished ? figure('score', ...parts) : []));
+        if (finished && data.behaviour.passMessage) {
+            const passed = isPassed(right, questions.length, data, page);
+            const message = document.createElement('span');
+            message.className = `exe-activity-verdict exe-activity-note ${passed ? 'is-success' : 'is-danger'}`;
+            message.textContent = textFor(data, passed ? 'passed' : 'notPassed');
+            score.append(' ', message);
+        }
         grading?.update(right, finished);
         if (!timer || !finished) return;
         // The time is for the whole activity, so trying again is too: question by question there would be no limit.

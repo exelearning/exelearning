@@ -216,6 +216,14 @@ The three shared sections cover distinct cases: one with a rich-text editor, one
   6 KB), with or without activities of the kit.
 - What the catalogue does not cover is drawn by the iDevice inside `customField`, which still provides its label, help,
   error and focus.
+- Notices are of two kinds. With a box, Bootstrap alerts (`exe-activity-alert`): the result of an answer. In the line of
+  a text, `exe-activity-note` with `is-success` or `is-danger`: whether the minimum score is reached. These have no
+  background of their own, so their colour (`--exe-activity-success`, `-danger`) is mixed with the one of the text and is
+  read in light and dark styles. The words always say it too, so nothing depends on the colour.
+- What only informs (state in the report, minimum score, whether the score is saved) is `exe-activity-note is-muted`: the
+  size of the text and a softer colour. Not Bootstrap's `text-muted`: it is deprecated, its grey is fixed and it is
+  `!important`, so it would not suit dark styles and no style could change it.
+- The score, like the time, has its figure in bold and in its own element (`exe-activity-score-label`, `-value`, `-rest`).
 - The score is plain text, in the row of the last buttons and after them. A box was discarded: next to the results of the
   questions there would be too many bars. In the page it goes before the buttons, so a screen reader reads it first and
   the next Tab goes to them.
@@ -417,12 +425,18 @@ Chosen on 2026-12-23, implemented on 2026-12-27.
   author would have to go activity by activity and tell apart two iDevices that are almost the same. What the Form
   builder cannot do yet stays a `form`, whole. Only selection questions, single and multiple, because this is a
   demonstration.
-- One check: every question of selection, and no text after the activity. With
-  anything else the activity stays a `form`, whole.
+- One check: every question of selection, and no text after the activity. With anything else the activity stays a
+  `form`, whole.
 - The button to show the answers is kept as the author left it (D27).
 - The slider is kept too, as one question at a time (D28). Nothing is lost without notice any more.
-- So are the share of the questions (D29) and the time limit (D30). An entry of the list of questions or options that is not recognized is dropped or left empty today; it
-  will leave the activity as a `form`.
+- So are the share of the questions (D29) and the time limit (D30).
+- So are the texts the author changed. A `form` stores all of its texts, so only those that differ from the original are
+  taken as changed. If one has no place in the Form builder, such as the help over the options, the activity stays a
+  `form`.
+- So is the message for who reaches the minimum score, or does not, which `form` always shows. Here it is a setting, off
+  in new activities: not every activity is a test. Plain text after the score, in its own element.
+- Strict: if any question or option is not exactly as expected, or a question is not complete (no statement, an empty
+  option, no right answer), the activity stays a `form`. The check is the one of the editor before saving.
 - The text after the activity is open to debate (see [tasks.md](tasks.md)); an activity that has it stays a `form`.
 - The feedback of each option of 2.9, which `form` stores and does not show, goes to the feedback of the question.
 - What was imported as a `form` could be printed, so the Form builder has its own worksheet adapter

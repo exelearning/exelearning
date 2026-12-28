@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { format, formatCount } from './format';
+import { countParts, format, formatCount } from './format';
 
 describe('format', () => {
     it('puts each %s in turn', () => {
@@ -20,5 +20,13 @@ describe('format', () => {
     it('adds the numbers of a count to a text without placeholders', () => {
         expect(formatCount('Question %1 of %2', 2, 5)).toBe('Question 2 of 5');
         expect(formatCount('Score (100%)', 2, 5)).toBe('Score (100%): 2 / 5');
+        expect(formatCount('Score:', 2, 5)).toBe('Score: 2 / 5');
+    });
+
+    it('tells the figures of a count from the words around them', () => {
+        expect(countParts('Score: %1 / %2', 2, 5)).toEqual(['Score: ', '2 / 5', '']);
+        expect(countParts('You have %s of %s points', 2, 5)).toEqual(['You have ', '2 of 5', ' points']);
+        expect(countParts('%2 questions', 2, 5)).toEqual(['', '5', ' questions']);
+        expect(countParts('Score', 2, 5)).toEqual(['Score: ', '2 / 5', '']);
     });
 });

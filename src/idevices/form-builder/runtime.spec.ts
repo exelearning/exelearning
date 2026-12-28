@@ -22,6 +22,8 @@ const texts = {
     timeLeft: 'Left: %1',
     timeUsed: 'Used: %1 of %2',
     timeOver: 'Time is up.',
+    passed: 'You passed',
+    notPassed: 'You failed',
     score: 'Score',
 };
 
@@ -260,6 +262,28 @@ describe('form-builder runtime', () => {
         const html = runtime.renderView(data, null, '{content}') as string;
         expect(html).not.toContain('exe-activity-answers');
         expect(html).not.toContain('showAnswers');
+    });
+
+    it('says at the end whether the minimum score is reached, if the author wants it', () => {
+        const finish = (ideviceId: string, answers: string[]) => {
+            const data = { passScoreMode: 'custom', passScoreCustom: 6, ...sample({ passMessage: true }, ideviceId) };
+            const host = show(data);
+            answers.forEach((answer, position) => {
+                expect(score(host)).toBe('');
+                card(host, position).answer(answer);
+                card(host, position).check().click();
+            });
+            return host;
+        };
+        const failed = finish('one', ['a', 'b']);
+        expect(score(failed)).toBe('Score: 1 / 2 You failed');
+        expect(query('.exe-activity-score-value', failed).textContent).toBe('1 / 2');
+        expect(query('.exe-activity-verdict', failed).className).toContain('is-danger');
+        card(failed, 1).retry().click();
+        expect(score(failed)).toBe('');
+        const passed = finish('two', ['a', 'a']);
+        expect(score(passed)).toBe('Score: 2 / 2 You passed');
+        expect(query('.exe-activity-verdict', passed).className).toContain('is-success');
     });
 
     it('asks a share of the questions: the first ones or, if they are shuffled, any', () => {
@@ -533,6 +557,7 @@ describe('form-builder data', () => {
             feedback: 'each',
             retry: true,
             showAnswers: false,
+            passMessage: false,
             shuffleQuestions: false,
             percentageQuestions: 100,
             shuffleOptions: false,

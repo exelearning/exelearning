@@ -6,7 +6,7 @@ const messages = (values: Partial<GradingTexts> = {}): GradingTexts => ({
     ...values,
 });
 import { installDom } from '../testing/dom';
-import { ActivityGrading, type Game, type Gamification, type GradingPage } from './grading';
+import { ActivityGrading, type Game, type Gamification, type GradingPage, isPassed } from './grading';
 
 type Call = [string, ...unknown[]];
 
@@ -92,7 +92,7 @@ describe('activity grading', () => {
         expect(names()).toEqual(['showPassScoreNotice', 'updateEvaluationIcon']);
         expect([...root.children].map(child => child.className)).toEqual([
             'exe-activity-instructions',
-            'exe-activity-status',
+            'exe-activity-status exe-activity-note is-muted',
             'exe-activity-questions',
         ]);
         // As the shared code looks for them: the notice before `main`, the icon in the closest `idevice`.
@@ -202,5 +202,21 @@ describe('activity grading', () => {
         });
         grading?.update(0, true);
         expect(grading?.game.scorerp).toBe(0);
+    });
+});
+
+describe('isPassed', () => {
+    const data = { ...createGrading(), passScoreMode: 'custom' as const, passScoreCustom: 7.5 };
+
+    it('compares with the minimum score that the page says', () => {
+        const page = { $exe: { passScore: { resolve: () => 3 } } };
+        expect([isPassed(1, 3, data, page), isPassed(1, 4, data, page)]).toEqual([true, false]);
+    });
+
+    it('uses the one of the activity, or 5, if the page does not say', () => {
+        expect([isPassed(3, 4, data, {}), isPassed(2, 4, data, {})]).toEqual([true, false]);
+        expect([isPassed(2, 4, createGrading(), {}), isPassed(1, 4, createGrading(), {})]).toEqual([true, false]);
+        // Any mark passes.
+        expect(isPassed(0, 4, { ...data, passScoreCustom: 0 }, {})).toBe(true);
     });
 });

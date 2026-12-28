@@ -5,10 +5,68 @@
  * To remove it: this file, its spec and its calls in `ElpxImporter.ts`.
  */
 import { asArray, asString, isRecord } from '../../shared/idevice/data';
+import { gradingTextDefinitions } from '../../shared/idevice/editor/grading';
+import { MIN_OPTIONS } from '../../shared/idevice/questions/choice/data';
 import { plainTextOf, type RichText, richTextFrom } from '../../shared/idevice/richText';
 import { escapeHtml } from '../../shared/idevice/runtime/html';
-import { formBuilderForStorage } from './editor';
+import type { TextKey } from './data';
+import { formBuilderForStorage, validateFormBuilder } from './editor';
 import { formBuilderRuntime } from './runtime';
+
+const isTextOrMissing = (value: unknown): boolean => value === undefined || value === null || typeof value === 'string';
+
+const isOption = (raw: unknown): boolean =>
+    Array.isArray(raw) && typeof raw[0] === 'boolean' && typeof raw[1] === 'string' && isTextOrMissing(raw[2]);
+
+/** Whether everything in a question is something this file knows how to read. */
+function isKnownQuestion(raw: unknown): raw is Record<string, unknown> {
+    if (!isRecord(raw) || raw.activityType !== 'selection' || typeof raw.baseText !== 'string') return false;
+    const options = asArray(raw.answers);
+    const right = options.filter(option => asArray(option)[0] === true).length;
+    return (
+        options.length >= MIN_OPTIONS &&
+        options.every(isOption) &&
+        (raw.selectionType === 'multiple' || (raw.selectionType === 'single' && right === 1)) &&
+        [raw.feedbackRight, raw.feedbackWrong, raw.feedback, raw.suggestion, raw.hint].every(isTextOrMissing)
+    );
+}
+
+/** Texts of the Form that the learner reads, as the Form writes them, and the ones that say the same here. */
+const formTexts = (): { key: string; written: string; same: TextKey[] }[] => [
+    // Those of the shared grading code are the same in both, but for the first, whose text is not.
+    ...gradingTextDefinitions(c_('Form'))
+        .filter(({ key }) => key !== 'msgYouScore')
+        .map(({ key, default: written }) => ({ key, written, same: [key] })),
+    { key: 'msgCheck', written: c_('Check'), same: ['check'] },
+    { key: 'msgOk', written: c_('Correct'), same: ['right'] },
+    { key: 'msgKO', written: c_('Incorrect'), same: ['wrong'] },
+    { key: 'msgReset', written: c_('Reset'), same: ['retry'] },
+    { key: 'msgShowAnswers', written: c_('Show answers'), same: ['showAnswers'] },
+    { key: 'msgSuggestion', written: c_('Suggestion'), same: ['hint'] },
+    { key: 'msgPrevious', written: c_('Previous'), same: ['previous'] },
+    { key: 'msgNext', written: c_('Next'), same: ['next'] },
+    { key: 'msgPlayStart', written: c_('Click here to start'), same: ['start'] },
+    { key: 'msgTime', written: c_('Time per question'), same: ['timeLeft'] },
+    { key: 'msgYouScore', written: c_('You scores is'), same: ['score', 'msgYouScore'] },
+    { key: 'msgTestResultPass', written: c_('Congratulations! You passed the test'), same: ['passed'] },
+    { key: 'msgTestResultNotPass', written: c_('Sorry. You failed the test'), same: ['notPassed'] },
+    // No place for them in the Form builder.
+    { key: 'msgSingleSelectionHelp', written: c_('Multiple choice with only one correct answer'), same: [] },
+    { key: 'msgMultipleSelectionHelp', written: c_('Multiple choice with multiple corrects answers'), same: [] },
+];
+
+/** The texts the author changed, or null if any of them has no place here. The Form stores all of them. */
+function readTexts(raw: unknown): Partial<Record<TextKey, string>> | null {
+    const stored = isRecord(raw) ? raw : {};
+    const texts: Partial<Record<TextKey, string>> = {};
+    for (const { key, written, same } of formTexts()) {
+        const text = asString(stored[key]).trim();
+        if (!text || text === written) continue;
+        if (!same.length) return null;
+        for (const name of same) texts[name] = text;
+    }
+    return texts;
+}
 
 /** An option of the Form: whether it is right, its text and, only from 2.9, its feedback as HTML. */
 const readOption = (raw: unknown, position: number) => {
@@ -50,16 +108,16 @@ function readQuestion(raw: Record<string, unknown>) {
     };
 }
 
-/** Data of the Form as data of the Form builder, or null if it has something the Form builder cannot do yet. */
+/**
+ * Data of the Form as data of the Form builder, or null if anything would be lost: something the Form builder cannot
+ * do, something that is not recognized or a question that is not complete.
+ */
 export function fromForm(raw: Record<string, unknown>) {
-    const questions = asArray(raw.questionsData).filter(isRecord);
-    const fits =
-        questions.length > 0 &&
-        questions.every(question => question.activityType === 'selection') &&
-        !asString(raw.eXeIdeviceTextAfter).trim();
-    if (!fits) return null;
+    const questions = asArray(raw.questionsData);
+    const texts = readTexts(raw.msgs);
+    if (!questions.every(isKnownQuestion) || !texts || asString(raw.eXeIdeviceTextAfter).trim()) return null;
     const scorm = isRecord(raw.exportScorm) ? raw.exportScorm : {};
-    return formBuilderForStorage({
+    const data = formBuilderForStorage({
         // The grading keys are the same in both.
         ...raw,
         isScorm: raw.isScorm ?? (scorm.saveScore ? 1 : 0),
@@ -67,18 +125,22 @@ export function fromForm(raw: Record<string, unknown>) {
         version: 1,
         instructions: richTextFrom(asString(raw.eXeFormInstructions)),
         questions: questions.map(readQuestion),
+        texts,
         // The Form corrects everything at once and lets the learner start again.
         behaviour: {
             feedback: 'end',
             retry: true,
             // On unless the author turned it off, as in the Form.
             showAnswers: raw.addBtnAnswers !== false,
+            // The Form always says it.
+            passMessage: true,
             shuffleQuestions: raw.questionsRandom === true,
             percentageQuestions: raw.percentageQuestions,
             oneByOne: raw.showSlider === true,
             timeLimit: raw.time,
         },
     });
+    return validateFormBuilder(data).length ? null : data;
 }
 
 /**

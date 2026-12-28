@@ -272,6 +272,7 @@ test.describe('form-builder iDevice', () => {
         await node.locator('input[type="radio"]').first().check();
         await node.getByRole('tab', { name: 'Settings' }).click();
         await node.getByLabel('Time limit (minutes)').fill('5');
+        await node.getByLabel('Tell learners at the end if they reach the minimum score').check();
         await saveIdevice(page, id);
 
         expect(await waitForPreviewContent(page)).toBe(true);
@@ -287,6 +288,7 @@ test.describe('form-builder iDevice', () => {
         await page.clock.fastForward('05:00');
         await expect(preview.locator('.exe-activity-time')).toHaveText('Time is up.');
         await expect(preview.locator('.exe-activity-score')).toContainText('1 / 1');
+        await expect(preview.locator('.exe-activity-verdict')).toHaveText('Congratulations! You passed the test');
     });
 
     test('lets the author change the texts of learners in the Texts tab, laid out in columns', async ({

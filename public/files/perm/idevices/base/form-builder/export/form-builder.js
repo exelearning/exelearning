@@ -25,13 +25,25 @@
       return position >= 0 && position < values.length ? String(values[position]) : match;
     });
   }
-  var formatCount = (template, count, total) => /%(\d|s)/.test(template) ? format(template, count, total) : format(`${template}: %1 / %2`, count, total);
+  function countParts(template, count, total) {
+    const text = /%(\d|s)/.test(template) ? template : `${template.replace(/\s*:?\s*$/, "")}: %1 / %2`;
+    const start = text.search(/%(\d|s)/);
+    const end = start + text.slice(start).replace(/^(.*%(?:\d|s)).*$/s, "$1").length;
+    return [text.slice(0, start), format(text.slice(start, end), count, total), text.slice(end)];
+  }
+  var formatCount = (template, count, total) => countParts(template, count, total).join("");
 
   // src/shared/idevice/runtime/html.ts
   var ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
   var escapeHtml = (text) => text.replace(/[&<>"']/g, (char) => ENTITIES[char]);
   var paragraphs = (text) => text.split(/\n\s*\n/).map((part) => part.trim()).filter((part) => part !== "").map((part) => `<p>${escapeHtml(part).replace(/\n/g, "<br />")}</p>`).join("");
   var richHtml = (text) => typeof text === "string" ? paragraphs(text) : text.value;
+  var figure = (name, label, value = "", rest = "") => Object.entries({ label, value, rest }).map(([part, text]) => {
+    const span = document.createElement("span");
+    span.className = `exe-activity-${name}-${part}`;
+    span.textContent = text;
+    return span;
+  });
 
   // src/shared/idevice/questions/pager.ts
   function renderPager(texts) {
@@ -383,6 +395,11 @@ ${actions}
 
   // src/shared/idevice/runtime/grading.ts
   var pageOf = (options) => options.page ?? window;
+  function isPassed(right, total, data, page = window) {
+    const own = data.passScoreMode === "custom" ? data.passScoreCustom : DEFAULT_PASS_SCORE;
+    const mark = page.$exe?.passScore?.resolve(data) ?? own;
+    return right * 10 >= mark * total;
+  }
   function loadScript(document2, src) {
     return new Promise((done, fail) => {
       const script = document2.createElement("script");
@@ -426,7 +443,7 @@ ${actions}
       const { game, shared } = this;
       if (!isGraded(game))
         return;
-      const status = `<div class="exe-activity-status"><span id="${escapeHtml(game.main)}" hidden="hidden"></span></div>`;
+      const status = `<div class="exe-activity-status exe-activity-note is-muted"><span id="${escapeHtml(game.main)}" hidden="hidden"></span></div>`;
       const instructions = root.querySelector(":scope > .exe-activity-instructions");
       if (instructions)
         instructions.insertAdjacentHTML("afterend", status);
@@ -435,7 +452,7 @@ ${actions}
       shared.report.showPassScoreNotice(game);
       if (game.isScorm !== 0) {
         const button = game.isScorm === 2 ? `<button type="button" class="exe-activity-button is-secondary Games-SendScore">${escapeHtml(game.textButtonScorm)}</button>` : "";
-        root.insertAdjacentHTML("beforeend", `<div class="exe-activity-save">${button}<span class="Games-RepeatActivity" role="status"></span></div>`);
+        root.insertAdjacentHTML("beforeend", `<div class="exe-activity-save">${button}<span class="Games-RepeatActivity exe-activity-note is-muted" role="status"></span></div>`);
         root.querySelector(".Games-SendScore")?.addEventListener("click", () => shared.scorm.sendScoreNew(false, game));
       }
       if (game.evaluation)
@@ -554,14 +571,8 @@ ${actions}
       this.left = seconds;
       this.show(...timeParts(this.options.texts.timeLeft, seconds, this.total));
     }
-    show(label, time = "", rest = "") {
-      const part = (name, text) => {
-        const span = document.createElement("span");
-        span.className = `exe-activity-time-${name}`;
-        span.textContent = text;
-        return span;
-      };
-      this.element.querySelector(".exe-activity-time").replaceChildren(part("label", label), part("value", time), part("rest", rest));
+    show(label, time, rest) {
+      this.element.querySelector(".exe-activity-time").replaceChildren(...figure("time", label, time, rest));
     }
     say(text) {
       this.element.querySelector('[role="status"]').textContent = text;
@@ -710,7 +721,9 @@ ${actions}
     "timeLeft",
     "timeUsed",
     "timeOver",
-    "score"
+    "score",
+    "passed",
+    "notPassed"
   ];
   var TEXT_KEYS = [...ACTIVITY_TEXT_KEYS, ...GRADING_TEXT_KEYS];
   var MAX_MINUTES = 180;
@@ -729,6 +742,7 @@ ${actions}
         feedback: "each",
         retry: true,
         showAnswers: true,
+        passMessage: false,
         shuffleQuestions: false,
         percentageQuestions: 100,
         shuffleOptions: false,
@@ -750,6 +764,7 @@ ${actions}
           feedback: asOneOf(behaviour.feedback, ["each", "end"]),
           retry: asBoolean(behaviour.retry, true),
           showAnswers: asBoolean(behaviour.showAnswers),
+          passMessage: asBoolean(behaviour.passMessage),
           shuffleQuestions: asBoolean(behaviour.shuffleQuestions),
           percentageQuestions: asPercentage(behaviour.percentageQuestions),
           shuffleOptions: asBoolean(behaviour.shuffleOptions),
@@ -836,7 +851,15 @@ ${limited && data.behaviour.retry ? button(RESTART, "retry") : ""}
     const showScore = () => {
       const right = [...results.values()].filter((result) => result === "right").length;
       const finished = results.size === questions.length;
-      score.textContent = finished ? formatCount(textOf(data, "score"), right, questions.length) : "";
+      const parts = countParts(textOf(data, "score"), right, questions.length);
+      score.replaceChildren(...finished ? figure("score", ...parts) : []);
+      if (finished && data.behaviour.passMessage) {
+        const passed = isPassed(right, questions.length, data, page);
+        const message = document.createElement("span");
+        message.className = `exe-activity-verdict exe-activity-note ${passed ? "is-success" : "is-danger"}`;
+        message.textContent = textOf(data, passed ? "passed" : "notPassed");
+        score.append(" ", message);
+      }
       grading?.update(right, finished);
       if (!timer || !finished)
         return;

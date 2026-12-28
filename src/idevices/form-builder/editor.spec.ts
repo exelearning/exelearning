@@ -346,7 +346,7 @@ describe('form-builder edition', () => {
             ['Presentation', 'true'],
             ['Answers', 'true'],
         ]);
-        expect(document.querySelectorAll('.exe-kit-group-body:not([hidden]) input[type="checkbox"]')).toHaveLength(5);
+        expect(document.querySelectorAll('.exe-kit-group-body:not([hidden]) input[type="checkbox"]')).toHaveLength(6);
         const share = query<HTMLInputElement>('[data-kit-path="behaviour.percentageQuestions"]');
         const { length } = stored().questions;
         type(share, '1');

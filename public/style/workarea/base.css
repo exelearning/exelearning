@@ -987,6 +987,10 @@ html:not(.mode-teacher) .js .teacher-only {
     --exe-activity-line-strong: color-mix(in srgb, currentColor 55%, transparent);
     --exe-activity-hover: color-mix(in srgb, currentColor 5%, transparent);
     --exe-activity-focus: var(--exe-fx-focus-color, currentColor);
+    /* Notices with no box: mixed with the text colour, so they are read on a light or a dark background. */
+    --exe-activity-success: color-mix(in srgb, #198754 70%, currentColor);
+    --exe-activity-danger: color-mix(in srgb, #dc3545 70%, currentColor);
+    --exe-activity-muted: color-mix(in srgb, currentColor 75%, transparent);
 }
 .exe-activity [hidden] {
     display: none;
@@ -1176,8 +1180,8 @@ html:not(.mode-teacher) .js .teacher-only {
 .exe-activity-time {
     font-variant-numeric: tabular-nums;
 }
-/* The figure stands out. Its label is .exe-activity-time-label and what follows, .exe-activity-time-rest. */
-.exe-activity-time-value {
+/* The figure stands out in the time and in the score. The words around it are in -label and -rest. */
+:is(.exe-activity-time-value, .exe-activity-score-value) {
     font-weight: 600;
 }
 .exe-activity-start[hidden] + .exe-activity-time {
@@ -1263,7 +1267,6 @@ html:not(.mode-teacher) .js .teacher-only {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    font-size: 0.9em;
 }
 .exe-activity .exe-activity-status > :is(.Games-ReportIconDiv, .exe-pass-score-notice) {
     width: auto !important;
@@ -1287,7 +1290,6 @@ html:not(.mode-teacher) .js .teacher-only {
     margin-top: 1.25em;
     padding-top: 1em;
     border-top: 1px solid var(--exe-activity-line);
-    font-size: 0.9em;
 }
 .exe-activity .exe-activity-save .exe-activity-button {
     margin: 0;
@@ -1316,6 +1318,20 @@ html:not(.mode-teacher) .js .teacher-only {
 .exe-activity .exe-activity-score {
     order: 1;
     margin: 0;
-    font-weight: 600;
+}
+/* Notice in the line of a text, with no box (for one with a box, .exe-activity-alert). The words must say it too. */
+.exe-activity-note.is-success {
+    color: var(--exe-activity-success);
+}
+.exe-activity-note.is-danger {
+    color: var(--exe-activity-danger);
+}
+/* What is good to know, but not the activity itself. */
+.exe-activity-note.is-muted {
+    color: var(--exe-activity-muted);
+}
+/* Whether the minimum score is reached. */
+.exe-activity-verdict {
+    margin-inline-start: 0.5em;
 }
 /* End of the iDevice kit */

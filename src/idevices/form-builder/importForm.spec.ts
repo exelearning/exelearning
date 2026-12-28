@@ -59,6 +59,7 @@ describe('import of a Form as a Form builder', () => {
                 feedback: 'end',
                 retry: true,
                 showAnswers: true,
+                passMessage: true,
                 shuffleQuestions: true,
                 shuffleOptions: false,
             },
@@ -69,6 +70,7 @@ describe('import of a Form as a Form builder', () => {
             weighted: 40,
             passScoreMode: 'custom',
             passScoreCustom: 7,
+            texts: { check: 'Comprobar', right: '' },
         });
         expect(data.questions).toEqual([
             {
@@ -160,6 +162,70 @@ describe('import of a Form as a Form builder', () => {
     it('keeps the time limit', () => {
         expect(fromForm({ ...form(), time: '5' })?.behaviour.timeLimit).toBe(5);
         expect(fromForm(form())?.behaviour.timeLimit).toBe(0);
+    });
+
+    it('keeps the texts that the author changed, and only those', () => {
+        const msgs = {
+            msgCheck: 'Go',
+            msgOk: 'Correct',
+            msgYouScore: 'You have',
+            msgTypeGame: 'Form',
+            msgWeight: 'Value',
+            msgPassScore: 'Minimum score needed to pass this activity: %s',
+            msgTestResultPass: 'Well done, sailor',
+            msgTestResultNotPass: 'Sorry. You failed the test',
+        };
+        const { texts } = fromForm({ ...form(), msgs })!;
+        expect(Object.entries(texts).filter(([, text]) => text)).toEqual([
+            ['check', 'Go'],
+            ['score', 'You have'],
+            ['passed', 'Well done, sailor'],
+            ['msgYouScore', 'You have'],
+            ['msgWeight', 'Value'],
+        ]);
+    });
+
+    it('is not converted if a text of the author has no place in the Form builder', () => {
+        expect(fromForm({ ...form(), msgs: { msgSingleSelectionHelp: 'Only one, sailor' } })).toBeNull();
+    });
+
+    const right = [true, 'Rome'];
+    const wrong = [false, 'Venice'];
+
+    it('is not converted if anything in its questions is not recognized', () => {
+        const withQuestion = (change: Record<string, unknown>) =>
+            fromForm({ ...form(), questionsData: [single(), { ...single(), ...change }] });
+        expect(withQuestion({})).not.toBeNull();
+        const strange = [
+            { activityType: 'other' },
+            { selectionType: undefined },
+            { baseText: undefined },
+            { answers: 'Rome' },
+            { answers: [right] },
+            { answers: [right, null] },
+            { answers: [right, 'Venice'] },
+            { answers: [right, ['false', 'Venice']] },
+            { answers: [right, [false, 3]] },
+            { answers: [right, [false, 'Venice', {}]] },
+            // Only one can be right here, and none is not an activity.
+            { answers: [right, [true, 'Venice']] },
+            { answers: [wrong, wrong] },
+            { feedbackRight: ['Yes'] },
+            { suggestion: 5 },
+        ];
+        for (const change of strange) expect([change, withQuestion(change)]).toEqual([change, null]);
+        for (const entry of [null, 'text', 7, []]) {
+            expect(fromForm({ ...form(), questionsData: [single(), entry] })).toBeNull();
+        }
+        expect(fromForm({ ...form(), questionsData: { 0: single() } })).toBeNull();
+    });
+
+    it('is not converted if a question is not complete, as the author could not save it', () => {
+        const withQuestion = (change: Record<string, unknown>) =>
+            fromForm({ ...form(), questionsData: [{ ...single(), ...change }] });
+        expect(withQuestion({ baseText: '<p> </p>' })).toBeNull();
+        expect(withQuestion({ answers: [right, [false, ' ']] })).toBeNull();
+        expect(withQuestion({ selectionType: 'multiple', answers: [wrong, wrong] })).toBeNull();
     });
 
     it('keeps one question at a time', () => {

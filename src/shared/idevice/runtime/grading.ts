@@ -4,7 +4,7 @@
  *
  * Score on a scale of 0 to 10 (`scorerp`), as the rest of the iDevices compute it.
  */
-import { type GradingData, type GradingTexts, isGraded, parseGrading } from '../grading';
+import { DEFAULT_PASS_SCORE, type GradingData, type GradingTexts, isGraded, parseGrading } from '../grading';
 import { escapeHtml } from './html';
 
 /** The options object the shared code reads and completes. */
@@ -53,6 +53,8 @@ export interface Gamification {
 export interface GradingPage {
     $exeDevices?: { iDevice?: { gamification?: Gamification } };
     eXe?: { app?: { isInExe?(): boolean; getIdeviceInstalledExportPath?(name: string): string } };
+    /** Minimum score in force: the one of the activity or the one of the project. */
+    $exe?: { passScore?: { resolve(data: GradingData): number } };
     scorm?: ScormApi;
     document: Document;
 }
@@ -71,6 +73,18 @@ export interface GradingOptions {
 }
 
 const pageOf = (options: GradingOptions): GradingPage => options.page ?? (window as unknown as GradingPage);
+
+/** Whether that many right answers reach the minimum score. */
+export function isPassed(
+    right: number,
+    total: number,
+    data: GradingData,
+    page: Pick<GradingPage, '$exe'> = window as unknown as GradingPage,
+): boolean {
+    const own = data.passScoreMode === 'custom' ? data.passScoreCustom : DEFAULT_PASS_SCORE;
+    const mark = page.$exe?.passScore?.resolve(data) ?? own;
+    return right * 10 >= mark * total;
+}
 
 /** Load a script of the package, once. */
 function loadScript(document: Document, src: string): Promise<void> {
@@ -125,7 +139,7 @@ export class ActivityGrading {
         const { game, shared } = this;
         if (!isGraded(game)) return;
         // The shared code puts its notices around `main`: here both end together, below the instructions.
-        const status = `<div class="exe-activity-status"><span id="${escapeHtml(game.main)}" hidden="hidden"></span></div>`;
+        const status = `<div class="exe-activity-status exe-activity-note is-muted"><span id="${escapeHtml(game.main)}" hidden="hidden"></span></div>`;
         const instructions = root.querySelector(':scope > .exe-activity-instructions');
         if (instructions) instructions.insertAdjacentHTML('afterend', status);
         else root.insertAdjacentHTML('afterbegin', status);
@@ -138,7 +152,7 @@ export class ActivityGrading {
                     : '';
             root.insertAdjacentHTML(
                 'beforeend',
-                `<div class="exe-activity-save">${button}<span class="Games-RepeatActivity" role="status"></span></div>`,
+                `<div class="exe-activity-save">${button}<span class="Games-RepeatActivity exe-activity-note is-muted" role="status"></span></div>`,
             );
             root.querySelector('.Games-SendScore')?.addEventListener('click', () =>
                 shared.scorm.sendScoreNew(false, game),

@@ -15,3 +15,12 @@ export const paragraphs = (text: string): string =>
 
 /** Text of the author as markup: plain text escaped and in paragraphs, HTML as it is. */
 export const richHtml = (text: RichText): string => (typeof text === 'string' ? paragraphs(text) : text.value);
+
+/** A text with a figure, each part in its element, so that a style can choose which one stands out. */
+export const figure = (name: 'time' | 'score', label: string, value = '', rest = ''): HTMLElement[] =>
+    Object.entries({ label, value, rest }).map(([part, text]) => {
+        const span = document.createElement('span');
+        span.className = `exe-activity-${name}-${part}`;
+        span.textContent = text;
+        return span;
+    });

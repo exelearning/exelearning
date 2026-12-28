@@ -55,6 +55,8 @@ const activityTexts = (): TextDefinition<TextKey>[] => [
         default: c_('Score: %1 / %2'),
         help: _('%1 is replaced by the right answers and %2 by the number of questions.'),
     },
+    { key: 'passed', label: _('Minimum score reached'), default: c_('Congratulations! You passed the test') },
+    { key: 'notPassed', label: _('Minimum score not reached'), default: c_('Sorry. You failed the test') },
 ];
 
 /** The type of activity in the progress report. */
@@ -83,11 +85,15 @@ const instructions = (): FormBuilderSection => ({
     ],
 });
 
+/** What the author has to complete in the questions before saving. */
+export const validateFormBuilder = (data: FormBuilderData) =>
+    validateQuestions(data.questions, 'questions', QUESTION_EDITORS);
+
 const questions = (): FormBuilderSection => ({
     id: 'questions',
     title: _('Questions'),
     render: form => questionList(form, form.data.questions, 'questions', QUESTION_EDITORS),
-    validate: data => validateQuestions(data.questions, 'questions', QUESTION_EDITORS),
+    validate: validateFormBuilder,
 });
 
 /**
@@ -171,6 +177,12 @@ const settings = (): FormBuilderSection => ({
                     key: 'showAnswers',
                     path: 'behaviour.showAnswers',
                     label: _('Let learners see the right answers after a wrong one'),
+                }),
+                checkboxField(form, {
+                    target,
+                    key: 'passMessage',
+                    path: 'behaviour.passMessage',
+                    label: _('Tell learners at the end if they reach the minimum score'),
                 }),
             ),
         ];

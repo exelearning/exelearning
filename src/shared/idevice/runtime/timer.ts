@@ -2,7 +2,7 @@
  * Time limit of an activity: a button to start and the time left. What happens at the end is up to the activity.
  */
 import { format } from '../format';
-import { escapeHtml } from './html';
+import { escapeHtml, figure } from './html';
 
 export interface TimerTexts {
     start: string;
@@ -106,17 +106,8 @@ export class ActivityTimer {
         this.show(...timeParts(this.options.texts.timeLeft, seconds, this.total));
     }
 
-    /** Each part in its element, so that a style can choose which one stands out. */
-    private show(label: string, time = '', rest = ''): void {
-        const part = (name: string, text: string) => {
-            const span = document.createElement('span');
-            span.className = `exe-activity-time-${name}`;
-            span.textContent = text;
-            return span;
-        };
-        this.element
-            .querySelector('.exe-activity-time')!
-            .replaceChildren(part('label', label), part('value', time), part('rest', rest));
+    private show(label: string, time?: string, rest?: string): void {
+        this.element.querySelector('.exe-activity-time')!.replaceChildren(...figure('time', label, time, rest));
     }
 
     private say(text: string): void {

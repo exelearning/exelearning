@@ -13,8 +13,15 @@ export function format(template: string, ...values: (string | number)[]): string
 }
 
 /**
- * How many out of how many, in a text the author may have changed. Without placeholders, it is followed by the
- * numbers; a literal `%`, as in "100%", is not a placeholder.
+ * How many out of how many, in a text the author may have changed: what goes before the figures, the figures and what
+ * goes after. Without placeholders, the text is followed by the figures; a literal `%`, as in "100%", is not one.
  */
+export function countParts(template: string, count: number, total: number): [string, string, string] {
+    const text = /%(\d|s)/.test(template) ? template : `${template.replace(/\s*:?\s*$/, '')}: %1 / %2`;
+    const start = text.search(/%(\d|s)/);
+    const end = start + text.slice(start).replace(/^(.*%(?:\d|s)).*$/s, '$1').length;
+    return [text.slice(0, start), format(text.slice(start, end), count, total), text.slice(end)];
+}
+
 export const formatCount = (template: string, count: number, total: number): string =>
-    /%(\d|s)/.test(template) ? format(template, count, total) : format(`${template}: %1 / %2`, count, total);
+    countParts(template, count, total).join('');

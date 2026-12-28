@@ -28,6 +28,8 @@ export const ACTIVITY_TEXT_KEYS = [
     'timeUsed',
     'timeOver',
     'score',
+    'passed',
+    'notPassed',
 ] as const;
 /** Every text the learner reads: those of the activity and those of the shared grading code. */
 export const TEXT_KEYS = [...ACTIVITY_TEXT_KEYS, ...GRADING_TEXT_KEYS] as const;
@@ -45,6 +47,8 @@ export interface FormBuilderData extends GradingData, TextData<TextKey> {
         retry: boolean;
         /** Offer the right answers once the learner has failed. */
         showAnswers: boolean;
+        /** Say at the end whether the minimum score has been reached. */
+        passMessage: boolean;
         shuffleQuestions: boolean;
         /** Share of the questions each learner gets, from 1 to 100: at random if they are shuffled, or the first ones. */
         percentageQuestions: number;
@@ -77,6 +81,7 @@ export const formBuilderData: DataContract<FormBuilderData> = {
             feedback: 'each',
             retry: true,
             showAnswers: true,
+            passMessage: false,
             shuffleQuestions: false,
             percentageQuestions: 100,
             shuffleOptions: false,
@@ -101,6 +106,7 @@ export const formBuilderData: DataContract<FormBuilderData> = {
                 retry: asBoolean(behaviour.retry, true),
                 // Off in activities saved before it existed: they stay as they were, and do not have its texts.
                 showAnswers: asBoolean(behaviour.showAnswers),
+                passMessage: asBoolean(behaviour.passMessage),
                 shuffleQuestions: asBoolean(behaviour.shuffleQuestions),
                 percentageQuestions: asPercentage(behaviour.percentageQuestions),
                 shuffleOptions: asBoolean(behaviour.shuffleOptions),

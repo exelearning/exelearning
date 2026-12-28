@@ -10,6 +10,7 @@ describe('form-builder data', () => {
             feedback: 'each',
             retry: true,
             showAnswers: true,
+            passMessage: false,
             shuffleQuestions: false,
             percentageQuestions: 100,
             shuffleOptions: false,

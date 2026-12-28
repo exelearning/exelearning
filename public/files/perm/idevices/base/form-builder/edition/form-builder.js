@@ -1550,7 +1550,9 @@
     "timeLeft",
     "timeUsed",
     "timeOver",
-    "score"
+    "score",
+    "passed",
+    "notPassed"
   ];
   var TEXT_KEYS = [...ACTIVITY_TEXT_KEYS, ...GRADING_TEXT_KEYS];
   var MAX_MINUTES = 180;
@@ -1569,6 +1571,7 @@
         feedback: "each",
         retry: true,
         showAnswers: true,
+        passMessage: false,
         shuffleQuestions: false,
         percentageQuestions: 100,
         shuffleOptions: false,
@@ -1590,6 +1593,7 @@
           feedback: asOneOf(behaviour.feedback, ["each", "end"]),
           retry: asBoolean(behaviour.retry, true),
           showAnswers: asBoolean(behaviour.showAnswers),
+          passMessage: asBoolean(behaviour.passMessage),
           shuffleQuestions: asBoolean(behaviour.shuffleQuestions),
           percentageQuestions: asPercentage(behaviour.percentageQuestions),
           shuffleOptions: asBoolean(behaviour.shuffleOptions),
@@ -1641,7 +1645,9 @@
       label: _("Result at the end"),
       default: c_("Score: %1 / %2"),
       help: _("%1 is replaced by the right answers and %2 by the number of questions.")
-    }
+    },
+    { key: "passed", label: _("Minimum score reached"), default: c_("Congratulations! You passed the test") },
+    { key: "notPassed", label: _("Minimum score not reached"), default: c_("Sorry. You failed the test") }
   ];
   var activityName = () => c_("Form builder");
   var gradingTexts = () => ({
@@ -1664,11 +1670,12 @@
       })
     ]
   });
+  var validateFormBuilder = (data) => validateQuestions(data.questions, "questions", QUESTION_EDITORS);
   var questions = () => ({
     id: "questions",
     title: _("Questions"),
     render: (form) => questionList(form, form.data.questions, "questions", QUESTION_EDITORS),
-    validate: (data) => validateQuestions(data.questions, "questions", QUESTION_EDITORS)
+    validate: validateFormBuilder
   });
   var settings = () => ({
     id: "settings",
@@ -1732,6 +1739,11 @@
           key: "showAnswers",
           path: "behaviour.showAnswers",
           label: _("Let learners see the right answers after a wrong one")
+        }), checkboxField(form, {
+          target,
+          key: "passMessage",
+          path: "behaviour.passMessage",
+          label: _("Tell learners at the end if they reach the minimum score")
         }))
       ];
     }
