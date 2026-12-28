@@ -433,6 +433,27 @@ describe('MenuStructureBehaviour', () => {
             expect(renameSpy).not.toHaveBeenCalled();
         });
 
+        it.each([true, false])('handles a tree redraw between the click and the rename (page still exists: %s)', async (exists) => {
+            const node = document.querySelector('.nav-element[nav-id="node-1"]');
+            behaviour.nodeSelected = node;
+            vi.spyOn(behaviour, 'selectNode').mockResolvedValue(node);
+            const renameSpy = vi.spyOn(behaviour, 'startInlinePageRename').mockImplementation(() => {});
+
+            behaviour.addEventNavElementOnclick();
+            node.querySelector('.nav-element-text').click();
+            const redrawn = node.cloneNode(true);
+            if (exists) node.replaceWith(redrawn);
+            else node.remove();
+            await Promise.resolve();
+
+            if (exists) {
+                expect(renameSpy).toHaveBeenCalledTimes(1);
+                expect(renameSpy.mock.calls[0][0]).toBe(redrawn);
+            } else {
+                expect(renameSpy).not.toHaveBeenCalled();
+            }
+        });
+
         it('does NOT select node when clicking a dropdown item (propagation stopped)', async () => {
             const selectSpy = vi.spyOn(behaviour, 'selectNode');
 
