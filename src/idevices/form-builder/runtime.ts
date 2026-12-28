@@ -16,6 +16,7 @@ import { type FormBuilderData, formBuilderData, textFor } from './data';
 
 const CHECK = 'exe-activity-check';
 const RETRY = 'exe-activity-retry';
+const ANSWERS = 'exe-activity-answers';
 
 const QUESTION_RUNTIMES: readonly QuestionRuntime[] = [singleChoiceRuntime, multipleChoiceRuntime];
 
@@ -24,6 +25,7 @@ const questionTexts = (data: FormBuilderData): QuestionTexts => ({
     wrong: textFor(data, 'wrong'),
     hint: textFor(data, 'hint'),
     choose: textFor(data, 'choose'),
+    solution: textFor(data, 'solution'),
 });
 
 /**
@@ -35,16 +37,17 @@ const scoreText = (template: string, right: number, total: number): string =>
 
 function render(data: FormBuilderData): string {
     // The buttons only work with JavaScript, so they stay hidden until the activity starts. Checking is the main action.
-    const button = (className: string, key: 'check' | 'retry') =>
+    const button = (className: string, key: 'check' | 'retry' | 'showAnswers') =>
         `<button type="button" class="exe-activity-button ${key === 'check' ? 'is-primary' : 'is-secondary'} ${className}" hidden>${escapeHtml(textFor(data, key))}</button>`;
     const each = data.behaviour.feedback === 'each';
-    const actions = `${each ? button(CHECK, 'check') : ''}${data.behaviour.retry ? button(RETRY, 'retry') : ''}`;
+    const answers = data.behaviour.showAnswers ? button(ANSWERS, 'showAnswers') : '';
+    const actions = `${each ? button(CHECK, 'check') : ''}${data.behaviour.retry ? button(RETRY, 'retry') : ''}${each ? answers : ''}`;
     const instructions = richHtml(data.instructions);
     return `${instructions ? `<div class="exe-activity-text exe-activity-instructions">${instructions}</div>` : ''}
 <div class="exe-activity-questions">
 ${renderQuestions(QUESTION_RUNTIMES, data.questions, questionTexts(data), actions)}
 </div>
-${each ? '' : button(CHECK, 'check')}
+${each ? '' : button(CHECK, 'check') + answers}
 <p class="exe-activity-score" role="status" tabindex="-1"></p>`;
 }
 
@@ -67,6 +70,8 @@ function mount(
     const list = root.querySelector('.exe-activity-questions')!;
     const score = root.querySelector<HTMLElement>('.exe-activity-score')!;
     const results = new Map<ActiveQuestion, 'right' | 'wrong'>();
+    /** Questions whose right answer is in view. */
+    const solved = new Set<ActiveQuestion>();
     const questions = mountQuestions(QUESTION_RUNTIMES, list, data.questions, questionTexts(data), instanceId, signal);
 
     const grading = ActivityGrading.create({
@@ -86,6 +91,28 @@ function mount(
         score.textContent = finished ? scoreText(textFor(data, 'score'), right, questions.length) : '';
         grading?.update(right, finished);
     };
+    const answersAll = root.querySelector<HTMLButtonElement>(`:scope > .${ANSWERS}`);
+    /** Questions the learner has failed and whose right answer is not in view yet. */
+    const unsolved = () => questions.filter(question => results.get(question) === 'wrong' && !solved.has(question));
+    const offerAnswers = () => {
+        const pending = unsolved();
+        for (const question of questions) {
+            const answersOne = question.element.querySelector<HTMLButtonElement>(`.${ANSWERS}`);
+            if (answersOne) answersOne.hidden = !pending.includes(question);
+        }
+        if (answersAll) answersAll.hidden = !pending.length || results.size < questions.length;
+    };
+    const showAnswers = (failed: ActiveQuestion[]) => {
+        for (const question of failed) {
+            question.showSolution();
+            solved.add(question);
+        }
+        offerAnswers();
+        // The button just pressed is gone.
+        failed[0]?.focusSolution();
+    };
+    answersAll?.addEventListener('click', () => showAnswers(unsolved()));
+
     const checkAll = root.querySelector<HTMLButtonElement>(`:scope > .${CHECK}`);
 
     const check = (question: ActiveQuestion, final = false) => {
@@ -96,6 +123,7 @@ function mount(
         const retry = question.element.querySelector<HTMLButtonElement>(`.${RETRY}`);
         if (checkOne) checkOne.hidden = true;
         if (retry) retry.hidden = result === 'right';
+        offerAnswers();
         return true;
     };
 
@@ -113,9 +141,12 @@ function mount(
                 else question.focusResult();
             });
         }
+        question.element.querySelector(`.${ANSWERS}`)?.addEventListener('click', () => showAnswers([question]));
         retry?.addEventListener('click', () => {
             question.reset();
             results.delete(question);
+            solved.delete(question);
+            offerAnswers();
             retry.hidden = true;
             if (checkOne) checkOne.hidden = false;
             if (checkAll) checkAll.hidden = false;

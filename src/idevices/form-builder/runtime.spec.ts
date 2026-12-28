@@ -12,6 +12,8 @@ const texts = {
     retry: 'Try again',
     hint: 'Hint',
     choose: 'Select an answer.',
+    showAnswers: 'Show answers',
+    solution: 'Correct answer',
     score: 'Score',
 };
 
@@ -32,7 +34,7 @@ const sample = (behaviour: Partial<FormBuilderData['behaviour']> = {}, ideviceId
     ideviceId,
     instructions: 'First\n\nSecond\nline',
     questions: [question('q1'), question('q2')],
-    behaviour,
+    behaviour: { showAnswers: true, ...behaviour },
     defaultTexts: texts,
 });
 
@@ -202,6 +204,63 @@ describe('form-builder runtime', () => {
         expect(host.querySelectorAll('.effect')).toHaveLength(1);
     });
 
+    it('offers the right answer of each question once it is failed', () => {
+        const host = show(sample());
+        const first = card(host, 0);
+        const answers = query<HTMLButtonElement>('.exe-activity-answers', first.element);
+        expect(answers.hidden).toBe(true);
+        first.answer('b');
+        first.check().click();
+        expect(answers.hidden).toBe(false);
+        answers.click();
+        expect(answers.hidden).toBe(true);
+        expect(query('.exe-activity-option:has(.exe-activity-solution)', first.element).textContent).toContain('Yes');
+        expect(document.activeElement?.textContent).toContain('Correct answer');
+        expect(card(host, 1).element.querySelector('.exe-activity-solution')).toBeNull();
+
+        first.retry().click();
+        expect(host.querySelector('.exe-activity-solution')).toBeNull();
+        first.answer('a');
+        first.check().click();
+        expect(answers.hidden).toBe(true);
+    });
+
+    it('offers all the right answers with one button when correcting at the end', () => {
+        const host = show(sample({ feedback: 'end' }));
+        expect(host.querySelectorAll('.exe-activity-answers')).toHaveLength(1);
+        const answers = query<HTMLButtonElement>('.exe-activity > .exe-activity-answers', host);
+        const all = query<HTMLButtonElement>('.exe-activity > .exe-activity-check', host);
+        card(host, 0).answer('a');
+        all.click();
+        expect(answers.hidden).toBe(false);
+        answers.click();
+        // The first one is right already: there is nothing to point out.
+        expect(card(host, 0).element.querySelector('.exe-activity-solution')).toBeNull();
+        expect(card(host, 1).element.querySelectorAll('.exe-activity-solution')).toHaveLength(1);
+        expect(score(host)).toBe('Score: 1 / 2');
+
+        card(host, 1).retry().click();
+        expect(answers.hidden).toBe(true);
+        card(host, 1).answer('b');
+        all.click();
+        expect(answers.hidden).toBe(false);
+    });
+
+    it('leaves an activity saved before that button existed as it was, without the names of texts it does not have', () => {
+        const { showAnswers: _button, solution: _solution, ...before } = texts;
+        const data = { ...sample(), behaviour: { feedback: 'each', retry: true }, defaultTexts: before };
+        const html = runtime.renderView(data, null, '{content}') as string;
+        expect(html).not.toContain('exe-activity-answers');
+        expect(html).not.toContain('showAnswers');
+    });
+
+    it('has no button for the answers if the author turned it off', () => {
+        for (const feedback of ['each', 'end'] as const) {
+            const data = sample({ feedback, showAnswers: false });
+            expect(runtime.renderView(data, null, '{content}')).not.toContain('exe-activity-answers');
+        }
+    });
+
     it('adds the numbers to a result without placeholders, also one with a literal %', () => {
         const host = show({ ...sample({ feedback: 'end' }), texts: { score: 'Result (100%)' } });
         card(host, 0).answer('a');
@@ -327,6 +386,7 @@ describe('form-builder data', () => {
         expect(data.behaviour).toEqual({
             feedback: 'each',
             retry: true,
+            showAnswers: false,
             shuffleQuestions: false,
             shuffleOptions: false,
         });

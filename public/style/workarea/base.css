@@ -1017,13 +1017,17 @@ html:not(.mode-teacher) .js .teacher-only {
     line-height: 1.4;
 }
 .exe-activity .exe-activity-options {
-    margin: 0;
+    /* Its own space below, not that of the last option: being a container, it would add to what follows. */
+    margin: 0 0 0.5em;
     padding: 0;
     list-style: none;
 }
 .exe-activity .exe-activity-options li {
     margin: 0 0 0.5em;
     padding: 0;
+}
+.exe-activity .exe-activity-options li:last-child {
+    margin-bottom: 0;
 }
 /* The whole row answers, so its edge shows how far it reaches. */
 .exe-activity .exe-activity-option {
@@ -1060,6 +1064,36 @@ html:not(.mode-teacher) .js .teacher-only {
     /* From resting on the line to the middle of its letters. */
     transform: translateY(calc(9px - 0.35em));
     accent-color: var(--exe-activity-button);
+}
+/* The right option, when the learner asks for the answers: the colours of the "Correct" result. */
+.exe-activity .exe-activity-option:has(.exe-activity-solution) {
+    border-color: var(--bs-success-border-subtle);
+    background: var(--bs-success-bg-subtle);
+    color: var(--bs-success-text-emphasis);
+}
+/* The note is always at the end of the row, in the same place whatever the length of the option. */
+.exe-activity-option:has(.exe-activity-solution) > span {
+    flex: 1;
+    min-width: 0;
+}
+.exe-activity-solution {
+    flex: none;
+    max-width: 40%;
+}
+/* In a narrow column, always below the text and lined up with it. */
+.exe-activity-options {
+    container-type: inline-size;
+}
+@container (max-width: 24em) {
+    .exe-activity .exe-activity-option:has(.exe-activity-solution) {
+        flex-wrap: wrap;
+        row-gap: 0.25em;
+    }
+    .exe-activity-solution {
+        flex: 0 0 100%;
+        max-width: none;
+        padding-inline-start: calc(18px + 0.75em);
+    }
 }
 .exe-activity-hint {
     margin-bottom: 0.5em;

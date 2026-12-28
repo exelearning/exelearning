@@ -70,7 +70,13 @@ export function fromForm(raw: Record<string, unknown>) {
         instructions: richTextFrom(asString(raw.eXeFormInstructions)),
         questions: questions.map(readQuestion),
         // The Form corrects everything at once and lets the learner start again.
-        behaviour: { feedback: 'end', retry: true, shuffleQuestions: raw.questionsRandom === true },
+        behaviour: {
+            feedback: 'end',
+            retry: true,
+            // On unless the author turned it off, as in the Form.
+            showAnswers: raw.addBtnAnswers !== false,
+            shuffleQuestions: raw.questionsRandom === true,
+        },
     });
 }
 

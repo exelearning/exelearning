@@ -80,7 +80,14 @@ test.describe('form-builder iDevice', () => {
         await preview.locator('input[type="radio"]').nth(1).check();
         await preview.locator('.exe-activity-check').click();
         await expect(preview.locator('.exe-activity-result')).toHaveClass(/is-wrong/);
+        await preview.getByRole('button', { name: 'Show answers' }).click();
+        const solution = preview.locator('.exe-activity-option', { hasText: 'Correct answer' });
+        await expect(solution).toHaveCount(1);
+        await expect(solution).toContainText('Rome');
+        await expect(solution).toBeFocused();
+        await expect(preview.locator('input[type="radio"]').nth(1)).toBeChecked();
         await preview.locator('.exe-activity-retry').click();
+        await expect(solution).toHaveCount(0);
         await preview.locator('input[type="radio"]').first().check();
         await preview.locator('.exe-activity-check').click();
         await expect(preview.locator('.exe-activity-result')).toHaveClass(/is-right/);

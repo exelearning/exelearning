@@ -142,6 +142,19 @@ describe('form-builder edition', () => {
         expect(document.body.textContent).toContain('Mark at least one correct answer.');
     });
 
+    it('adds the texts of the answers when the author turns them on in an activity saved without them', () => {
+        const before = { ...stored(), behaviour: { feedback: 'each', retry: true }, defaultTexts: { check: 'Check' } };
+        edition.init(host, before);
+        buttonNamed('Settings').click();
+        const box = query<HTMLInputElement>('[id$="behaviour-showAnswers"]');
+        expect(box.checked).toBe(false);
+        box.click();
+        expect(save()).toMatchObject({
+            behaviour: { showAnswers: true },
+            defaultTexts: { showAnswers: 'Show answers', solution: 'Correct answer' },
+        });
+    });
+
     it('forgets a right option that was deleted', () => {
         const [question] = stored().questions;
         edition.init(host, {
@@ -333,7 +346,7 @@ describe('form-builder edition', () => {
             ['Order', 'true'],
             ['Answers', 'true'],
         ]);
-        expect(document.querySelectorAll('.exe-kit-group-body:not([hidden]) input[type="checkbox"]')).toHaveLength(3);
+        expect(document.querySelectorAll('.exe-kit-group-body:not([hidden]) input[type="checkbox"]')).toHaveLength(4);
     });
 
     it('lets the author change every text the learner reads, in the Texts tab', () => {

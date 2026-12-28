@@ -45,7 +45,8 @@ class ActiveChoice implements ActiveQuestion {
     constructor(
         readonly element: HTMLElement,
         name: string,
-        private readonly isRight: (marked: string[]) => boolean,
+        private readonly rightIds: string[],
+        private readonly solution: string,
     ) {
         this.result = element.querySelector<HTMLElement>('.exe-activity-result')!;
         this.inputs = [...element.querySelectorAll<HTMLInputElement>('.exe-activity-option input')];
@@ -60,7 +61,7 @@ class ActiveChoice implements ActiveQuestion {
             this.show('unanswered');
             return 'unanswered';
         }
-        const right = this.isRight(marked);
+        const right = marked.length === this.rightIds.length && marked.every(id => this.rightIds.includes(id));
         this.show(right ? 'right' : 'wrong');
         for (const input of this.inputs) input.disabled = true;
         return right ? 'right' : 'wrong';
@@ -71,6 +72,7 @@ class ActiveChoice implements ActiveQuestion {
             input.checked = false;
             input.disabled = false;
         }
+        for (const note of this.element.querySelectorAll('.exe-activity-solution')) note.remove();
         this.result.className = 'exe-activity-result';
         this.putBack();
     }
@@ -83,6 +85,29 @@ class ActiveChoice implements ActiveQuestion {
     /** Focus the result, so that the learner goes on from there and a screen reader reads it. */
     focusResult(): void {
         this.result.focus();
+    }
+
+    /** In words, inside the label of the option: a colour alone would not tell it to everyone. */
+    showSolution(): void {
+        for (const input of this.inputs) {
+            const label = input.closest('label')!;
+            if (!this.rightIds.includes(input.value) || label.querySelector('.exe-activity-solution')) continue;
+            const note = document.createElement('strong');
+            note.className = 'exe-activity-solution';
+            note.textContent = this.solution;
+            label.append(note);
+        }
+    }
+
+    focusSolution(): void {
+        const label = this.element.querySelector('.exe-activity-solution')?.closest('label');
+        if (!label) {
+            this.focusResult();
+            return;
+        }
+        // Its control is disabled and cannot take the focus.
+        label.tabIndex = -1;
+        label.focus();
     }
 
     shuffleOptions(shuffle: (elements: Element[]) => Element[]): void {
@@ -106,14 +131,14 @@ class ActiveChoice implements ActiveQuestion {
     }
 }
 
-/** A type of question with options. `isRight` corrects the ids of the options marked, if any. */
+/** A type of question with options. It is right with every option of `rightIds` marked and no other. */
 export const choiceRuntime = <Q extends ChoiceQuestion>(
     type: Q['type'],
     control: Control,
-    isRight: (question: Q, marked: string[]) => boolean,
+    rightIds: (question: Q) => string[],
 ): QuestionRuntime<Q> => ({
     type,
     render: (question, texts, actions) => renderChoice(question, control, texts, actions),
-    mount: (element, question, _texts, instanceId) =>
-        new ActiveChoice(element, `${instanceId}-${question.id}`, marked => isRight(question, marked)),
+    mount: (element, question, texts, instanceId) =>
+        new ActiveChoice(element, `${instanceId}-${question.id}`, rightIds(question), texts.solution),
 });

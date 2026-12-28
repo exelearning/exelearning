@@ -1528,7 +1528,17 @@
 
   // src/idevices/form-builder/data.ts
   var QUESTION_TYPES = [singleChoiceData, multipleChoiceData];
-  var ACTIVITY_TEXT_KEYS = ["check", "right", "wrong", "retry", "hint", "choose", "score"];
+  var ACTIVITY_TEXT_KEYS = [
+    "check",
+    "right",
+    "wrong",
+    "retry",
+    "showAnswers",
+    "solution",
+    "hint",
+    "choose",
+    "score"
+  ];
   var TEXT_KEYS = [...ACTIVITY_TEXT_KEYS, ...GRADING_TEXT_KEYS];
   var parseTexts = (raw) => parseTextValues(TEXT_KEYS, raw);
   var formBuilderData = {
@@ -1537,7 +1547,13 @@
       version: 1,
       instructions: "",
       questions: [QUESTION_TYPES[0].create()],
-      behaviour: { feedback: "each", retry: true, shuffleQuestions: false, shuffleOptions: false },
+      behaviour: {
+        feedback: "each",
+        retry: true,
+        showAnswers: true,
+        shuffleQuestions: false,
+        shuffleOptions: false
+      },
       texts: parseTexts(null),
       defaultTexts: parseTexts(null),
       ...createGrading()
@@ -1552,6 +1568,7 @@
         behaviour: {
           feedback: asOneOf(behaviour.feedback, ["each", "end"]),
           retry: asBoolean(behaviour.retry, true),
+          showAnswers: asBoolean(behaviour.showAnswers),
           shuffleQuestions: asBoolean(behaviour.shuffleQuestions),
           shuffleOptions: asBoolean(behaviour.shuffleOptions)
         },
@@ -1569,6 +1586,8 @@
     { key: "right", label: _("Correct answer"), default: c_("Correct") },
     { key: "wrong", label: _("Wrong answer"), default: c_("Incorrect") },
     { key: "retry", label: _("Button to try again"), default: c_("Try again") },
+    { key: "showAnswers", label: _("Button to show the answers"), default: c_("Show answers") },
+    { key: "solution", label: _("Correct option, when the answers are shown"), default: c_("Correct answer") },
     { key: "hint", label: _("Hint"), default: c_("Hint") },
     { key: "choose", label: _("No answer selected"), default: c_("Select an answer.") },
     {
@@ -1636,6 +1655,11 @@
           key: "retry",
           path: "behaviour.retry",
           label: _("Let learners try again after a wrong answer")
+        }), checkboxField(form, {
+          target,
+          key: "showAnswers",
+          path: "behaviour.showAnswers",
+          label: _("Let learners see the right answers after a wrong one")
         }))
       ];
     }

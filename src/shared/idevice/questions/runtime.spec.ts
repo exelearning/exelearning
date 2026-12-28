@@ -12,7 +12,7 @@ const runtime = (type: string): QuestionRuntime => ({
     },
 });
 const runtimes = [runtime('one'), runtime('two')];
-const texts = { right: '', wrong: '', hint: '', choose: '' };
+const texts = { right: '', wrong: '', hint: '', choose: '', solution: '' };
 const stored = (): Question[] => [
     { id: 'a', type: 'two', text: 'A' },
     { id: 'b', type: 'one', text: '' },

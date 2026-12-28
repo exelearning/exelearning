@@ -16,8 +16,14 @@ const question: ChoiceQuestion = {
     feedbackWrong: 'Bad',
     hint: 'Think',
 };
-const texts = { right: 'Correct', wrong: 'Incorrect', hint: 'Hint', choose: 'Select an answer.' };
-const runtime = choiceRuntime<ChoiceQuestion>('any', 'radio', (_question, marked) => marked[0] === 'a');
+const texts = {
+    right: 'Correct',
+    wrong: 'Incorrect',
+    hint: 'Hint',
+    choose: 'Select an answer.',
+    solution: 'Right one',
+};
+const runtime = choiceRuntime<ChoiceQuestion>('any', 'radio', () => ['a']);
 
 describe('questions with options for the learner', () => {
     let restore: () => void;
@@ -63,6 +69,23 @@ describe('questions with options for the learner', () => {
         expect(result().textContent).toBe('');
         expect(query('[data-result="right"]').contains(effect)).toBe(true);
         expect([input('a').checked, input('a').disabled]).toEqual([false, false]);
+    });
+
+    it('points out the right option in words, keeps the answer of the learner and takes it away to try again', () => {
+        input('b').checked = true;
+        active.check();
+        active.focusSolution();
+        expect(document.activeElement).toBe(result());
+        active.showSolution();
+        active.showSolution();
+        expect(document.querySelectorAll('.exe-activity-solution')).toHaveLength(1);
+        const right = input('a').closest('label');
+        expect(right?.textContent).toContain('Right one');
+        expect(input('b').checked).toBe(true);
+        active.focusSolution();
+        expect(document.activeElement).toBe(right);
+        active.reset();
+        expect(document.querySelector('.exe-activity-solution')).toBeNull();
     });
 
     it('takes the focus to the first option as it is seen, or to the result', () => {

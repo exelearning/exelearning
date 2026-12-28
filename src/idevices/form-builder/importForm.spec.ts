@@ -55,7 +55,13 @@ describe('import of a Form as a Form builder', () => {
         expect(data).toMatchObject({
             version: 1,
             instructions: 'Read\nthis',
-            behaviour: { feedback: 'end', retry: true, shuffleQuestions: true, shuffleOptions: false },
+            behaviour: {
+                feedback: 'end',
+                retry: true,
+                showAnswers: true,
+                shuffleQuestions: true,
+                shuffleOptions: false,
+            },
             evaluation: true,
             evaluationID: 'abcdef',
             isScorm: 2,
@@ -138,6 +144,11 @@ describe('import of a Form as a Form builder', () => {
             textButtonScorm: 'Save it',
             questions: [{ feedbackRight: 'Read page 3', feedbackWrong: '' }],
         } as never);
+    });
+
+    it('keeps the button to show the answers as the author left it', () => {
+        expect(fromForm({ ...form(), addBtnAnswers: true })?.behaviour.showAnswers).toBe(true);
+        expect(fromForm({ ...form(), addBtnAnswers: false })?.behaviour.showAnswers).toBe(false);
     });
 
     it('replaces the component, with the activity already written for the page', () => {

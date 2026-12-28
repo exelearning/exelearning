@@ -413,9 +413,9 @@ Chosen on 2026-12-23, implemented on 2026-12-27.
   demonstration.
 - One check: every question of selection, and no time limit, share of the questions or text after the activity. With
   anything else the activity stays a `form`, whole.
-- **Not met yet**: the button to show the answers (on by default in `form`) and the slider are lost without notice. The
-  Form builder will have both, and also the share of the questions and the time limit, so that those activities are
-  converted too. An entry of the list of questions or options that is not recognized is dropped or left empty today; it
+- The button to show the answers is kept as the author left it (D27).
+- **Not met yet**: the slider is lost without notice. The Form builder will have it, and also the share of the questions
+  and the time limit, so that those activities are converted too. An entry of the list of questions or options that is not recognized is dropped or left empty today; it
   will leave the activity as a `form`.
 - The text after the activity is open to debate (see [tasks.md](tasks.md)); an activity that has it stays a `form`.
 - The feedback of each option of 2.9, which `form` stores and does not show, goes to the feedback of the question.
@@ -484,6 +484,21 @@ Chosen on 2026-12-28. Not implemented: they are still committed, as the issue as
   the pull requests will be made from this branch, which will then be deleted without merging it.
 - It will show two iDevices of different kinds: one with questions and grading (`form-builder`) and one without them
   (Image gallery), to check that the kit is not only for quizzes.
+
+### D27. The right answers are shown next to those of the learner
+
+- After a wrong answer the learner can ask for the right one: a button in each question, or one for all of them when
+  they are corrected at the end. On by default, as in `form`; the author can turn it off.
+- Unlike `form`, which replaces what the learner marked, the answer stays and the right option is pointed out in words
+  (the text can be changed), not only with colour. The focus goes to it. The score does not change.
+- Off in activities saved before it existed. A stored activity must not change by itself, and it has no text for the
+  button: the default texts are stored when saving (D17), and without one the learner would see its key. The same goes
+  for any setting that brings a new text: off when it is missing from the data, whatever its value in a new activity.
+- The right option takes the colours of the "Correct" result, from the same Bootstrap variables, so green means the same
+  in both places. The words are always at the end of the row, in the same place whatever the length of the option; in
+  a narrow column, always below the text.
+- There is no button when nothing is wrong. Trying again takes the answer away.
+- Each type of question says how to do it (`showSolution` and `focusSolution` in `ActiveQuestion`).
 
 ### D12. First version: what is left out
 

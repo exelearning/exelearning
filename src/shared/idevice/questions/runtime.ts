@@ -7,6 +7,8 @@ export interface QuestionTexts {
     hint: string;
     /** Asks for an answer when there is none. */
     choose: string;
+    /** Next to what was right, when the learner asks for the answers. */
+    solution: string;
 }
 
 export type QuestionResult = 'right' | 'wrong' | 'unanswered';
@@ -22,6 +24,10 @@ export interface ActiveQuestion {
     reset(): void;
     focusAnswer(): void;
     focusResult(): void;
+    /** Point out what was right, without changing what the learner answered. `reset` takes it away. */
+    showSolution(): void;
+    /** Focus what `showSolution` pointed out. */
+    focusSolution(): void;
     /** Only in types with options whose order does not matter. */
     shuffleOptions?(shuffle: (elements: Element[]) => Element[]): void;
 }

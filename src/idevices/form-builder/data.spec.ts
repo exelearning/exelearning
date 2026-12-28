@@ -9,6 +9,7 @@ describe('form-builder data', () => {
         expect(data.behaviour).toEqual({
             feedback: 'each',
             retry: true,
+            showAnswers: true,
             shuffleQuestions: false,
             shuffleOptions: false,
         });

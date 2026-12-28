@@ -48,13 +48,15 @@ ${actions}
 
   class ActiveChoice {
     element;
-    isRight;
+    rightIds;
+    solution;
     result;
     inputs;
     source = null;
-    constructor(element, name, isRight) {
+    constructor(element, name, rightIds, solution) {
       this.element = element;
-      this.isRight = isRight;
+      this.rightIds = rightIds;
+      this.solution = solution;
       this.result = element.querySelector(".exe-activity-result");
       this.inputs = [...element.querySelectorAll(".exe-activity-option input")];
       for (const input of this.inputs)
@@ -66,7 +68,7 @@ ${actions}
         this.show("unanswered");
         return "unanswered";
       }
-      const right = this.isRight(marked);
+      const right = marked.length === this.rightIds.length && marked.every((id) => this.rightIds.includes(id));
       this.show(right ? "right" : "wrong");
       for (const input of this.inputs)
         input.disabled = true;
@@ -77,6 +79,8 @@ ${actions}
         input.checked = false;
         input.disabled = false;
       }
+      for (const note of this.element.querySelectorAll(".exe-activity-solution"))
+        note.remove();
       this.result.className = "exe-activity-result";
       this.putBack();
     }
@@ -85,6 +89,26 @@ ${actions}
     }
     focusResult() {
       this.result.focus();
+    }
+    showSolution() {
+      for (const input of this.inputs) {
+        const label = input.closest("label");
+        if (!this.rightIds.includes(input.value) || label.querySelector(".exe-activity-solution"))
+          continue;
+        const note = document.createElement("strong");
+        note.className = "exe-activity-solution";
+        note.textContent = this.solution;
+        label.append(note);
+      }
+    }
+    focusSolution() {
+      const label = this.element.querySelector(".exe-activity-solution")?.closest("label");
+      if (!label) {
+        this.focusResult();
+        return;
+      }
+      label.tabIndex = -1;
+      label.focus();
     }
     shuffleOptions(shuffle) {
       const list = this.element.querySelector(".exe-activity-options");
@@ -102,17 +126,19 @@ ${actions}
       this.source = null;
     }
   }
-  var choiceRuntime = (type, control, isRight) => ({
+  var choiceRuntime = (type, control, rightIds) => ({
     type,
     render: (question, texts, actions) => renderChoice(question, control, texts, actions),
-    mount: (element, question, _texts, instanceId) => new ActiveChoice(element, `${instanceId}-${question.id}`, (marked) => isRight(question, marked))
+    mount: (element, question, texts, instanceId) => new ActiveChoice(element, `${instanceId}-${question.id}`, rightIds(question), texts.solution)
   });
 
   // src/shared/idevice/questions/multiple-choice/runtime.ts
-  var multipleChoiceRuntime = choiceRuntime("multiple-choice", "checkbox", ({ correctOptionIds }, marked) => marked.length === correctOptionIds.length && marked.every((id) => correctOptionIds.includes(id)));
+  var multipleChoiceRuntime = choiceRuntime("multiple-choice", "checkbox", (question) => question.correctOptionIds);
 
   // src/shared/idevice/questions/single-choice/runtime.ts
-  var singleChoiceRuntime = choiceRuntime("single-choice", "radio", (question, [marked]) => marked === question.correctOptionId);
+  var singleChoiceRuntime = choiceRuntime("single-choice", "radio", (question) => [
+    question.correctOptionId
+  ]);
 
   // src/shared/idevice/data.ts
   var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -514,7 +540,17 @@ ${actions}
 
   // src/idevices/form-builder/data.ts
   var QUESTION_TYPES = [singleChoiceData, multipleChoiceData];
-  var ACTIVITY_TEXT_KEYS = ["check", "right", "wrong", "retry", "hint", "choose", "score"];
+  var ACTIVITY_TEXT_KEYS = [
+    "check",
+    "right",
+    "wrong",
+    "retry",
+    "showAnswers",
+    "solution",
+    "hint",
+    "choose",
+    "score"
+  ];
   var TEXT_KEYS = [...ACTIVITY_TEXT_KEYS, ...GRADING_TEXT_KEYS];
   var parseTexts = (raw) => parseTextValues(TEXT_KEYS, raw);
   var formBuilderData = {
@@ -523,7 +559,13 @@ ${actions}
       version: 1,
       instructions: "",
       questions: [QUESTION_TYPES[0].create()],
-      behaviour: { feedback: "each", retry: true, shuffleQuestions: false, shuffleOptions: false },
+      behaviour: {
+        feedback: "each",
+        retry: true,
+        showAnswers: true,
+        shuffleQuestions: false,
+        shuffleOptions: false
+      },
       texts: parseTexts(null),
       defaultTexts: parseTexts(null),
       ...createGrading()
@@ -538,6 +580,7 @@ ${actions}
         behaviour: {
           feedback: asOneOf(behaviour.feedback, ["each", "end"]),
           retry: asBoolean(behaviour.retry, true),
+          showAnswers: asBoolean(behaviour.showAnswers),
           shuffleQuestions: asBoolean(behaviour.shuffleQuestions),
           shuffleOptions: asBoolean(behaviour.shuffleOptions)
         },
@@ -551,24 +594,27 @@ ${actions}
   // src/idevices/form-builder/runtime.ts
   var CHECK = "exe-activity-check";
   var RETRY = "exe-activity-retry";
+  var ANSWERS = "exe-activity-answers";
   var QUESTION_RUNTIMES = [singleChoiceRuntime, multipleChoiceRuntime];
   var questionTexts = (data) => ({
     right: textOf(data, "right"),
     wrong: textOf(data, "wrong"),
     hint: textOf(data, "hint"),
-    choose: textOf(data, "choose")
+    choose: textOf(data, "choose"),
+    solution: textOf(data, "solution")
   });
   var scoreText = (template, right, total) => /%(\d|s)/.test(template) ? format(template, right, total) : format(`${template}: %1 / %2`, right, total);
   function render(data) {
     const button = (className, key) => `<button type="button" class="exe-activity-button ${key === "check" ? "is-primary" : "is-secondary"} ${className}" hidden>${escapeHtml(textOf(data, key))}</button>`;
     const each = data.behaviour.feedback === "each";
-    const actions = `${each ? button(CHECK, "check") : ""}${data.behaviour.retry ? button(RETRY, "retry") : ""}`;
+    const answers = data.behaviour.showAnswers ? button(ANSWERS, "showAnswers") : "";
+    const actions = `${each ? button(CHECK, "check") : ""}${data.behaviour.retry ? button(RETRY, "retry") : ""}${each ? answers : ""}`;
     const instructions = richHtml(data.instructions);
     return `${instructions ? `<div class="exe-activity-text exe-activity-instructions">${instructions}</div>` : ""}
 <div class="exe-activity-questions">
 ${renderQuestions(QUESTION_RUNTIMES, data.questions, questionTexts(data), actions)}
 </div>
-${each ? "" : button(CHECK, "check")}
+${each ? "" : button(CHECK, "check") + answers}
 <p class="exe-activity-score" role="status" tabindex="-1"></p>`;
   }
   function shuffled(items, random = Math.random) {
@@ -583,6 +629,7 @@ ${each ? "" : button(CHECK, "check")}
     const list = root.querySelector(".exe-activity-questions");
     const score = root.querySelector(".exe-activity-score");
     const results = new Map;
+    const solved = new Set;
     const questions = mountQuestions(QUESTION_RUNTIMES, list, data.questions, questionTexts(data), instanceId, signal);
     const grading = ActivityGrading.create({
       root,
@@ -600,6 +647,27 @@ ${each ? "" : button(CHECK, "check")}
       score.textContent = finished ? scoreText(textOf(data, "score"), right, questions.length) : "";
       grading?.update(right, finished);
     };
+    const answersAll = root.querySelector(`:scope > .${ANSWERS}`);
+    const unsolved = () => questions.filter((question) => results.get(question) === "wrong" && !solved.has(question));
+    const offerAnswers = () => {
+      const pending = unsolved();
+      for (const question of questions) {
+        const answersOne = question.element.querySelector(`.${ANSWERS}`);
+        if (answersOne)
+          answersOne.hidden = !pending.includes(question);
+      }
+      if (answersAll)
+        answersAll.hidden = !pending.length || results.size < questions.length;
+    };
+    const showAnswers = (failed) => {
+      for (const question of failed) {
+        question.showSolution();
+        solved.add(question);
+      }
+      offerAnswers();
+      failed[0]?.focusSolution();
+    };
+    answersAll?.addEventListener("click", () => showAnswers(unsolved()));
     const checkAll = root.querySelector(`:scope > .${CHECK}`);
     const check = (question, final = false) => {
       const result = question.check(final);
@@ -612,6 +680,7 @@ ${each ? "" : button(CHECK, "check")}
         checkOne.hidden = true;
       if (retry)
         retry.hidden = result === "right";
+      offerAnswers();
       return true;
     };
     for (const question of questions) {
@@ -631,9 +700,12 @@ ${each ? "" : button(CHECK, "check")}
             question.focusResult();
         });
       }
+      question.element.querySelector(`.${ANSWERS}`)?.addEventListener("click", () => showAnswers([question]));
       retry?.addEventListener("click", () => {
         question.reset();
         results.delete(question);
+        solved.delete(question);
+        offerAnswers();
         retry.hidden = true;
         if (checkOne)
           checkOne.hidden = false;

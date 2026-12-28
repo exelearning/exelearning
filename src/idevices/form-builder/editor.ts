@@ -21,6 +21,8 @@ const activityTexts = (): TextDefinition<TextKey>[] => [
     { key: 'right', label: _('Correct answer'), default: c_('Correct') },
     { key: 'wrong', label: _('Wrong answer'), default: c_('Incorrect') },
     { key: 'retry', label: _('Button to try again'), default: c_('Try again') },
+    { key: 'showAnswers', label: _('Button to show the answers'), default: c_('Show answers') },
+    { key: 'solution', label: _('Correct option, when the answers are shown'), default: c_('Correct answer') },
     { key: 'hint', label: _('Hint'), default: c_('Hint') },
     { key: 'choose', label: _('No answer selected'), default: c_('Select an answer.') },
     {
@@ -108,6 +110,12 @@ const settings = (): FormBuilderSection => ({
                     key: 'retry',
                     path: 'behaviour.retry',
                     label: _('Let learners try again after a wrong answer'),
+                }),
+                checkboxField(form, {
+                    target,
+                    key: 'showAnswers',
+                    path: 'behaviour.showAnswers',
+                    label: _('Let learners see the right answers after a wrong one'),
                 }),
             ),
         ];

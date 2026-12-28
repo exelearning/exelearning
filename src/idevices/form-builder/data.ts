@@ -11,7 +11,17 @@ import { parseTextValues, type TextData, type TextValues } from '../../shared/id
 const QUESTION_TYPES: QuestionTypes = [singleChoiceData, multipleChoiceData];
 
 /** Texts of the activity itself. */
-export const ACTIVITY_TEXT_KEYS = ['check', 'right', 'wrong', 'retry', 'hint', 'choose', 'score'] as const;
+export const ACTIVITY_TEXT_KEYS = [
+    'check',
+    'right',
+    'wrong',
+    'retry',
+    'showAnswers',
+    'solution',
+    'hint',
+    'choose',
+    'score',
+] as const;
 /** Every text the learner reads: those of the activity and those of the shared grading code. */
 export const TEXT_KEYS = [...ACTIVITY_TEXT_KEYS, ...GRADING_TEXT_KEYS] as const;
 export type TextKey = (typeof TEXT_KEYS)[number];
@@ -26,6 +36,8 @@ export interface FormBuilderData extends GradingData, TextData<TextKey> {
         /** `each`: every question has its own button. `end`: all of them are corrected at once. */
         feedback: 'each' | 'end';
         retry: boolean;
+        /** Offer the right answers once the learner has failed. */
+        showAnswers: boolean;
         shuffleQuestions: boolean;
         shuffleOptions: boolean;
     };
@@ -40,7 +52,13 @@ export const formBuilderData: DataContract<FormBuilderData> = {
         version: 1,
         instructions: '',
         questions: [QUESTION_TYPES[0].create()],
-        behaviour: { feedback: 'each', retry: true, shuffleQuestions: false, shuffleOptions: false },
+        behaviour: {
+            feedback: 'each',
+            retry: true,
+            showAnswers: true,
+            shuffleQuestions: false,
+            shuffleOptions: false,
+        },
         texts: parseTexts(null),
         defaultTexts: parseTexts(null),
         ...createGrading(),
@@ -57,6 +75,8 @@ export const formBuilderData: DataContract<FormBuilderData> = {
             behaviour: {
                 feedback: asOneOf(behaviour.feedback, ['each', 'end']),
                 retry: asBoolean(behaviour.retry, true),
+                // Off in activities saved before it existed: they stay as they were, and do not have its texts.
+                showAnswers: asBoolean(behaviour.showAnswers),
                 shuffleQuestions: asBoolean(behaviour.shuffleQuestions),
                 shuffleOptions: asBoolean(behaviour.shuffleOptions),
             },
