@@ -3874,17 +3874,20 @@ class AssetManager {
     };
 
     // Pattern 1: {{context_path}}/path/to/file.jpg
-    const contextPathRegex = /\{\{context_path\}\}\/([^"'<>]+)/g;
-    convertedHTML = convertedHTML.replace(contextPathRegex, (fullMatch, assetPath) => {
+    // After a double quote, or when it is the whole value, an apostrophe is part of
+    // the file name ("l'ete.png"). Anywhere else it may be what closes the path.
+    const contextPathRegex = /(^|")\{\{context_path\}\}\/([^"<>]+)|\{\{context_path\}\}\/([^"'<>]+)/g;
+    convertedHTML = convertedHTML.replace(contextPathRegex, (fullMatch, opening = '', quotedPath, loosePath) => {
+      const assetPath = quotedPath ?? loosePath;
       const url = findAssetUrl(assetPath);
-      if (url) return url;
+      if (url) return opening + url;
       console.warn(`[AssetManager] Asset not found for path: ${assetPath}`);
       return fullMatch;
     });
 
     // Pattern 2: Direct resources/ paths (legacy ELP files)
-    // Match: src="resources/file.jpg" or href="resources/file.jpg"
-    const directResourcesRegex = /(src|href)=(["'])resources\/([^"']+)\2/gi;
+    // Match: src="resources/file.jpg" or href="resources/file.jpg", up to the quote that opened it
+    const directResourcesRegex = /(src|href)=(["'])resources\/((?:(?!\2)[\s\S])+)\2/gi;
     convertedHTML = convertedHTML.replace(directResourcesRegex, (fullMatch, attr, quote, assetPath) => {
       const url = findAssetUrl(`resources/${assetPath}`);
       if (url) return `${attr}=${quote}${url}${quote}`;

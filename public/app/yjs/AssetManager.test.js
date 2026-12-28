@@ -4747,6 +4747,32 @@ describe('convertContextPathToAssetRefs', () => {
     expect(console.warn).toHaveBeenCalled();
   });
 
+  it.each([
+    ['an attribute', '<img src="{{context_path}}/content/resources/l\'ete.png" alt="it\'s">', '<img src="asset://uuid-1.png" alt="it\'s">'],
+    ['a value of JSON data', '{"url":"{{context_path}}/content/resources/l\'ete.png","n":1}', '{"url":"asset://uuid-1.png","n":1}'],
+    ['a whole property value', "{{context_path}}/content/resources/l'ete.png", 'asset://uuid-1.png'],
+    ['a name with several', '<a href="{{context_path}}/content/resources/it\'s l\'x.pdf">', '<a href="asset://uuid-2.pdf">'],
+    ['a legacy attribute', '<img src="resources/l\'ete.png">', '<img src="asset://uuid-1.png">'],
+  ])('keeps the apostrophes of the file name in %s', (_place, html, expected) => {
+    const assetMap = new Map([
+      ["content/resources/l'ete.png", 'uuid-1'],
+      ["content/resources/it's l'x.pdf", 'uuid-2'],
+    ]);
+    expect(assetManager.convertContextPathToAssetRefs(html, assetMap)).toBe(expected);
+  });
+
+  it.each([
+    ['attributes', `<img src='{{context_path}}/a.png' alt='x'><img src='{{context_path}}/b.png'>`, `<img src='asset://uuid-a.png' alt='x'><img src='asset://uuid-b.png'>`],
+    ['CSS urls', `<p style="background:url('{{context_path}}/a.png'),url('{{context_path}}/b.png')">`, `<p style="background:url('asset://uuid-a.png'),url('asset://uuid-b.png')">`],
+    ['legacy attributes', `<img src='resources/a.png' alt='x'>`, `<img src='asset://uuid-a.png' alt='x'>`],
+  ])('ends the path at the apostrophe that closes it in %s', (_place, html, expected) => {
+    const assetMap = new Map([
+      ['a.png', 'uuid-a'],
+      ['b.png', 'uuid-b'],
+    ]);
+    expect(assetManager.convertContextPathToAssetRefs(html, assetMap)).toBe(expected);
+  });
+
   it('handles multiple replacements', () => {
     const assetMap = new Map([
       ['img1.png', 'uuid-1'],
