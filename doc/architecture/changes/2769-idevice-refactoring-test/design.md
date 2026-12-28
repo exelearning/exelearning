@@ -573,6 +573,46 @@ Chosen on 2026-12-28, although the issue asked to commit them.
 - Without JavaScript, and on paper, the questions are there and the timer is not.
 - A limit cannot be extended by the learner (WCAG 2.2.1), so it is off unless the author wants it.
 
+### D31. Creating items with AI
+
+Chosen and implemented on 2026-12-28, after an independent review of the idea.
+
+- Only the repeated items of a list, such as questions: that is the tedious part. Instructions and texts have defaults
+  that are easy to change. Whole activities would come with an MCP server.
+- By hand: the panel writes the request, the author takes it to an assistant and pastes the answer. eXeLearning
+  connects to nothing. The assistants are those of the preferences of the user, with no other list in the kit.
+- The panel (`editor/aiPanel.ts`) belongs to the list, not to the questions, so that it is in the same place for word
+  pairs or cards: next to the button that adds. An iDevice says which kinds of item there are, how each one is read, and
+  how they enter the list if adding them at the end is not enough. Proved only with questions.
+- Fields for topic, level, number and types, and a box with teaching criteria. The format of the answer is not in the
+  box, so that nobody can spoil it: it is seen, not edited, in "See the request". Copying by hand does what it does
+  anywhere else: "Copy the request" is the only way to copy it with its format.
+- The answer is simple JSON, not the stored data: the right answer is marked in the option itself, without ids.
+  Lines with `#`, as in the classic iDevices, allow no `#` in a text, nor hint or feedback.
+- `generated.ts` reads each object on its own, whatever surrounds it, so that an answer cut short only loses its last
+  item. What looks like an item without a type is not dropped: it stays in the box. It repairs the backslashes of
+  formulas: `\(` is not valid JSON, and `\frac` is, with another meaning.
+- What is incomplete enters the list with its errors marked, and is completed in the form. Only what cannot be read
+  stays in the box, with the reason. Texts are always plain.
+- What is pasted is always added at the end, and only replaces an empty first item: nothing written is lost, and several
+  requests can be mixed. "Delete the last 10 added" undoes the last time. The panel says both.
+- A question already in the list is not added again, and the panel says how many were left out. The same one means same
+  type, statement and options, in any order. Only here: by hand, repeating a question may be on purpose.
+- Opening the panel folds the items, so that the list and the panel are seen together. Saving can also open it, and then
+  the items stay as they are: they may hold errors.
+- Two steps, only one open at a time. When the request leaves, the second one opens and takes the focus. The request is
+  read-only, not disabled, so that it can be selected and heard.
+- Assistants imitate the example: with the right answer first in it, ChatGPT put it first in ten questions out of ten.
+  The examples have it in different places, and the request asks to change it.
+- What is written in the panel is kept while the form is open, and is never stored with the activity.
+  An answer pasted and not added stops saving, with the usual error: the author adds it or empties the box.
+- `exe-ai` is the class of everything about AI, and `exe-ai-external` that of what opens an external service, so that
+  an administrator can hide them with CSS (`display: none !important`). That hides, it does not forbid: a setting
+  would go in `aiAvailable()`, the only place that decides whether AI is offered.
+- The request travels in the address, and is copied too. When it is too long, the assistant opens empty: over 2000
+  characters in the desktop application, which cannot open longer ones on Windows, and over 6000 in a browser.
+- Checked with real answers of ChatGPT, with formulas. Not with the other assistants.
+
 ### D12. First version: what is left out
 
 - Not yet: the feedback per option of D2. Grading is in (D16).

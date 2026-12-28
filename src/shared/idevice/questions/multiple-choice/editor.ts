@@ -1,4 +1,5 @@
 import { type ChoiceMarks, renderChoice, validateChoice } from '../choice/editor';
+import { choiceExample, choiceIdentity, readChoice } from '../choice/generated';
 import type { QuestionEditor } from '../editor';
 import { type MultipleChoiceQuestion, multipleChoiceData } from './data';
 
@@ -20,4 +21,13 @@ export const multipleChoiceEditor: QuestionEditor<MultipleChoiceQuestion> = {
     name: () => _('Multiple choice'),
     render: (form, question, path) => renderChoice(form, question, path, marks),
     validate: (question, path) => validateChoice(question, path, marks),
+    ai: {
+        identity: choiceIdentity,
+        help: () => _('In "multiple-choice" one or more options are correct.'),
+        example: () => choiceExample('multiple-choice', [true, false, true]),
+        read(raw) {
+            const { question, right } = readChoice('multiple-choice', raw);
+            return { ...question, correctOptionIds: right };
+        },
+    },
 };

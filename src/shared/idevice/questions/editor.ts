@@ -1,4 +1,5 @@
 import type { Issue } from '../contract.types';
+import { type AiKind, AiSource, pendingAnswer } from '../editor/aiPanel';
 import { selectField } from '../editor/fields';
 import type { EditionForm } from '../editor/form';
 import { itemList } from '../editor/itemList';
@@ -14,6 +15,11 @@ export interface QuestionEditor<Q extends Question = Question> {
     render<T>(form: EditionForm<T>, question: Q, path: string): Node[];
     /** What stops learners from answering it. */
     validate(question: Q, path: string): Issue[];
+    /** How an AI assistant writes it. Without it, this type is not offered there. */
+    ai?: Omit<AiKind<Q>, 'type' | 'name'> & {
+        /** The same in two questions that say the same. See `AiSource`. */
+        identity?(question: Q): string;
+    };
 }
 
 /** The types an iDevice offers. The first question is of the first one; the next ones, like the last in the list. */
@@ -55,6 +61,27 @@ function typeField<T>(
 const withoutIds = (question: Question): string =>
     JSON.stringify(question, (key, value) => (key === 'id' ? undefined : value));
 
+/** Creating questions with AI, with the types that say how. */
+function aiSource(path: string, editors: QuestionEditors): AiSource<Question> | undefined {
+    const kinds = editors.flatMap(({ ai, data, name }) => (ai ? [{ ...ai, type: data.type, name }] : []));
+    if (!kinds.length) return undefined;
+    return {
+        kinds,
+        countLabel: _('Number of questions'),
+        kindsLabel: _('Types of question'),
+        addLabel: _('Add these questions'),
+        ask: (count, topic) => format(_('Write %1 questions about this topic: %2'), count, topic),
+        criteria: _('Clear questions, with one idea each, and wrong answers that sound possible.'),
+        fields: () => [
+            _('"text" is the question. In "options", "correct" says whether each answer is right.'),
+            _('Change the position of the right answers from one question to another.'),
+            _('"feedbackRight" and "feedbackWrong" are what learners read after answering, and "hint" is a clue.'),
+        ],
+        identity: question => editorOf(editors, question).ai?.identity?.(question) ?? '',
+        missing: questions => validateQuestions(questions, path, editors),
+    };
+}
+
 /** List of questions of any of the given types. With more than one, the author chooses the type in each question. */
 export const questionList = <T>(
     form: EditionForm<T>,
@@ -77,14 +104,17 @@ export const questionList = <T>(
             ...editorOf(editors, question).render(form, question, itemPath),
         ],
         firstField: itemPath => `${itemPath}.text`,
+        ai: aiSource(path, editors),
     });
 
 /** What is missing in a list of questions. */
-export const validateQuestions = (questions: Question[], path: string, editors: QuestionEditors): Issue[] =>
-    questions.length
+export const validateQuestions = (questions: Question[], path: string, editors: QuestionEditors): Issue[] => [
+    ...pendingAnswer(questions, path),
+    ...(questions.length
         ? questions.flatMap((question, position) =>
               editorOf(editors, question)
                   .validate(question, `${path}.${question.id}`)
                   .map(issue => ({ ...issue, where: questionName(position + 1) })),
           )
-        : [{ path, message: _('Add at least one question.') }];
+        : [{ path, message: _('Add at least one question.') }]),
+];

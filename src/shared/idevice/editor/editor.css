@@ -537,7 +537,110 @@
     border-top: 1px solid var(--kit-line);
 }
 #node-content-container .exe-kit-add {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
     padding-top: 8px;
+}
+#node-content-container .exe-kit-add > .exe-kit-error {
+    flex-basis: 100%;
+    margin: 0;
+}
+
+/* Create with AI */
+#node-content-container .exe-kit-ai {
+    margin-top: 16px;
+    padding: 16px;
+    border: 1px solid var(--kit-line);
+    border-radius: var(--kit-radius);
+}
+#node-content-container .exe-kit-ai h4 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 700;
+}
+#node-content-container .exe-kit-ai-step summary {
+    padding-bottom: 0;
+    color: inherit;
+}
+#node-content-container .exe-kit-ai-step + .exe-kit-ai-step {
+    margin-top: 16px;
+    padding-top: 16px;
+    border-top: 1px solid var(--kit-line);
+}
+#node-content-container .exe-kit-ai-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+#node-content-container .exe-kit-ai-row > .exe-kit-field:first-child {
+    flex: 1 1 18rem;
+}
+#node-content-container .exe-kit-ai-row:has(> .exe-kit-field) {
+    column-gap: 16px;
+}
+#node-content-container .exe-kit-ai-kinds > div {
+    display: inline-block;
+    margin-inline-end: 24px;
+}
+/* The button and the assistant are one control. */
+#node-content-container .exe-kit-ai .input-group {
+    flex-wrap: nowrap;
+    width: auto;
+}
+#node-content-container .exe-kit .exe-kit-ai .input-group > .exe-kit-button {
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+}
+#node-content-container .exe-kit .exe-kit-ai .input-group > select.exe-kit-input {
+    flex: none;
+    width: auto;
+    margin-inline-start: -1px;
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+}
+#node-content-container .exe-kit-ai .input-group > :focus-visible {
+    z-index: 1;
+}
+#node-content-container .exe-kit-ai-row > .is-quiet[aria-expanded] {
+    margin-inline-start: auto;
+}
+#node-content-container .exe-kit .exe-kit-ai textarea[readonly] {
+    margin-top: 12px;
+    background: var(--gray-100, #f3f4f6);
+    color: var(--kit-soft);
+}
+#node-content-container :is(.exe-kit-add, .exe-kit-ai-row) [aria-expanded="false"] .is-chevron {
+    transform: rotate(-90deg);
+}
+#node-content-container .exe-kit .exe-kit-ai-row .exe-kit-button.is-add {
+    min-height: 40px;
+}
+#node-content-container .exe-kit-ai :is([role="status"], .exe-kit-alert) {
+    margin-top: 8px;
+}
+/* Reads as the end of the line before it. */
+#node-content-container .exe-kit-ai-row:has(> [role="status"]) {
+    column-gap: 14px;
+    align-items: baseline;
+}
+#node-content-container .exe-kit-ai [role="status"] + .exe-kit-button {
+    min-height: 32px;
+    margin-inline-start: -8px;
+    padding: 2px 8px;
+    font-size: 15px;
+    font-weight: 400;
+}
+#node-content-container .exe-kit-ai textarea ~ .exe-kit-help {
+    margin: 8px 0 12px;
+}
+#node-content-container .exe-kit-ai .exe-kit-alert {
+    margin-bottom: 0;
+}
+#node-content-container .exe-kit-ai textarea + .exe-kit-error {
+    margin-top: 8px;
 }
 
 /* Options of a question */

@@ -1,9 +1,12 @@
 import { format } from '../format';
+import { aiAvailable } from './aiAssistants';
+import { type AiSource, aiPanel } from './aiPanel';
 import { confirmLoss } from './confirm';
 import { button, h } from './dom';
 import { fieldError } from './fields';
 import { type EditionForm, REVEAL_EVENT } from './form';
 import { type IconName, icon } from './icons';
+import { showWithMath } from './math';
 
 export interface ItemListOptions<T, I extends { id: string }> {
     items: I[];
@@ -23,6 +26,9 @@ export interface ItemListOptions<T, I extends { id: string }> {
     renderItem(item: I, path: string): Node[];
     /** Path of the field that gets the focus when an item is added or visited. */
     firstField(path: string): string;
+    /** What it takes to create items with AI. Without it, that is not offered. With it, `validate` of the section has
+     * to include `pendingAnswer`, or an answer pasted and not added would be lost on saving. */
+    ai?: AiSource<I>;
 }
 
 /** Items unfolded in each list. Kept apart from the data, and alive while the list is, across renders. */
@@ -90,6 +96,7 @@ export function itemList<T, I extends { id: string }>(form: EditionForm<T>, opti
     // Dragging by the handle, with pointer events: mouse, touch and pen alike, a drop anywhere along the list, and the
     // list scrolls when the pointer nears its edge. The keyboard has the Move up and Move down buttons.
     const sections: HTMLElement[] = [];
+    const folds: (() => void)[] = [];
     const clearDrop = () => {
         for (const section of sections) section.classList.remove('is-drop-before', 'is-drop-after');
     };
@@ -188,9 +195,9 @@ export function itemList<T, I extends { id: string }>(form: EditionForm<T>, opti
             summary,
         );
         // Heard as one sentence, "Question 1: statement", in the order and punctuation of each language.
-        const showSummary = () => {
+        const showSummary = (wait?: number) => {
             const text = options.summary(item).trim();
-            summary.textContent = text;
+            showWithMath(summary, text, wait);
             toggle.setAttribute('aria-label', text ? format(_('%1: %2'), nameOf(position), text) : nameOf(position));
         };
         showSummary();
@@ -231,8 +238,9 @@ export function itemList<T, I extends { id: string }>(form: EditionForm<T>, opti
             updateFoldAll();
         };
         toggle.addEventListener('click', () => setOpen(!isOpen(item)));
+        folds[position] = () => setOpen(false);
         body.addEventListener(REVEAL_EVENT, () => setOpen(true));
-        body.addEventListener('input', showSummary);
+        body.addEventListener('input', () => showSummary(400));
 
         handle.addEventListener('pointerdown', event => startDrag(handle, position, event));
         sections[position] = section;
@@ -247,11 +255,30 @@ export function itemList<T, I extends { id: string }>(form: EditionForm<T>, opti
         onClick: () => insert(items.length, options.create()),
     });
     add.dataset.kitPath = options.path;
+    const ai =
+        options.ai &&
+        aiAvailable() &&
+        aiPanel(form, {
+            items,
+            path: options.path,
+            source: options.ai,
+            isBlank: options.isBlank,
+            foldItems: () => {
+                for (const fold of folds) fold();
+            },
+            // Folded, as in any list, so that all of them are seen.
+            show: item => {
+                const title = document.getElementById(`${form.fieldId(pathOf(item))}-title`);
+                title?.scrollIntoView({ block: 'center' });
+                title?.focus({ preventScroll: true });
+            },
+        });
     updateFoldAll();
 
     return [
         ...(items.length > 1 ? [h('div', { class: 'exe-kit-list-tools' }, foldAll)] : []),
         ...items.map(renderItem),
-        h('div', { class: 'exe-kit-add' }, add, fieldError(form, options.path, true)),
+        h('div', { class: 'exe-kit-add' }, add, ai && ai.toggle, fieldError(form, options.path, true)),
+        ...(ai ? [ai.panel] : []),
     ];
 }

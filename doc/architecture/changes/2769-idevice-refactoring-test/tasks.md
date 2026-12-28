@@ -26,7 +26,7 @@ In this order (chosen on 2026-12-28):
    - [x] Leave the activity as a `form` if a question or an option is not recognized.
 2. - [x] Take the generated files out of Git (D25).
    - [x] Test that fails if an iDevice of the kit is missing from a list of the core (D23).
-3. - [ ] Create questions with AI in `form-builder`.
+3. - [x] Create questions with AI in `form-builder` (D31).
 4. - [ ] Image gallery with the kit, in a minimal version: image field with alternative text and authorship, several
      images at once, list with thumbnails and older data. With it, measure the repeated code (D24) and test the
      additional libraries (D23).
@@ -125,6 +125,9 @@ Only if the proposal is approved:
 - 2026-12-27: grading checked in Moodle (`mod_exescorm` and `mod_exelearning`) and formulas of the ePub in Calibre.
 - 2026-12-28: answers to an external review of the proposal recorded: conversion without loss (D21), no manifest (D23),
   repeated code (D24), generated files (D25), one proposal (D26) and tracking left out (D16).
+- 2026-12-28: fixes of an independent review of the branch; grading and trying again checked in Moodle as an enrolled
+  learner (`mod_exescorm` and `mod_exelearning`).
+- 2026-12-28: questions can be created with AI, by copying the request and pasting the answer (D31).
 
 ## References
 

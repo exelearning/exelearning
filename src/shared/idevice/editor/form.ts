@@ -133,6 +133,12 @@ export class EditionForm<T> {
         this.flush();
     }
 
+    /** The field starts again: its error, if any, waits until the next time it is left or the author tries to save. */
+    forget(path: string): void {
+        this.touched.delete(path);
+        this.refresh();
+    }
+
     /** Bring errors and counters up to date with the data. */
     refresh(): void {
         const issues = this.issues().filter(issue => this.touched.has(issue.path));

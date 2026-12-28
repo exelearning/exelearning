@@ -270,6 +270,73 @@ test.describe('form-builder iDevice', () => {
         await expect(item.locator('.IFPP-ComponentScore')).toHaveText('10');
     });
 
+    test('creates questions with the answer of an AI assistant', async ({ authenticatedPage: page, createProject }) => {
+        await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+        const projectUuid = await createProject(page, 'Form builder AI');
+        await openWorkarea(page, projectUuid);
+        await addIdevice(page, 'form-builder');
+        const node = page.locator(NODE).first();
+        const form = node.locator('.exe-kit');
+        const id = (await node.getAttribute('id')) as string;
+        await form.getByRole('button', { name: 'Create with AI' }).click();
+        const panel = form.getByRole('group', { name: 'Create with AI' });
+        const topic = panel.getByLabel('Topic');
+        await expect(topic).toBeFocused();
+        await expect(topic).toBeInViewport();
+        await expect(form.locator('.exe-kit-item-toggle')).toHaveAttribute('aria-expanded', 'false');
+        await topic.fill('Fractions');
+        // The assistants are those of the preferences.
+        await expect(panel.getByLabel('AI assistant').locator('option')).not.toHaveCount(0);
+
+        // The request leaves with its format, and the next step is to paste.
+        await panel.getByRole('button', { name: 'Copy the request' }).click();
+        const answer = panel.getByRole('textbox', { name: "2. Paste the AI assistant's answer" });
+        await expect(answer).toBeFocused();
+        await expect(panel).toContainText('Copied. Paste it');
+        await expect(topic).toBeHidden();
+        const copied = await page.evaluate(() => navigator.clipboard.readText());
+        expect(copied).toContain('Write 10 questions about this topic: Fractions');
+        expect(copied).toContain('"type":"multiple-choice"');
+
+        await answer.fill(String.raw`Here you are:
+\`\`\`json
+[
+ {"type": "single-choice", "text": "Which one is \(\frac{1}{2}\)?", "options": [{"text": "0.5", "correct": true}, {"text": "2", "correct": false}]},
+ {"type": "multiple-choice", "text": "Which ones are even?", "options": [{"text": "2", "correct": false}, {"text": "3", "correct": false}]},
+ {"type": "single-choice", "text": "Cut
+`);
+        await panel.getByRole('button', { name: 'Add these questions' }).click();
+        const items = form.locator('.exe-kit-item');
+        await expect(items).toHaveCount(2);
+        await expect(items.first().locator('.exe-kit-item-summary mjx-container')).toHaveCount(1);
+        await expect(form.locator('.exe-kit-item-toggle.has-errors')).toHaveCount(1);
+        await expect(answer).toHaveValue(/^\{"type": "single-choice", "text": "Cut/);
+
+        // What is missing is completed in the form, as in any other question.
+        await node.locator('.btn-save-idevice').click();
+        await expect(form.locator('.exe-kit-alert.alert-danger li').first()).toContainText('has not been added');
+        await expect(answer).toBeFocused();
+        // The same question again is not added.
+        await answer.fill(
+            String.raw`[{"type": "single-choice", "text": "Which one is \(\frac{1}{2}\)?", "options": ["2", "0.5"]}]`,
+        );
+        await panel.getByRole('button', { name: 'Add these questions' }).click();
+        await expect(panel).toContainText('already in the list: 1.');
+        await expect(items).toHaveCount(2);
+        await items.nth(1).locator('.exe-kit-item-toggle').click();
+        await items.nth(1).locator('.exe-kit-option input[type="checkbox"]').first().check();
+        await saveIdevice(page, id);
+        const view = page.locator(NODE).first();
+        await expect(view.locator('legend')).toHaveCount(2);
+        await expect(view.getByRole('radio', { name: '0.5' })).toBeVisible();
+        const stored = await page.evaluate(() => {
+            const bridge = (window as any).eXeLearning.app.project._yjsBridge;
+            return JSON.stringify(bridge.getDocumentManager().getDoc().getArray('navigation').toJSON());
+        });
+        expect(stored).toContain('frac{1}{2}');
+        expect(stored).not.toContain('Fractions');
+    });
+
     test('asks only a share of the questions', async ({ authenticatedPage: page, createProject }) => {
         await openWorkarea(page, await createProject(page, 'Form builder share'));
         await addIdevice(page, 'form-builder');
