@@ -83,8 +83,15 @@ export function isPassed(
 ): boolean {
     const own = data.passScoreMode === 'custom' ? data.passScoreCustom : DEFAULT_PASS_SCORE;
     const mark = page.$exe?.passScore?.resolve(data) ?? own;
-    return right * 10 >= mark * total;
+    // The same operation as in the progress report: another one could round to the other side.
+    return (10 * right) / total >= mark;
 }
+
+/** What the progress report looks for in the page to know that the activity counts, and for which report. */
+export const evaluationMark = (data: GradingData, instanceId: string): string =>
+    data.evaluation
+        ? `<div class="game-evaluation-ids" data-id="${escapeHtml(instanceId)}" data-evaluationb="true" data-evaluationid="${escapeHtml(data.evaluationID)}" hidden="hidden"></div>`
+        : '';
 
 /** Load a script of the package, once. */
 function loadScript(document: Document, src: string): Promise<void> {

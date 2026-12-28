@@ -162,7 +162,7 @@ export function renderChoice<T, Q extends ChoiceQuestion>(
 
     // The fields every question of this kind has, whatever its type.
     const common: ChoiceQuestion = question;
-    const feedback = (key: 'feedbackRight' | 'feedbackWrong', label: string) =>
+    const optional = (key: 'feedbackRight' | 'feedbackWrong' | 'hint', label: string) =>
         richTextField(form, { target: common, key, path: `${path}.${key}`, label, editor: 'optional' });
 
     return [
@@ -182,9 +182,9 @@ export function renderChoice<T, Q extends ChoiceQuestion>(
                 title: _('Feedback (optional)'),
                 open: Boolean(question.feedbackRight || question.feedbackWrong || question.hint),
             },
-            feedback('feedbackRight', _('Message shown when answer is correct')),
-            feedback('feedbackWrong', _('Message shown when answer is wrong')),
-            textField(form, { target: common, key: 'hint', path: `${path}.hint`, label: _('Hint') }),
+            optional('feedbackRight', _('Message shown when answer is correct')),
+            optional('feedbackWrong', _('Message shown when answer is wrong')),
+            optional('hint', _('Hint')),
         ),
     ];
 }

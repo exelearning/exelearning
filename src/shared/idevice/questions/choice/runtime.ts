@@ -1,5 +1,5 @@
-import type { RichText } from '../../richText';
-import { escapeHtml, paragraphs, richHtml } from '../../runtime/html';
+import { isBlank, type RichText } from '../../richText';
+import { escapeHtml, richHtml } from '../../runtime/html';
 import type { ActiveQuestion, QuestionResult, QuestionRuntime, QuestionTexts } from '../runtime';
 import type { ChoiceQuestion } from './data';
 
@@ -15,8 +15,8 @@ function renderChoice(question: ChoiceQuestion, control: Control, texts: Questio
 </label></li>`,
         )
         .join('\n');
-    const hint = question.hint.trim()
-        ? `<details class="exe-activity-hint"><summary>${escapeHtml(texts.hint)}</summary><div class="exe-activity-text exe-activity-hint-content">${paragraphs(question.hint)}</div></details>`
+    const hint = !isBlank(question.hint)
+        ? `<details class="exe-activity-hint"><summary>${escapeHtml(texts.hint)}</summary><div class="exe-activity-text exe-activity-hint-content">${richHtml(question.hint)}</div></details>`
         : '';
     // In the page from the start, hidden: the exports turn the formulas of the page into images.
     const result = (name: QuestionResult, title: string, feedback: RichText = '') =>
@@ -62,6 +62,8 @@ class ActiveChoice implements ActiveQuestion {
             return 'unanswered';
         }
         const right = marked.length === this.rightIds.length && marked.every(id => this.rightIds.includes(id));
+        // Corrected with the rest: one message for each question would be too many, and the score sums them up.
+        if (final) this.result.removeAttribute('role');
         this.show(right ? 'right' : 'wrong');
         for (const input of this.inputs) input.disabled = true;
         return right ? 'right' : 'wrong';
@@ -74,6 +76,7 @@ class ActiveChoice implements ActiveQuestion {
         }
         for (const note of this.element.querySelectorAll('.exe-activity-solution')) note.remove();
         this.result.className = 'exe-activity-result';
+        this.result.setAttribute('role', 'status');
         this.putBack();
     }
 

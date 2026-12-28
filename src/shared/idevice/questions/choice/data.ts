@@ -7,12 +7,12 @@ export interface ChoiceOption {
     text: string;
 }
 
-/** What the questions with options share. Each type adds how it stores the right answer. Options and hint are plain text. */
+/** What the questions with options share. Each type adds how it stores the right answer. Options are plain text. */
 export interface ChoiceQuestion extends Question {
     options: ChoiceOption[];
     feedbackRight: RichText;
     feedbackWrong: RichText;
-    hint: string;
+    hint: RichText;
 }
 
 export const MIN_OPTIONS = 2;
@@ -26,7 +26,7 @@ export const createChoice = <T extends string>(type: T) => ({
     options: Array.from({ length: MIN_OPTIONS }, createOption),
     feedbackRight: '' as RichText,
     feedbackWrong: '' as RichText,
-    hint: '',
+    hint: '' as RichText,
 });
 
 /**
@@ -47,7 +47,7 @@ export function parseChoice<T extends string>(type: T, source: Record<string, un
             options,
             feedbackRight: asRichText(source.feedbackRight),
             feedbackWrong: asRichText(source.feedbackWrong),
-            hint: asString(source.hint),
+            hint: asRichText(source.hint),
         },
         /**
          * Whether an answer can point to that id: only to an option stored with it. An id given here depends on the

@@ -170,7 +170,7 @@ const settings = (): FormBuilderSection => ({
                     target,
                     key: 'retry',
                     path: 'behaviour.retry',
-                    label: _('Let learners try again after a wrong answer'),
+                    label: _('Let learners try again'),
                 }),
                 checkboxField(form, {
                     target,

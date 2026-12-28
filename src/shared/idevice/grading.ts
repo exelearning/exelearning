@@ -74,7 +74,8 @@ export function parseGrading(raw: Record<string, unknown>): GradingData {
     return {
         isScorm: mode === 1 || mode === 2 ? mode : 0,
         textButtonScorm: asString(raw.textButtonScorm),
-        weighted: asPercentage(raw.weighted),
+        // Without a usable weight, 100, as in the shared code.
+        weighted: asNumber(raw.weighted) > 0 ? asPercentage(raw.weighted) : 100,
         repeatActivity: true,
         evaluation: asBoolean(raw.evaluation),
         evaluationID: asString(raw.evaluationID),

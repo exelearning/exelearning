@@ -1,5 +1,5 @@
 import type { DataContract, VersionedData } from '../contract.types';
-import { isRecord, isUnsupported, loadData } from '../data';
+import { asString, isRecord, isUnsupported, loadData } from '../data';
 import { unsupportedText } from '../texts';
 import { escapeHtml } from './html';
 import { signalWhileInPage } from './lifetime';
@@ -8,8 +8,8 @@ export interface RuntimeDefinition<T extends VersionedData> {
     /** Class of the element that wraps one activity. */
     className: string;
     data: DataContract<T>;
-    /** Markup of the activity, with every author text escaped. */
-    render(data: T): string;
+    /** Markup of the activity, with every author text escaped. The id is empty if it is not known yet. */
+    render(data: T, instanceId: string): string;
     /**
      * Bring the rendered markup to life. Called once for each activity on the page. `signal` aborts when the activity
      * leaves the page: release with it whatever is started outside its elements (listeners on the document, timers,
@@ -20,7 +20,7 @@ export interface RuntimeDefinition<T extends VersionedData> {
 
 /** What `ideviceNode.js` and `exe_export.js` expect of the export object of a JSON iDevice. */
 export interface ClassicRuntime {
-    renderView(data: unknown, accessibility: unknown, template: string): string | false;
+    renderView(data: unknown, accessibility: unknown, template: string, instanceId?: string): string | false;
     renderBehaviour(data: unknown): void;
     init(): void;
 }
@@ -31,11 +31,11 @@ const unsupportedNotice = (data: unknown): string =>
 
 export function createRuntime<T extends VersionedData>(definition: RuntimeDefinition<T>): ClassicRuntime {
     return {
-        renderView(data, _accessibility, template) {
+        renderView(data, _accessibility, template, instanceId) {
             if (!isRecord(data) || Object.keys(data).length === 0) return false;
             const activity = isUnsupported(definition.data, data)
                 ? unsupportedNotice(data)
-                : definition.render(loadData(definition.data, data));
+                : definition.render(loadData(definition.data, data), instanceId || asString(data.ideviceId));
             const content = `<div class="exe-activity ${definition.className}">${activity}</div>`;
             // A function, because `$&` and the like are special in a replacement string.
             return (template || '{content}').replace('{content}', () => content);

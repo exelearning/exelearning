@@ -7,7 +7,7 @@
 import { asArray, asString, isRecord } from '../../shared/idevice/data';
 import { gradingTextDefinitions } from '../../shared/idevice/editor/grading';
 import { MIN_OPTIONS } from '../../shared/idevice/questions/choice/data';
-import { plainTextOf, type RichText, richTextFrom } from '../../shared/idevice/richText';
+import { isBlank, type RichText, richTextFrom } from '../../shared/idevice/richText';
 import { escapeHtml } from '../../shared/idevice/runtime/html';
 import type { TextKey } from './data';
 import { formBuilderForStorage, validateFormBuilder } from './editor';
@@ -27,12 +27,14 @@ function isKnownQuestion(raw: unknown): raw is Record<string, unknown> {
         options.length >= MIN_OPTIONS &&
         options.every(isOption) &&
         (raw.selectionType === 'multiple' || (raw.selectionType === 'single' && right === 1)) &&
-        [raw.feedbackRight, raw.feedbackWrong, raw.feedback, raw.suggestion, raw.hint].every(isTextOrMissing)
+        [raw.feedbackRight, raw.feedbackWrong, raw.feedback, raw.suggestion, raw.hint].every(isTextOrMissing) &&
+        // Only one place for both.
+        (isBlankHtml(raw.suggestion) || isBlankHtml(raw.hint))
     );
 }
 
 /** Texts of the Form that the learner reads, as the Form writes them, and the ones that say the same here. */
-const formTexts = (): { key: string; written: string; same: TextKey[] }[] => [
+const formTexts = (): { key: string; written: string; same: TextKey[]; onlyIn?: string }[] => [
     // Those of the shared grading code are the same in both, but for the first, whose text is not.
     ...gradingTextDefinitions(c_('Form'))
         .filter(({ key }) => key !== 'msgYouScore')
@@ -50,23 +52,41 @@ const formTexts = (): { key: string; written: string; same: TextKey[] }[] => [
     { key: 'msgYouScore', written: c_('You scores is'), same: ['score', 'msgYouScore'] },
     { key: 'msgTestResultPass', written: c_('Congratulations! You passed the test'), same: ['passed'] },
     { key: 'msgTestResultNotPass', written: c_('Sorry. You failed the test'), same: ['notPassed'] },
-    // No place for them in the Form builder.
-    { key: 'msgSingleSelectionHelp', written: c_('Multiple choice with only one correct answer'), same: [] },
-    { key: 'msgMultipleSelectionHelp', written: c_('Multiple choice with multiple corrects answers'), same: [] },
+    // No place for them in the Form builder. They are only seen in the questions of their type.
+    {
+        key: 'msgSingleSelectionHelp',
+        written: c_('Multiple choice with only one correct answer'),
+        same: [],
+        onlyIn: 'single',
+    },
+    {
+        key: 'msgMultipleSelectionHelp',
+        written: c_('Multiple choice with multiple corrects answers'),
+        same: [],
+        onlyIn: 'multiple',
+    },
 ];
 
 /** The texts the author changed, or null if any of them has no place here. The Form stores all of them. */
-function readTexts(raw: unknown): Partial<Record<TextKey, string>> | null {
+function readTexts(raw: unknown, selectionTypes: unknown[]): Partial<Record<TextKey, string>> | null {
     const stored = isRecord(raw) ? raw : {};
     const texts: Partial<Record<TextKey, string>> = {};
-    for (const { key, written, same } of formTexts()) {
+    for (const { key, written, same, onlyIn } of formTexts()) {
         const text = asString(stored[key]).trim();
-        if (!text || text === written) continue;
+        if (!text || text === written || (onlyIn && !selectionTypes.includes(onlyIn))) continue;
         if (!same.length) return null;
         for (const name of same) texts[name] = text;
     }
     return texts;
 }
+
+/** Text of the button that saves the score: the learner sees the one of the custom texts, if the author changed it. */
+function readSaveText(raw: Record<string, unknown>, older: unknown): unknown {
+    const own = isRecord(raw.msgs) ? asString(raw.msgs.msgSaveScore).trim() : '';
+    return own && own !== c_('Save score') ? own : (raw.textButtonScorm ?? older);
+}
+
+const isBlankHtml = (raw: unknown): boolean => isBlank({ format: 'html', value: asString(raw) });
 
 /** An option of the Form: whether it is right, its text and, only from 2.9, its feedback as HTML. */
 const readOption = (raw: unknown, position: number) => {
@@ -100,8 +120,8 @@ function readQuestion(raw: Record<string, unknown>) {
             raw.feedbackWrong,
             options.filter(option => !option.right),
         ),
-        // The Form stores it as text; 2.9, as HTML.
-        hint: asString(raw.suggestion) || plainTextOf({ format: 'html', value: asString(raw.hint) }),
+        // The one of the Form or the one of 2.9. The Form shows its own as HTML, although it is written as text.
+        hint: richTextFrom(asString(isBlankHtml(raw.suggestion) ? raw.hint : raw.suggestion)),
         ...(raw.selectionType === 'multiple'
             ? { type: 'multiple-choice', correctOptionIds: right.map(option => option.id) }
             : { type: 'single-choice', correctOptionId: right[0]?.id }),
@@ -114,14 +134,18 @@ function readQuestion(raw: Record<string, unknown>) {
  */
 export function fromForm(raw: Record<string, unknown>) {
     const questions = asArray(raw.questionsData);
-    const texts = readTexts(raw.msgs);
-    if (!questions.every(isKnownQuestion) || !texts || asString(raw.eXeIdeviceTextAfter).trim()) return null;
+    if (!questions.every(isKnownQuestion) || !isBlankHtml(raw.eXeIdeviceTextAfter)) return null;
+    const texts = readTexts(
+        raw.msgs,
+        questions.map(question => question.selectionType),
+    );
+    if (!texts) return null;
     const scorm = isRecord(raw.exportScorm) ? raw.exportScorm : {};
     const data = formBuilderForStorage({
         // The grading keys are the same in both.
         ...raw,
         isScorm: raw.isScorm ?? (scorm.saveScore ? 1 : 0),
-        textButtonScorm: raw.textButtonScorm ?? scorm.buttonTextSave,
+        textButtonScorm: readSaveText(raw, scorm.buttonTextSave),
         version: 1,
         instructions: richTextFrom(asString(raw.eXeFormInstructions)),
         questions: questions.map(readQuestion),
@@ -144,8 +168,9 @@ export function fromForm(raw: Record<string, unknown>) {
 }
 
 /**
- * Load the texts for learners in the language of the project before it replaces the open one: the application does it
- * when that language changes, which is after the conversion. If they cannot be loaded, the project opens all the same.
+ * Load the texts for learners in the language of the project that is going to be imported, which are the ones its Forms
+ * have: the application does it when that language changes, which is after the conversion. If the project is added to
+ * the open one, load those of the open one again later. If they cannot be loaded, the import goes on all the same.
  */
 export async function loadTextsOfProject(language: string | undefined): Promise<void> {
     const { eXeLearning } = globalThis as unknown as {

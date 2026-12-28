@@ -187,6 +187,29 @@ describe('import of a Form as a Form builder', () => {
 
     it('is not converted if a text of the author has no place in the Form builder', () => {
         expect(fromForm({ ...form(), msgs: { msgSingleSelectionHelp: 'Only one, sailor' } })).toBeNull();
+        // Never seen: there is no question of that type.
+        expect(fromForm({ ...form(), msgs: { msgMultipleSelectionHelp: 'Several, sailor' } })).not.toBeNull();
+    });
+
+    it('keeps the format of the hint, which the Form shows as HTML', () => {
+        const hintOf = (change: Record<string, unknown>) =>
+            (fromForm({ ...form(), questionsData: [{ ...single(), ...change }] })?.questions[0] as { hint?: unknown })
+                ?.hint;
+        const image = '<p><img src="asset://x/a.png" alt="map"></p>';
+        expect(hintOf({ suggestion: '', hint: image })).toEqual(html(image));
+        expect(hintOf({ suggestion: 'Use <b>bold</b>' })).toEqual(html('Use <b>bold</b>'));
+        expect(hintOf({ suggestion: 'A &amp; B' })).toBe('A & B');
+        // Two hints and one place: it stays a Form.
+        expect(hintOf({ suggestion: 'One', hint: '<p>Two</p>' })).toBeUndefined();
+    });
+
+    it('keeps the text of the button that saves the score', () => {
+        const saved = (msgSaveScore: string) => fromForm({ ...form(), msgs: { msgSaveScore } })?.textButtonScorm;
+        expect([saved('Send to teacher'), saved('Save score')]).toEqual(['Send to teacher', 'Send']);
+    });
+
+    it('is converted if the text after the activity is blank', () => {
+        expect(fromForm({ ...form(), eXeIdeviceTextAfter: '<p>&nbsp;</p>' })).not.toBeNull();
     });
 
     const right = [true, 'Rome'];
@@ -295,6 +318,13 @@ describe('import of a Form as a Form builder', () => {
             const language = ydoc.getMap('metadata').get('language') as string;
             expect(asked).toEqual([language]);
             expect(JSON.stringify(ydoc.getArray('navigation').toJSON())).toContain(`${language}: Check`);
+
+            // Added to an open project: its Forms have the texts of their language, and the open one gets its own back.
+            ydoc.getMap('metadata').set('language', 'eu');
+            const again = new Uint8Array(await file.arrayBuffer());
+            await new ElpxImporter(ydoc, null, silent).importFromBuffer(again, { clearExisting: false });
+            expect(asked.splice(1)).toEqual([language, 'eu']);
+            expect(JSON.stringify(ydoc.getArray('navigation').toJSON())).not.toContain('eu: Check');
 
             await loadTextsOfProject(undefined);
             expect(asked).toHaveLength(1);

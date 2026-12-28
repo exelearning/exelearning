@@ -216,6 +216,9 @@ describe('isPassed', () => {
     it('uses the one of the activity, or 5, if the page does not say', () => {
         expect([isPassed(3, 4, data, {}), isPassed(2, 4, data, {})]).toEqual([true, false]);
         expect([isPassed(2, 4, createGrading(), {}), isPassed(1, 4, createGrading(), {})]).toEqual([true, false]);
+        // As the progress report rounds them.
+        expect(isPassed(11, 25, { ...data, passScoreCustom: 4.4 }, {})).toBe(true);
+        expect(isPassed(22, 25, { ...data, passScoreCustom: 8.8 }, {})).toBe(true);
         // Any mark passes.
         expect(isPassed(0, 4, { ...data, passScoreCustom: 0 }, {})).toBe(true);
     });

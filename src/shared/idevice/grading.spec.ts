@@ -47,6 +47,11 @@ describe('grading data', () => {
         expect(parseGrading({ isScorm: 7, passScoreMode: 'other', weighted: null })).toEqual(createGrading());
     });
 
+    it('reads a weight that cannot be used as 100, as the shared code does', () => {
+        const weights = [0, -1, '', 'x', 1, '40', 200].map(weighted => parseGrading({ weighted }).weighted);
+        expect(weights).toEqual([100, 100, 100, 100, 1, 40, 100]);
+    });
+
     it('gives the shared code every text, from the author or the default one', () => {
         const defaults = Object.fromEntries(GRADING_TEXT_KEYS.map(key => [key, `default ${key}`]));
         const texts = Object.fromEntries(GRADING_TEXT_KEYS.map(key => [key, '']));

@@ -10,7 +10,7 @@ import { multipleChoiceRuntime } from '../../shared/idevice/questions/multiple-c
 import { shareOf } from '../../shared/idevice/questions/share';
 import { singleChoiceRuntime } from '../../shared/idevice/questions/single-choice/runtime';
 import { type ClassicRuntime, createRuntime } from '../../shared/idevice/runtime/bridge';
-import { ActivityGrading, type GradingPage, isPassed } from '../../shared/idevice/runtime/grading';
+import { ActivityGrading, evaluationMark, type GradingPage, isPassed } from '../../shared/idevice/runtime/grading';
 import { escapeHtml, figure, richHtml } from '../../shared/idevice/runtime/html';
 import { ActivityTimer, renderTimer, type TimerTexts } from '../../shared/idevice/runtime/timer';
 import { countParts } from '../../shared/idevice/format';
@@ -45,13 +45,14 @@ const timerTexts = (data: FormBuilderData): TimerTexts => ({
     timeOver: textFor(data, 'timeOver'),
 });
 
-function render(data: FormBuilderData): string {
+function render(data: FormBuilderData, instanceId: string): string {
     // The buttons only work with JavaScript, so they stay hidden until the activity starts. Checking is the main action.
     const button = (className: string, key: 'check' | 'retry' | 'showAnswers') =>
         `<button type="button" class="exe-activity-button ${key === 'check' ? 'is-primary' : 'is-secondary'} ${className}" hidden>${escapeHtml(textFor(data, key))}</button>`;
     const each = data.behaviour.feedback === 'each';
     const answers = data.behaviour.showAnswers ? button(ANSWERS, 'showAnswers') : '';
-    const actions = `${each ? button(CHECK, 'check') : ''}${data.behaviour.retry ? button(RETRY, 'retry') : ''}${each ? answers : ''}`;
+    const { retry } = data.behaviour;
+    const actions = each ? `${button(CHECK, 'check')}${retry ? button(RETRY, 'retry') : ''}${answers}` : '';
     const limited = data.behaviour.timeLimit > 0;
     const instructions = richHtml(data.instructions);
     return `${instructions ? `<div class="exe-activity-text exe-activity-instructions">${instructions}</div>` : ''}
@@ -63,8 +64,9 @@ ${data.behaviour.oneByOne ? renderPager(pagerTexts(data)) : ''}
 <div class="exe-activity-end">
 <p class="exe-activity-score" role="status" tabindex="-1"></p>
 ${each ? '' : button(CHECK, 'check') + answers}
-${limited && data.behaviour.retry ? button(RESTART, 'retry') : ''}
-</div>`;
+${retry && (limited || !each) ? button(RESTART, 'retry') : ''}
+</div>
+${evaluationMark(data, instanceId)}`;
 }
 
 export function shuffled<T>(items: T[], random: () => number = Math.random): T[] {
@@ -106,7 +108,10 @@ function mount(
     });
     grading?.start(root).catch(error => console.error(error));
 
-    const showScore = () => {
+    /** `focused`: the focus goes to the score, which is then read once. A live region too would be read twice. */
+    const showScore = (focused = false) => {
+        if (focused) score.removeAttribute('role');
+        else score.setAttribute('role', 'status');
         const right = [...results.values()].filter(result => result === 'right').length;
         const finished = results.size === questions.length;
         const parts = countParts(textFor(data, 'score'), right, questions.length);
@@ -119,14 +124,17 @@ function mount(
             score.append(' ', message);
         }
         grading?.update(right, finished);
-        if (!timer || !finished) return;
-        // The time is for the whole activity, so trying again is too: question by question there would be no limit.
-        timer.stop();
-        for (const question of questions) {
-            const retry = question.element.querySelector<HTMLButtonElement>(`.${RETRY}`);
-            if (retry) retry.hidden = true;
+        if (!finished) return;
+        if (timer) {
+            // The time is for the whole activity, so trying again is too: question by question there would be no limit.
+            timer.stop();
+            for (const question of questions) {
+                const retry = question.element.querySelector<HTMLButtonElement>(`.${RETRY}`);
+                if (retry) retry.hidden = true;
+            }
         }
-        if (restart) restart.hidden = right === questions.length;
+        // Corrected at the end, the whole activity can always be done again, as in the Form.
+        if (restart) restart.hidden = data.behaviour.feedback === 'each' && right === questions.length;
     };
     const answersAll = root.querySelector<HTMLButtonElement>(`.exe-activity-end > .${ANSWERS}`);
     /** Questions the learner has failed and whose right answer is not in view yet. */
@@ -198,7 +206,7 @@ function mount(
     const finish = () => {
         for (const question of questions) if (!results.has(question)) check(question, true);
         offerCheck();
-        showScore();
+        showScore(true);
         // The button pressed is gone: the focus goes to the score, the closing of the activity.
         score.focus();
     };

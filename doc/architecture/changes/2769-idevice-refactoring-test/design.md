@@ -361,8 +361,8 @@ Usability study from the layout proposed in #2700 (review of 10 November 2026).
 
 Chosen on 2026-12-23, implemented on 2026-12-27.
 
-- Statement and feedback are plain text in a textarea; the author can turn on the editor for each one. Hint and
-  options are plain text. Instructions use it from the start.
+- Statement, feedback and hint are plain text in a textarea; the author can turn on the editor for each one. Options
+  are plain text. Instructions use it from the start.
 - **Why:** a normal quiz needs no rich text. An editor everywhere makes the form heavy and lets in pasted formatting;
   a textarea only would force authors to lose an image or a table to fix a typo in older content.
 - Older HTML, in any of these fields, is never lost without asking:
@@ -432,7 +432,10 @@ Chosen on 2026-12-23, implemented on 2026-12-27.
 - So are the share of the questions (D29) and the time limit (D30).
 - So are the texts the author changed. A `form` stores all of its texts, so only those that differ from the original are
   taken as changed. If one has no place in the Form builder, such as the help over the options, the activity stays a
-  `form`.
+  `form`, unless no question of that type shows it. A project added to an open one is read with the texts of its own
+  language. If the language of a project was changed after saving a `form`, its texts count as changed.
+- Not kept: the alternative text of the icon of the suggestion, as there is no icon.
+- The hint keeps its format: `form` shows it as HTML. With one hint of 2.9 and another of `form`, it stays a `form`.
 - So is the message for who reaches the minimum score, or does not, which `form` always shows. Here it is a setting, off
   in new activities: not every activity is a test. Plain text after the score, in its own element.
 - Strict: if any question or option is not exactly as expected, or a question is not complete (no statement, an empty
@@ -522,6 +525,8 @@ Chosen on 2026-12-28, although the issue asked to commit them.
   in both places. The words are always at the end of the row, in the same place whatever the length of the option; in
   a narrow column, always below the text.
 - There is no button when nothing is wrong. Trying again takes the answer away.
+- Trying again is of the same size as correcting: question by question, only what was wrong; all at the end, the whole
+  activity, always, as in `form`. Then a screen reader is told the score, which gets the focus, and not every result.
 - Each type of question says how to do it (`showSolution` and `focusSolution` in `ActiveQuestion`).
 
 ### D28. One question at a time

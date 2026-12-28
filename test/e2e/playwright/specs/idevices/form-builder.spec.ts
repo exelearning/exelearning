@@ -226,11 +226,48 @@ test.describe('form-builder iDevice', () => {
         await preview.getByRole('button', { name: 'Show answers' }).click();
         await expect(france).toBeHidden();
         await expect(italy.locator('.exe-activity-option', { hasText: 'Correct answer' })).toBeFocused();
+        await preview.getByRole('button', { name: 'Try again' }).click();
+        await expect(italy).toBeFocused();
+        await expect(preview.locator('input:checked')).toHaveCount(0);
+        await expect(check).toBeHidden();
 
         // On paper, all of them.
         await page.emulateMedia({ media: 'print' });
         await expect(preview.locator('.exe-activity-question').nth(1)).toHaveCSS('display', 'block');
         await page.emulateMedia({ media: null });
+    });
+
+    test('counts in the progress report from the first time it is saved', async ({
+        authenticatedPage: page,
+        createProject,
+    }) => {
+        await openWorkarea(page, await createProject(page, 'Form builder report'));
+        await addIdevice(page, 'form-builder');
+        const node = page.locator(NODE).first();
+        const id = (await node.getAttribute('id')) as string;
+        await node.locator('textarea').first().fill('Capital of Italy?');
+        await node.locator('.exe-kit-option .exe-kit-input').nth(0).fill('Rome');
+        await node.locator('.exe-kit-option .exe-kit-input').nth(1).fill('Venice');
+        await node.locator('input[type="radio"]').first().check();
+        await node.getByRole('tab', { name: 'Grading' }).click();
+        await node.getByLabel('Progress report', { exact: true }).check();
+        const report = await node.getByLabel('Identifier').inputValue();
+        await saveIdevice(page, id);
+
+        await addIdevice(page, 'progress-report');
+        await expect(page.locator('#informeEEvaluationID')).toHaveValue(report);
+        const row = `[data-component-id="${id}"]`;
+        await expect(page.locator(`#informeEPages ${row}`)).toHaveAttribute('data-is-evaluable', 'true');
+        const reportNode = page.locator('#node-content .idevice_node.progress-report');
+        await saveIdevice(page, (await reportNode.getAttribute('id')) as string);
+
+        expect(await waitForPreviewContent(page, 30000)).toBe(true);
+        const frame = getPreviewFrame(page);
+        await frame.locator('.exe-form-builder').getByRole('radio', { name: 'Rome' }).check();
+        await frame.locator('.exe-form-builder .exe-activity-check').click();
+        const item = frame.locator(`.IFPP-ComponentItem${row}`);
+        await expect(item).toHaveAttribute('data-is-evaluable', 'true');
+        await expect(item.locator('.IFPP-ComponentScore')).toHaveText('10');
     });
 
     test('asks only a share of the questions', async ({ authenticatedPage: page, createProject }) => {

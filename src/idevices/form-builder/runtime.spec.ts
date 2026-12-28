@@ -195,7 +195,58 @@ describe('form-builder runtime', () => {
         const blank = card(host, 1);
         expect(blank.result().className).toContain('is-wrong');
         expect(blank.element.querySelectorAll('input:disabled')).toHaveLength(2);
-        expect(blank.retry().hidden).toBe(false);
+        expect(blank.element.querySelector('.exe-activity-retry')).toBeNull();
+    });
+
+    it('starts the whole activity again when correcting at the end, also if everything was right', () => {
+        const host = show(sample({ feedback: 'end', oneByOne: true }));
+        const [all, restart] = ['check', 'restart'].map(name =>
+            query<HTMLButtonElement>(`.exe-activity-end > .exe-activity-${name}`, host),
+        );
+        query<HTMLButtonElement>('.exe-activity-next', host).click();
+        for (const position of [0, 1]) card(host, position).answer('a');
+        expect(restart.hidden).toBe(true);
+        all.click();
+        expect([score(host), restart.hidden]).toEqual(['Score: 2 / 2', false]);
+        restart.click();
+        expect([score(host), restart.hidden]).toEqual(['', true]);
+        expect(host.querySelectorAll('input:checked, input:disabled')).toHaveLength(0);
+        expect(document.activeElement).toBe(card(host, 0).element);
+    });
+
+    it('tells a screen reader the score once, and not every result, when correcting at the end', () => {
+        const live = (host: Element) =>
+            [...host.querySelectorAll('[role="status"]')].filter(element => element.textContent?.trim()).length;
+        const host = show(sample({ feedback: 'end' }));
+        query<HTMLButtonElement>('.exe-activity-end > .exe-activity-check', host).click();
+        // Neither the results nor the score, which has the focus.
+        expect(live(host)).toBe(0);
+        query<HTMLButtonElement>('.exe-activity-restart', host).click();
+        expect(card(host, 0).result().getAttribute('role')).toBe('status');
+        const each = show(sample({}, 'two'));
+        card(each, 0).answer('a');
+        card(each, 0).check().click();
+        expect(live(each)).toBe(1);
+    });
+
+    it('tells the progress report that it counts', () => {
+        const data = { ...sample(), evaluation: true, evaluationID: 'report1' };
+        const view = (id?: string) => runtime.renderView(data, null, '{content}', id) as string;
+        // The expression of the progress report.
+        const found = (html: string) => html.match(/data-id="([^"]+)"[^>]*data-evaluationid="([^"]+)"/)?.slice(1);
+        expect(found(view())).toEqual(['one', 'report1']);
+        // The workarea gives the id apart: the data does not have it the first time.
+        expect(found(view('other'))).toEqual(['other', 'report1']);
+        expect(view()).toContain('data-evaluationb="true"');
+        expect(runtime.renderView(sample(), null, '{content}')).not.toContain('data-evaluation');
+    });
+
+    it('shows the format of a hint', () => {
+        const withHint = (hint: unknown) =>
+            runtime.renderView({ ...sample(), questions: [{ ...question('q1'), hint }] }, null, '{content}') as string;
+        const link = '<a href="x">this</a>';
+        expect(withHint({ format: 'html', value: `<p>See ${link}</p>` })).toContain(link);
+        expect(withHint({ format: 'html', value: '<p>&nbsp;</p>' })).not.toContain('exe-activity-hint');
     });
 
     it('shows the feedback itself and not a copy, also after trying again', () => {
@@ -249,8 +300,9 @@ describe('form-builder runtime', () => {
         expect(card(host, 1).element.querySelectorAll('.exe-activity-solution')).toHaveLength(1);
         expect(score(host)).toBe('Score: 1 / 2');
 
-        card(host, 1).retry().click();
+        query<HTMLButtonElement>('.exe-activity-restart', host).click();
         expect(answers.hidden).toBe(true);
+        expect(host.querySelector('.exe-activity-solution')).toBeNull();
         card(host, 1).answer('b');
         all.click();
         expect(answers.hidden).toBe(false);
@@ -331,7 +383,6 @@ describe('form-builder runtime', () => {
             expect(shown(host)).toBe('Time is up.');
             expect(score(host)).toBe('Score: 1 / 2');
             expect(document.activeElement).toBe(query('.exe-activity-score', host));
-            expect(card(host, 1).retry().hidden).toBe(true);
 
             button(host, 'restart').click();
             expect([shown(host), score(host), button(host, 'restart').hidden]).toEqual(['Left: 1:00', '', true]);
@@ -402,8 +453,9 @@ describe('form-builder runtime', () => {
             query<HTMLButtonElement>('.exe-activity-end > .exe-activity-answers', host).click();
             expect(inView(host)).toEqual([card(host, 0).element]);
             expect(document.activeElement?.textContent).toContain('Correct answer');
-            card(host, 0).retry().click();
-            expect(all.hidden).toBe(false);
+            query<HTMLButtonElement>('.exe-activity-restart', host).click();
+            // From the first question: the button waits for the last one again.
+            expect(all.hidden).toBe(true);
         });
 
         it('follows the order in which the questions are seen', () => {
@@ -448,13 +500,13 @@ describe('form-builder runtime', () => {
         expect(score(host)).toBe('2 questions, 1 right');
     });
 
-    it('brings the common button back when a question is tried again', () => {
+    it('brings the common button back when the activity is tried again', () => {
         const host = show(sample({ feedback: 'end' }));
         const all = query<HTMLButtonElement>('.exe-activity-end > .exe-activity-check', host);
         card(host, 0).answer('b');
         card(host, 1).answer('a');
         all.click();
-        card(host, 0).retry().click();
+        query<HTMLButtonElement>('.exe-activity-restart', host).click();
         expect(all.hidden).toBe(false);
     });
 
