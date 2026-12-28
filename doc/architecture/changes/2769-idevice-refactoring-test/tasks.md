@@ -16,23 +16,40 @@ findings in [research.md](research.md). Update this file as work lands.
 
 ## Next steps
 
-1. Review the adjusted version (D9–D11, D13, D14) in the application.
-2. Grading: wrap the existing shared SCORM code with types.
-3. Done except the feedback per option: rich text (D18): the editor in the instructions and, optional,
-   in statement and feedback; feedback per option (D2).
-4. Try the SCORM packages in a real LMS and the ePub in real readers. The exports are checked by
-   `form-builder-export.spec.ts`.
+In this order (chosen on 2026-12-28):
+
+1. Complete `form-builder` so that converting a Form loses nothing (D21):
+   - [ ] Button to show the answers.
+   - [ ] Slider: one question at a time.
+   - [ ] Share of the questions.
+   - [ ] Time limit.
+   - [ ] Leave the activity as a `form` if a question or an option is not recognized.
+2. - [ ] Take the generated files out of Git (D25), also in the E2E by database, which do not run the whole build.
+   - [ ] Test that fails if an iDevice of the kit is missing from a list of the core (D23).
+3. - [ ] Create questions with AI in `form-builder`.
+4. - [ ] Image gallery with the kit, in a minimal version: image field with alternative text and authorship, several
+     images at once, list with thumbnails and older data. With it, measure the repeated code (D24) and test the
+     additional libraries (D23).
+5. - [ ] Presentation.
+
+Not placed yet: feedback per option (D2).
 
 ## Required before publishing the first iDevice of the kit
 
 Only if the proposal is approved:
 
 - [ ] Exporter: write the notice for data of a later version in the page itself, instead of the stored markup (D3).
+- [ ] Importer: the server and the CLI convert a Form as the browser does (D21).
 
 ## Open questions
 
 - **Section data**: shape of Grading.
-- **Registration lists (R4)**: `form-builder` is in the hard-coded list of the exporter; derive it from `config.xml`?
+- **Text after the activity**: `form` and others have it, and it is always shown, whether or not the learner has
+  answered. Either a common setting of every activity, or removed from all of them and converted into a Text iDevice
+  after the activity, in the same box. The first keeps an activity in one piece; the second leaves one field less in
+  every iDevice. A message shown *on finishing* would be something else, which a Text iDevice cannot do.
+- **If the proposal is adopted**: automatic registration from `src/idevices/` (D23, R4), a registry of conversions (D21)
+  and, depending on what is measured, the code of the kit shared by every iDevice (D24).
 - **Style guide page**: location and format (components phase).
 - **`customField`**: the way out for what the catalogue does not cover needs explaining before it is used.
 
@@ -104,6 +121,10 @@ Only if the proposal is approved:
   build. ePub pages are XHTML: markup inserted while the activity runs must be valid XML (`<br />`, `<img … />`).
   Fixed in the kit and in `showEvaluationIcon` (`common.js`), which failed in every iDevice with progress report.
   Found and left as it was: `Scorm2004Exporter` does not add the eXeLearning logo to the package.
+
+- 2026-12-27: grading checked in Moodle (`mod_exescorm` and `mod_exelearning`) and formulas of the ePub in Calibre.
+- 2026-12-28: answers to an external review of the proposal recorded: conversion without loss (D21), no manifest (D23),
+  repeated code (D24), generated files (D25), one proposal (D26) and tracking left out (D16).
 
 ## References
 

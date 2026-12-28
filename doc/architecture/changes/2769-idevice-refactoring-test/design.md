@@ -307,6 +307,11 @@ Usability study from the layout proposed in #2700 (review of 10 November 2026).
 - Export: `runtime/grading.ts` gives the shared code types and calls it; it does not reimplement it. It loads the
   SCORM scripts as `initGame` does. Without the shared code the activity still works and scores nothing.
 - Kept from the shared code: the manual save button opens an `alert()` for the learner.
+- A common tracking interface with an adapter for each destination (SCORM, Moodle, `postMessage`…) is left out of this
+  proposal (2026-12-28) and may be proposed later. It would change how every graded iDevice sends its score, not only
+  the new ones. The kit is ready for it: an iDevice only tells how many answers are right and whether the learner has
+  finished (`ActivityGrading.update`), so only `runtime/grading.ts` would change. Limit: the score is sent, not the
+  answers.
 
 ### D17. Every text the learner reads can be changed by the author
 
@@ -401,16 +406,27 @@ Chosen on 2026-12-23, implemented on 2026-12-27.
 ### D21. A Form of selection questions becomes a Form builder when a project is imported
 
 - `form-builder/importForm.ts`, called once in `ElpxImporter.ts`. It also serves eXeLearning 2.9, whose Multichoice and
-  Multiselect the importer already turns into a `form`. No button, report or way back: it is a demonstration.
+  Multiselect the importer already turns into a `form`. No button, report or way back.
+- Chosen on 2026-12-28: the conversion is **automatic, and must lose nothing**. A "Convert" button was discarded: the
+  author would have to go activity by activity and tell apart two iDevices that are almost the same. What the Form
+  builder cannot do yet stays a `form`, whole. Only selection questions, single and multiple, because this is a
+  demonstration.
 - One check: every question of selection, and no time limit, share of the questions or text after the activity. With
   anything else the activity stays a `form`, whole.
-- Not kept: the button to show the answers and the slider, which the Form builder does not have. The feedback of each
-  option of 2.9, which `form` stores and does not show, goes to the feedback of the question.
+- **Not met yet**: the button to show the answers (on by default in `form`) and the slider are lost without notice. The
+  Form builder will have both, and also the share of the questions and the time limit, so that those activities are
+  converted too. An entry of the list of questions or options that is not recognized is dropped or left empty today; it
+  will leave the activity as a `form`.
+- The text after the activity is open to debate (see [tasks.md](tasks.md)); an activity that has it stays a `form`.
+- The feedback of each option of 2.9, which `form` stores and does not show, goes to the feedback of the question.
 - What was imported as a `form` could be printed, so the Form builder has its own worksheet adapter
   (`FormBuilderWorksheetAdapter.ts`), which reads the data with the code of the iDevice.
 - The data goes through `formBuilderForStorage` and `render`, the same as when the editor saves.
 - Limits: a project already on a server is not converted, nor an import made by the server or the CLI, where the
-  texts for learners cannot be translated.
+  texts for learners cannot be translated. The same file gives two results, so this has to be solved before publishing:
+  `trueFalseMessages.ts` already carries its texts translated, generated from the catalogues.
+- The shared importer imports the code of one iDevice. It is a deliberate shortcut of the demonstration (one file and
+  three calls). With more conversions, a registry that the importer goes through, as `HandlerRegistry.ts` does for 2.9.
 - The texts for learners are loaded in the language of the project before converting (`loadTextsOfProject`): the
   application loads them when the language changes, which is too late.
 - A question without a right option marked is converted as it is. It should be an error of every import, also for
@@ -424,9 +440,54 @@ Chosen on 2026-12-23, implemented on 2026-12-27.
 - The result of a question is moved into view, not copied: the effects in it (accordion, tabs) are started with the
   page and a copy would lose them.
 
+### D23. No manifest: only the exceptions are declared
+
+Chosen on 2026-12-28. Not implemented: today `form-builder` is added by hand to several lists of the core.
+
+- Being in `src/idevices/` is enough to register an iDevice. The build already goes through that folder and can write
+  the lists. Only an exception is declared, inside the iDevice.
+- **Why:** a manifest of capabilities would repeat the same answer in every iDevice. Checked in the 53 of today:
+  - Data as JSON: 17 have it. The other 36 use the older system; the kit always stores JSON.
+  - Formulas in that data: 5 of the 17. No reason for a new iDevice not to admit them. The exception is the *field*, not
+    the iDevice: a password or the text of a button must not be converted. Each field of the kit knows it, instead of
+    the list of names of the core (`NON_RENDERABLE_JSON_KEYS`).
+  - Printing: 31 of 53. The only real exception, as a map or a video may have no version on paper: `print: false`.
+  - Conversion of older content: only if the iDevice brings a converter, so there is nothing to declare.
+- Additional libraries are found by the build too. Today the browser has them in lists written by hand
+  (`IDEVICE_JS_DEPENDENCIES` and `IDEVICE_CSS_DEPENDENCIES`). The Image gallery, with `simple-lightbox`, will test it.
+- Until then, a test will fail if an iDevice of `src/idevices/` is missing from a list, or has neither a printable
+  version nor `print: false`. Today nothing warns about it.
+
+### D24. The code of the kit is repeated in each iDevice, for now
+
+- Each iDevice is built with its own copy of the kit, so it is self-contained and the exporter knows nothing about it.
+  The common styles are loaded once per page, from `base.css`.
+- Size of the learner view on 2026-12-28: `form-builder`, 27 KB (7.6 KB with gzip); `form`, which has more types of
+  question, 84 KB (18.4 KB).
+- There will be as many iDevices as today, so the copy may not be worth it. It will be measured with the second iDevice
+  of the kit. Sharing the code would change the build and the exporter, not the iDevices.
+
+### D25. The generated files stay out of Git
+
+Chosen on 2026-12-28. Not implemented: they are still committed, as the issue asked.
+
+- The scripts and styles built from `src/idevices/` will be ignored and generated by `make bundle`, like
+  `app.bundle.js` and `slide-editor.bundle.js`. `config.xml` and what is written by hand stay in Git.
+- **Why:** the test that compares them depends on the version of Bun, which may write the same code in another way (it
+  happened between 1.3.11 and 1.5.0), and a change in the kit would modify the files of every iDevice.
+
+### D26. One proposal in one branch
+
+- The branch is a prototype to try, not a change to merge. What is asked is an opinion on usability, visual design and
+  the general idea (architecture, way of developing, robustness), not a review line by line.
+- **Why:** splitting it now would cost development and management time for something that may not be adopted. If it is,
+  the pull requests will be made from this branch, which will then be deleted without merging it.
+- It will show two iDevices of different kinds: one with questions and grading (`form-builder`) and one without them
+  (Image gallery), to check that the kit is not only for quizzes.
+
 ### D12. First version: what is left out
 
-- Not yet: the feedback per option of D2. Grading is in (D16), not yet checked in a real LMS.
+- Not yet: the feedback per option of D2. Grading is in (D16).
 
 ## From the issue (accepted scope)
 
