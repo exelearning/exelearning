@@ -3874,14 +3874,18 @@ class AssetManager {
     };
 
     // Pattern 1: {{context_path}}/path/to/file.jpg
-    // After a double quote, or when it is the whole value, an apostrophe is part of
-    // the file name ("l'ete.png"). Anywhere else it may be what closes the path.
-    const contextPathRegex = /(^|")\{\{context_path\}\}\/([^"<>]+)|\{\{context_path\}\}\/([^"'<>]+)/g;
-    convertedHTML = convertedHTML.replace(contextPathRegex, (fullMatch, opening = '', quotedPath, loosePath) => {
-      const assetPath = quotedPath ?? loosePath;
-      const url = findAssetUrl(assetPath);
-      if (url) return opening + url;
-      console.warn(`[AssetManager] Asset not found for path: ${assetPath}`);
+    // The path ends at the quote that closes it, before the backslash that escapes that quote in
+    // JSON. After a double quote, or at the start of the value, an apostrophe may be part of the
+    // file name ("l'ete.png"), so the whole path is tried first. Anywhere else it closes the path.
+    const contextPathRegex = /("?)\{\{context_path\}\}\/((?:(?!\{\{context_path\}\})[^"<>\\])+)/g;
+    convertedHTML = convertedHTML.replace(contextPathRegex, (fullMatch, quote, path, offset) => {
+      const [upToApostrophe] = path.split("'", 1);
+      const candidates = quote || offset === 0 ? [path, upToApostrophe] : [upToApostrophe];
+      for (const assetPath of candidates) {
+        const url = assetPath && findAssetUrl(assetPath);
+        if (url) return quote + url + path.slice(assetPath.length);
+      }
+      console.warn(`[AssetManager] Asset not found for path: ${candidates[0]}`);
       return fullMatch;
     });
 
