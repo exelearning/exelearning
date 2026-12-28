@@ -343,10 +343,10 @@ describe('form-builder edition', () => {
         buttonNamed('Settings').click();
         const toggles = [...document.querySelectorAll('.exe-kit-group-toggle')];
         expect(toggles.map(toggle => [toggle.textContent, toggle.getAttribute('aria-expanded')])).toEqual([
-            ['Order', 'true'],
+            ['Presentation', 'true'],
             ['Answers', 'true'],
         ]);
-        expect(document.querySelectorAll('.exe-kit-group-body:not([hidden]) input[type="checkbox"]')).toHaveLength(4);
+        expect(document.querySelectorAll('.exe-kit-group-body:not([hidden]) input[type="checkbox"]')).toHaveLength(5);
     });
 
     it('lets the author change every text the learner reads, in the Texts tab', () => {

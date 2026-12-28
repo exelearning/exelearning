@@ -14,6 +14,9 @@ const texts = {
     choose: 'Select an answer.',
     showAnswers: 'Show answers',
     solution: 'Correct answer',
+    previous: 'Previous',
+    next: 'Next',
+    position: 'Question %1 of %2',
     score: 'Score',
 };
 
@@ -254,6 +257,58 @@ describe('form-builder runtime', () => {
         expect(html).not.toContain('showAnswers');
     });
 
+    describe('one question at a time', () => {
+        const inView = (host: Element) =>
+            [...host.querySelectorAll<HTMLElement>('.exe-activity-question')].filter(item => !item.hidden);
+        const next = (host: Element) => query<HTMLButtonElement>('.exe-activity-next', host);
+
+        it('corrects each question in its turn', () => {
+            const host = show(sample({ oneByOne: true }));
+            expect(inView(host)).toEqual([card(host, 0).element]);
+            card(host, 0).answer('a');
+            card(host, 0).check().click();
+            next(host).click();
+            expect(inView(host)).toEqual([card(host, 1).element]);
+            card(host, 1).answer('a');
+            card(host, 1).check().click();
+            expect(score(host)).toBe('Score: 2 / 2');
+        });
+
+        it('offers the button that ends the activity at the last question, and goes to what was failed', () => {
+            const host = show(sample({ oneByOne: true, feedback: 'end' }));
+            const all = query<HTMLButtonElement>('.exe-activity > .exe-activity-check', host);
+            expect(all.hidden).toBe(true);
+            next(host).click();
+            expect(all.hidden).toBe(false);
+            card(host, 1).answer('a');
+            all.click();
+            expect(all.hidden).toBe(true);
+            expect(score(host)).toBe('Score: 1 / 2');
+            query<HTMLButtonElement>('.exe-activity > .exe-activity-answers', host).click();
+            expect(inView(host)).toEqual([card(host, 0).element]);
+            expect(document.activeElement?.textContent).toContain('Correct answer');
+            card(host, 0).retry().click();
+            expect(all.hidden).toBe(false);
+        });
+
+        it('follows the order in which the questions are seen', () => {
+            const random = Math.random;
+            Math.random = () => 0;
+            const host = show(sample({ oneByOne: true, shuffleQuestions: true }));
+            Math.random = random;
+            expect(inView(host).map(item => item.dataset.question)).toEqual(['q2']);
+            next(host).click();
+            expect(inView(host).map(item => item.dataset.question)).toEqual(['q1']);
+        });
+
+        it('leaves the whole list in the page, for who has no JavaScript', () => {
+            const html = runtime.renderView(sample({ oneByOne: true }), null, '{content}') as string;
+            expect(html).not.toMatch(/<fieldset[^>]*hidden/);
+            expect(html).toContain('<div class="exe-activity-pager" hidden>');
+            expect(runtime.renderView(sample(), null, '{content}')).not.toContain('exe-activity-pager');
+        });
+    });
+
     it('has no button for the answers if the author turned it off', () => {
         for (const feedback of ['each', 'end'] as const) {
             const data = sample({ feedback, showAnswers: false });
@@ -389,6 +444,7 @@ describe('form-builder data', () => {
             showAnswers: false,
             shuffleQuestions: false,
             shuffleOptions: false,
+            oneByOne: false,
         });
     });
 

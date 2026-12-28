@@ -5,12 +5,13 @@ import {
     type QuestionTexts,
     renderQuestions,
 } from '../../shared/idevice/questions/runtime';
+import { type PagerTexts, QuestionPager, renderPager } from '../../shared/idevice/questions/pager';
 import { multipleChoiceRuntime } from '../../shared/idevice/questions/multiple-choice/runtime';
 import { singleChoiceRuntime } from '../../shared/idevice/questions/single-choice/runtime';
 import { type ClassicRuntime, createRuntime } from '../../shared/idevice/runtime/bridge';
 import { ActivityGrading, type GradingPage } from '../../shared/idevice/runtime/grading';
 import { escapeHtml, richHtml } from '../../shared/idevice/runtime/html';
-import { format } from '../../shared/idevice/format';
+import { formatCount } from '../../shared/idevice/format';
 import { gradingMessages } from '../../shared/idevice/grading';
 import { type FormBuilderData, formBuilderData, textFor } from './data';
 
@@ -28,12 +29,11 @@ const questionTexts = (data: FormBuilderData): QuestionTexts => ({
     solution: textFor(data, 'solution'),
 });
 
-/**
- * The result at the end. A text without placeholders, as saved before it had them, is followed by the numbers; a
- * literal `%`, as in "100%", is not a placeholder.
- */
-const scoreText = (template: string, right: number, total: number): string =>
-    /%(\d|s)/.test(template) ? format(template, right, total) : format(`${template}: %1 / %2`, right, total);
+const pagerTexts = (data: FormBuilderData): PagerTexts => ({
+    previous: textFor(data, 'previous'),
+    next: textFor(data, 'next'),
+    position: textFor(data, 'position'),
+});
 
 function render(data: FormBuilderData): string {
     // The buttons only work with JavaScript, so they stay hidden until the activity starts. Checking is the main action.
@@ -47,6 +47,7 @@ function render(data: FormBuilderData): string {
 <div class="exe-activity-questions">
 ${renderQuestions(QUESTION_RUNTIMES, data.questions, questionTexts(data), actions)}
 </div>
+${data.behaviour.oneByOne ? renderPager(pagerTexts(data)) : ''}
 ${each ? '' : button(CHECK, 'check') + answers}
 <p class="exe-activity-score" role="status" tabindex="-1"></p>`;
 }
@@ -73,6 +74,9 @@ function mount(
     /** Questions whose right answer is in view. */
     const solved = new Set<ActiveQuestion>();
     const questions = mountQuestions(QUESTION_RUNTIMES, list, data.questions, questionTexts(data), instanceId, signal);
+    /** As the learner sees them. */
+    const ordered = data.behaviour.shuffleQuestions ? shuffled(questions) : questions;
+    if (data.behaviour.shuffleQuestions) list.append(...ordered.map(question => question.element));
 
     const grading = ActivityGrading.create({
         root,
@@ -88,7 +92,7 @@ function mount(
     const showScore = () => {
         const right = [...results.values()].filter(result => result === 'right').length;
         const finished = results.size === questions.length;
-        score.textContent = finished ? scoreText(textFor(data, 'score'), right, questions.length) : '';
+        score.textContent = finished ? formatCount(textFor(data, 'score'), right, questions.length) : '';
         grading?.update(right, finished);
     };
     const answersAll = root.querySelector<HTMLButtonElement>(`:scope > .${ANSWERS}`);
@@ -108,12 +112,21 @@ function mount(
             solved.add(question);
         }
         offerAnswers();
+        const first = ordered.find(question => failed.includes(question));
+        if (!first) return;
+        pager?.show(first);
         // The button just pressed is gone.
-        failed[0]?.focusSolution();
+        first.focusSolution();
     };
     answersAll?.addEventListener('click', () => showAnswers(unsolved()));
 
     const checkAll = root.querySelector<HTMLButtonElement>(`:scope > .${CHECK}`);
+    /** It ends the activity, so with one question at a time it waits until the learner gets to the last one. */
+    const offerCheck = () => {
+        if (checkAll) checkAll.hidden = results.size === questions.length || pager?.seenAll === false;
+    };
+    const pagerElement = root.querySelector<HTMLElement>(':scope > .exe-activity-pager');
+    const pager = pagerElement ? new QuestionPager(pagerElement, ordered, pagerTexts(data), () => offerCheck()) : null;
 
     const check = (question: ActiveQuestion, final = false) => {
         const result = question.check(final);
@@ -149,24 +162,21 @@ function mount(
             offerAnswers();
             retry.hidden = true;
             if (checkOne) checkOne.hidden = false;
-            if (checkAll) checkAll.hidden = false;
+            offerCheck();
             showScore();
             question.focusAnswer();
         });
     }
-    if (checkAll) {
-        checkAll.hidden = false;
-        checkAll.addEventListener('click', () => {
-            // As in the activities of eXeLearning with one button for everything: it ends the activity, and what has no
-            // answer does not count as right.
-            for (const question of questions) if (!results.has(question)) check(question, true);
-            checkAll.hidden = true;
-            showScore();
-            // The button is gone: the focus goes to the score, the closing of the activity.
-            score.focus();
-        });
-    }
-    if (data.behaviour.shuffleQuestions) list.append(...shuffled(questions).map(question => question.element));
+    offerCheck();
+    checkAll?.addEventListener('click', () => {
+        // As in the activities of eXeLearning with one button for everything: it ends the activity, and what has no
+        // answer does not count as right.
+        for (const question of questions) if (!results.has(question)) check(question, true);
+        offerCheck();
+        showScore();
+        // The button is gone: the focus goes to the score, the closing of the activity.
+        score.focus();
+    });
 }
 
 export const formBuilderRuntime = (page?: GradingPage): ClassicRuntime =>

@@ -151,6 +151,11 @@ describe('import of a Form as a Form builder', () => {
         expect(fromForm({ ...form(), addBtnAnswers: false })?.behaviour.showAnswers).toBe(false);
     });
 
+    it('keeps one question at a time', () => {
+        expect(fromForm({ ...form(), showSlider: true })?.behaviour.oneByOne).toBe(true);
+        expect(fromForm(form())?.behaviour.oneByOne).toBe(false);
+    });
+
     it('replaces the component, with the activity already written for the page', () => {
         const imported = importForm(component(form()));
         expect(imported).toMatchObject({

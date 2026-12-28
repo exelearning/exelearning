@@ -179,6 +179,60 @@ test.describe('form-builder iDevice', () => {
         await expect(activity.locator('.exe-activity-score')).toContainText('2 / 2');
     });
 
+    test('shows one question at a time and corrects them all at the end', async ({
+        authenticatedPage: page,
+        createProject,
+    }) => {
+        await openWorkarea(page, await createProject(page, 'Form builder one by one'));
+        await addIdevice(page, 'form-builder');
+        const node = page.locator(NODE).first();
+        const id = (await node.getAttribute('id')) as string;
+        const item = (position: number) => node.locator('.exe-kit-item').nth(position);
+        const fill = async (position: number, texts: string[]) => {
+            await item(position).locator('textarea').first().fill(texts[0]);
+            await item(position).locator('.exe-kit-option .exe-kit-input').nth(0).fill(texts[1]);
+            await item(position).locator('.exe-kit-option .exe-kit-input').nth(1).fill(texts[2]);
+            await item(position).locator('input[type="radio"]').first().check();
+        };
+        await fill(0, ['Capital of Italy?', 'Rome', 'Venice']);
+        await node.getByRole('button', { name: 'Add question' }).click();
+        await fill(1, ['Capital of France?', 'Paris', 'Lyon']);
+        await node.getByRole('tab', { name: 'Settings' }).click();
+        await node.getByLabel('Show one question at a time').check();
+        await node.getByLabel('When answers are corrected').selectOption({ label: 'All of them at the end' });
+        await saveIdevice(page, id);
+        // Each option takes the whole row, in the workarea too.
+        const list = await node.locator('.exe-activity-options').first().boundingBox();
+        const option = await node.locator('.exe-activity-option').first().boundingBox();
+        expect(option?.width).toBeCloseTo(list?.width ?? 0, 0);
+
+        expect(await waitForPreviewContent(page)).toBe(true);
+        const preview = getPreviewFrame(page).locator('.exe-form-builder');
+        const [italy, france] = ['Capital of Italy?', 'Capital of France?'].map(name =>
+            preview.getByRole('group', { name }),
+        );
+        const check = preview.getByRole('button', { name: 'Check' });
+        await expect(italy).toBeVisible();
+        await expect(france).toBeHidden();
+        await expect(check).toBeHidden();
+        await expect(preview.getByText('1 of 2', { exact: true })).toBeVisible();
+        await italy.getByRole('radio', { name: 'Venice' }).check();
+        await preview.getByRole('button', { name: 'Next' }).click();
+        await expect(italy).toBeHidden();
+        await expect(france).toBeFocused();
+        await france.getByRole('radio', { name: 'Paris' }).check();
+        await check.click();
+        await expect(preview.locator('.exe-activity-score')).toContainText('1 / 2');
+        await preview.getByRole('button', { name: 'Show answers' }).click();
+        await expect(france).toBeHidden();
+        await expect(italy.locator('.exe-activity-option', { hasText: 'Correct answer' })).toBeFocused();
+
+        // On paper, all of them.
+        await page.emulateMedia({ media: 'print' });
+        await expect(preview.locator('.exe-activity-question').nth(1)).toHaveCSS('display', 'block');
+        await page.emulateMedia({ media: null });
+    });
+
     test('lets the author change the texts of learners in the Texts tab, laid out in columns', async ({
         authenticatedPage: page,
         createProject,

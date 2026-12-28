@@ -977,6 +977,11 @@ html:not(.mode-teacher) .js .teacher-only {
     --exe-activity-button: #6c757d;
     --exe-activity-button-hover: #5c636a;
     --exe-activity-button-text: #fff;
+    /* The other buttons (.is-secondary): outlined in the text colour. Set them on .exe-activity-pager for its buttons only. */
+    --exe-activity-secondary: transparent;
+    --exe-activity-secondary-hover: var(--exe-activity-hover);
+    --exe-activity-secondary-text: currentColor;
+    --exe-activity-secondary-line: var(--exe-activity-line-strong);
     /* Lines and tints are made of the text colour, so they suit light and dark styles alike. */
     --exe-activity-line: color-mix(in srgb, currentColor 18%, transparent);
     --exe-activity-line-strong: color-mix(in srgb, currentColor 55%, transparent);
@@ -1144,19 +1149,62 @@ html:not(.mode-teacher) .js .teacher-only {
     line-height: 1.25;
     cursor: pointer;
 }
-.exe-activity .exe-activity-button:hover {
+.exe-activity .exe-activity-button:enabled:hover {
     border-color: var(--exe-activity-button-hover);
     background: var(--exe-activity-button-hover);
 }
-/* .is-primary is the main action of the activity; .is-secondary is outlined in the colour of the text. */
-.exe-activity .exe-activity-button.is-secondary {
-    border-color: var(--exe-activity-line-strong);
-    background: transparent;
-    color: inherit;
+/* One question at a time. Equal columns in a row as wide as its content: both buttons take the width of the longest. */
+.exe-activity-pager {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 0.5em 1em;
+    width: fit-content;
+    margin: 0 auto 1em;
+    text-align: center;
 }
-.exe-activity .exe-activity-button.is-secondary:hover {
-    border-color: var(--exe-activity-line-strong);
-    background: var(--exe-activity-hover);
+/* Room for "10 of 10", so that the buttons do not move. */
+.exe-activity-pager [role="status"] {
+    min-width: 4.5em;
+}
+.exe-activity .exe-activity-pager .exe-activity-button {
+    justify-content: center;
+    margin: 0;
+}
+@media (max-width: 30em) {
+    .exe-activity-pager {
+        grid-template-columns: 1fr 1fr;
+    }
+    .exe-activity-pager [role="status"] {
+        grid-row: 1;
+        grid-column: 1 / -1;
+    }
+}
+.exe-activity .exe-activity-button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+.exe-activity-question:focus {
+    outline: 0;
+}
+@media print {
+    /* On paper, all of them. !important, as in the rule of Bootstrap for [hidden]. */
+    .exe-activity .exe-activity-question[hidden] {
+        display: block !important;
+    }
+    .exe-activity .exe-activity-pager {
+        display: none;
+    }
+}
+/* .is-primary is the main action of the activity; .is-secondary, any other. */
+.exe-activity .exe-activity-button.is-secondary {
+    border-color: var(--exe-activity-secondary-line);
+    background: var(--exe-activity-secondary);
+    color: var(--exe-activity-secondary-text);
+}
+.exe-activity .exe-activity-button.is-secondary:enabled:hover {
+    border-color: var(--exe-activity-secondary-line);
+    background: var(--exe-activity-secondary-hover);
 }
 .exe-activity :is(.exe-activity-button, summary):focus-visible {
     outline: 2px solid var(--exe-activity-focus);

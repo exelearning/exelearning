@@ -20,6 +20,9 @@ export const ACTIVITY_TEXT_KEYS = [
     'solution',
     'hint',
     'choose',
+    'previous',
+    'next',
+    'position',
     'score',
 ] as const;
 /** Every text the learner reads: those of the activity and those of the shared grading code. */
@@ -40,6 +43,8 @@ export interface FormBuilderData extends GradingData, TextData<TextKey> {
         showAnswers: boolean;
         shuffleQuestions: boolean;
         shuffleOptions: boolean;
+        /** One question at a time, instead of the whole list. */
+        oneByOne: boolean;
     };
 }
 
@@ -58,6 +63,7 @@ export const formBuilderData: DataContract<FormBuilderData> = {
             showAnswers: true,
             shuffleQuestions: false,
             shuffleOptions: false,
+            oneByOne: false,
         },
         texts: parseTexts(null),
         defaultTexts: parseTexts(null),
@@ -79,6 +85,7 @@ export const formBuilderData: DataContract<FormBuilderData> = {
                 showAnswers: asBoolean(behaviour.showAnswers),
                 shuffleQuestions: asBoolean(behaviour.shuffleQuestions),
                 shuffleOptions: asBoolean(behaviour.shuffleOptions),
+                oneByOne: asBoolean(behaviour.oneByOne),
             },
             texts: parseTexts(raw.texts),
             defaultTexts: parseTexts(raw.defaultTexts),

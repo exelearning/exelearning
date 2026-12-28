@@ -76,6 +76,7 @@ export function fromForm(raw: Record<string, unknown>) {
             // On unless the author turned it off, as in the Form.
             showAnswers: raw.addBtnAnswers !== false,
             shuffleQuestions: raw.questionsRandom === true,
+            oneByOne: raw.showSlider === true,
         },
     });
 }

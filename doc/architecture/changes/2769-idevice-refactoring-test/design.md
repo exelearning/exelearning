@@ -227,7 +227,8 @@ The three shared sections cover distinct cases: one with a rich-text editor, one
 - The learner view is neutral, to suit any style: lines and tints are made of the text colour (`color-mix` with
   `currentColor`), and the only colours of its own are the buttons and the result messages. A style customizes it
   with variables common to every iDevice, set on `.exe-activity`: `--exe-activity-button`, `-button-hover`,
-  `-button-text`, `--exe-activity-radius` (0 allowed), `--exe-activity-line`, `-line-strong`, `-hover`, `-focus`.
+  `-button-text`, `--exe-activity-secondary`, `-secondary-hover`, `-secondary-text`, `-secondary-line`,
+  `--exe-activity-radius` (0 allowed), `--exe-activity-line`, `-line-strong`, `-hover`, `-focus`.
 - Buttons are `exe-activity-button` with a role class, `is-primary` (the main action, e.g. Check) or `is-secondary`
   (outlined, e.g. Try again). The primary one is Bootstrap's secondary grey (`#6c757d`) by default, not a dark or
   brand colour. They are not Bootstrap `.btn`: the workarea restyles `.btn` (colour, padding) and styles colour
@@ -414,8 +415,9 @@ Chosen on 2026-12-23, implemented on 2026-12-27.
 - One check: every question of selection, and no time limit, share of the questions or text after the activity. With
   anything else the activity stays a `form`, whole.
 - The button to show the answers is kept as the author left it (D27).
-- **Not met yet**: the slider is lost without notice. The Form builder will have it, and also the share of the questions
-  and the time limit, so that those activities are converted too. An entry of the list of questions or options that is not recognized is dropped or left empty today; it
+- The slider is kept too, as one question at a time (D28). Nothing is lost without notice any more.
+- To come: the share of the questions and the time limit, so that those activities, which now stay a `form`, are
+  converted too. An entry of the list of questions or options that is not recognized is dropped or left empty today; it
   will leave the activity as a `form`.
 - The text after the activity is open to debate (see [tasks.md](tasks.md)); an activity that has it stays a `form`.
 - The feedback of each option of 2.9, which `form` stores and does not show, goes to the feedback of the question.
@@ -499,6 +501,24 @@ Chosen on 2026-12-28. Not implemented: they are still committed, as the issue as
   a narrow column, always below the text.
 - There is no button when nothing is wrong. Trying again takes the answer away.
 - Each type of question says how to do it (`showSolution` and `focusSolution` in `ActiveQuestion`).
+
+### D28. One question at a time
+
+- A setting, off by default. It is a piece of the kit (`questions/pager.ts`), so that any iDevice with questions can use
+  it: two buttons and "1 of 10", in a text the author can change.
+- Every question is in the page (D20): without JavaScript, and on paper, the learner has the whole list.
+- Previous on the left, the position in the middle and Next on the right, always in the same place, with both buttons
+  of the same width, that of the longest text (CSS only). On a phone the position goes above the buttons.
+- The row is centred, as wide as its content, and not spread from side to side: many styles have the links to the
+  previous and next page at both ends, and a learner could leave the page when looking for the next question. Buttons
+  close together are also easier to find with a screen magnifier. The same layout suits other sets seen one by one, such
+  as a carousel; it will be shared when a second iDevice needs it.
+  A style can give them their own colours, setting the `-secondary` variables on `.exe-activity-pager`, or replace the
+  text with arrows: it is in a `span`, to be hidden from view and not from screen readers.
+- The focus goes to the new question, so that a screen reader reads it and a long one is seen from its beginning.
+- When everything is corrected at the end, the button to check appears at the last question: it ends the activity (D22),
+  and pressing it halfway would count the rest as wrong. In `form` it is always there.
+- Showing the answers goes to the first question that was failed.
 
 ### D12. First version: what is left out
 

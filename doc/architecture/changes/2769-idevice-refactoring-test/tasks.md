@@ -20,7 +20,7 @@ In this order (chosen on 2026-12-28):
 
 1. Complete `form-builder` so that converting a Form loses nothing (D21):
    - [x] Button to show the answers (D27).
-   - [ ] Slider: one question at a time.
+   - [x] Slider: one question at a time (D28).
    - [ ] Share of the questions.
    - [ ] Time limit.
    - [ ] Leave the activity as a `form` if a question or an option is not recognized.

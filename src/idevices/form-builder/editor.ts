@@ -25,6 +25,14 @@ const activityTexts = (): TextDefinition<TextKey>[] => [
     { key: 'solution', label: _('Correct option, when the answers are shown'), default: c_('Correct answer') },
     { key: 'hint', label: _('Hint'), default: c_('Hint') },
     { key: 'choose', label: _('No answer selected'), default: c_('Select an answer.') },
+    { key: 'previous', label: _('Button to go to the previous question'), default: c_('Previous') },
+    { key: 'next', label: _('Button to go to the next question'), default: c_('Next') },
+    {
+        key: 'position',
+        label: _('Question in view'),
+        default: c_('%1 of %2'),
+        help: _('%1 is replaced by the question in view and %2 by the number of questions.'),
+    },
     {
         key: 'score',
         label: _('Result at the end'),
@@ -78,7 +86,7 @@ const settings = (): FormBuilderSection => ({
         return [
             group(
                 form,
-                { id: 'order', title: _('Order') },
+                { id: 'presentation', title: _('Presentation') },
                 checkboxField(form, {
                     target,
                     key: 'shuffleQuestions',
@@ -90,6 +98,12 @@ const settings = (): FormBuilderSection => ({
                     key: 'shuffleOptions',
                     path: 'behaviour.shuffleOptions',
                     label: _('Random options'),
+                }),
+                checkboxField(form, {
+                    target,
+                    key: 'oneByOne',
+                    path: 'behaviour.oneByOne',
+                    label: _('Show one question at a time'),
                 }),
             ),
             group(

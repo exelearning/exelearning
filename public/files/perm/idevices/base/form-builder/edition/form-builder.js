@@ -1537,6 +1537,9 @@
     "solution",
     "hint",
     "choose",
+    "previous",
+    "next",
+    "position",
     "score"
   ];
   var TEXT_KEYS = [...ACTIVITY_TEXT_KEYS, ...GRADING_TEXT_KEYS];
@@ -1552,7 +1555,8 @@
         retry: true,
         showAnswers: true,
         shuffleQuestions: false,
-        shuffleOptions: false
+        shuffleOptions: false,
+        oneByOne: false
       },
       texts: parseTexts(null),
       defaultTexts: parseTexts(null),
@@ -1570,7 +1574,8 @@
           retry: asBoolean(behaviour.retry, true),
           showAnswers: asBoolean(behaviour.showAnswers),
           shuffleQuestions: asBoolean(behaviour.shuffleQuestions),
-          shuffleOptions: asBoolean(behaviour.shuffleOptions)
+          shuffleOptions: asBoolean(behaviour.shuffleOptions),
+          oneByOne: asBoolean(behaviour.oneByOne)
         },
         texts: parseTexts(raw.texts),
         defaultTexts: parseTexts(raw.defaultTexts),
@@ -1590,6 +1595,14 @@
     { key: "solution", label: _("Correct option, when the answers are shown"), default: c_("Correct answer") },
     { key: "hint", label: _("Hint"), default: c_("Hint") },
     { key: "choose", label: _("No answer selected"), default: c_("Select an answer.") },
+    { key: "previous", label: _("Button to go to the previous question"), default: c_("Previous") },
+    { key: "next", label: _("Button to go to the next question"), default: c_("Next") },
+    {
+      key: "position",
+      label: _("Question in view"),
+      default: c_("%1 of %2"),
+      help: _("%1 is replaced by the question in view and %2 by the number of questions.")
+    },
     {
       key: "score",
       label: _("Result at the end"),
@@ -1630,7 +1643,7 @@
     render: (form) => {
       const target = form.data.behaviour;
       return [
-        group(form, { id: "order", title: _("Order") }, checkboxField(form, {
+        group(form, { id: "presentation", title: _("Presentation") }, checkboxField(form, {
           target,
           key: "shuffleQuestions",
           path: "behaviour.shuffleQuestions",
@@ -1640,6 +1653,11 @@
           key: "shuffleOptions",
           path: "behaviour.shuffleOptions",
           label: _("Random options")
+        }), checkboxField(form, {
+          target,
+          key: "oneByOne",
+          path: "behaviour.oneByOne",
+          label: _("Show one question at a time")
         })),
         group(form, { id: "answers", title: _("Answers") }, selectField(form, {
           target,

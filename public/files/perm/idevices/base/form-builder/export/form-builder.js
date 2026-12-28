@@ -17,11 +17,76 @@
     });
   }
 
+  // src/shared/idevice/format.ts
+  function format(template, ...values) {
+    let next = 0;
+    return template.replace(/%(\d|s)/g, (match, which) => {
+      const position = which === "s" ? next++ : Number(which) - 1;
+      return position >= 0 && position < values.length ? String(values[position]) : match;
+    });
+  }
+  var formatCount = (template, count, total) => /%(\d|s)/.test(template) ? format(template, count, total) : format(`${template}: %1 / %2`, count, total);
+
   // src/shared/idevice/runtime/html.ts
   var ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
   var escapeHtml = (text) => text.replace(/[&<>"']/g, (char) => ENTITIES[char]);
   var paragraphs = (text) => text.split(/\n\s*\n/).map((part) => part.trim()).filter((part) => part !== "").map((part) => `<p>${escapeHtml(part).replace(/\n/g, "<br />")}</p>`).join("");
   var richHtml = (text) => typeof text === "string" ? paragraphs(text) : text.value;
+
+  // src/shared/idevice/questions/pager.ts
+  function renderPager(texts) {
+    const button = (name) => `<button type="button" class="exe-activity-button is-secondary exe-activity-${name}"><span>${escapeHtml(texts[name])}</span></button>`;
+    return `<div class="exe-activity-pager" hidden>${button("previous")}<span role="status"></span>${button("next")}</div>`;
+  }
+
+  class QuestionPager {
+    element;
+    questions;
+    texts;
+    onMove;
+    buttons;
+    position = 0;
+    seenAll = false;
+    constructor(element, questions, texts, onMove = () => {}) {
+      this.element = element;
+      this.questions = questions;
+      this.texts = texts;
+      this.onMove = onMove;
+      const button = (name) => element.querySelector(`.exe-activity-${name}`);
+      this.buttons = { previous: button("previous"), next: button("next") };
+      this.buttons.previous.addEventListener("click", () => this.move(-1));
+      this.buttons.next.addEventListener("click", () => this.move(1));
+      element.hidden = questions.length < 2;
+      this.draw();
+    }
+    show(question) {
+      const position = this.questions.indexOf(question);
+      if (position >= 0 && position !== this.position)
+        this.go(position);
+    }
+    move(step) {
+      this.go(this.position + step);
+      const { element } = this.questions[this.position];
+      element.tabIndex = -1;
+      element.focus();
+    }
+    go(position) {
+      this.position = position;
+      this.draw();
+      this.onMove();
+    }
+    draw() {
+      const { position } = this;
+      const last = this.questions.length - 1;
+      this.seenAll ||= position >= last;
+      for (const [index, question] of this.questions.entries())
+        question.element.hidden = index !== position;
+      this.buttons.previous.disabled = position === 0;
+      this.buttons.next.disabled = position >= last;
+      const status = this.element.querySelector('[role="status"]');
+      status.textContent = formatCount(this.texts.position, position + 1, last + 1);
+    }
+  }
 
   // src/shared/idevice/questions/choice/runtime.ts
   function renderChoice(question, control, texts, actions) {
@@ -405,15 +470,6 @@ ${actions}
     }
   }
 
-  // src/shared/idevice/format.ts
-  function format(template, ...values) {
-    let next = 0;
-    return template.replace(/%(\d|s)/g, (match, which) => {
-      const position = which === "s" ? next++ : Number(which) - 1;
-      return position >= 0 && position < values.length ? String(values[position]) : match;
-    });
-  }
-
   // src/shared/idevice/richText.ts
   var asRichText = (raw) => isRecord(raw) && raw.format === "html" ? { format: "html", value: asString(raw.value) } : asString(raw);
 
@@ -549,6 +605,9 @@ ${actions}
     "solution",
     "hint",
     "choose",
+    "previous",
+    "next",
+    "position",
     "score"
   ];
   var TEXT_KEYS = [...ACTIVITY_TEXT_KEYS, ...GRADING_TEXT_KEYS];
@@ -564,7 +623,8 @@ ${actions}
         retry: true,
         showAnswers: true,
         shuffleQuestions: false,
-        shuffleOptions: false
+        shuffleOptions: false,
+        oneByOne: false
       },
       texts: parseTexts(null),
       defaultTexts: parseTexts(null),
@@ -582,7 +642,8 @@ ${actions}
           retry: asBoolean(behaviour.retry, true),
           showAnswers: asBoolean(behaviour.showAnswers),
           shuffleQuestions: asBoolean(behaviour.shuffleQuestions),
-          shuffleOptions: asBoolean(behaviour.shuffleOptions)
+          shuffleOptions: asBoolean(behaviour.shuffleOptions),
+          oneByOne: asBoolean(behaviour.oneByOne)
         },
         texts: parseTexts(raw.texts),
         defaultTexts: parseTexts(raw.defaultTexts),
@@ -603,7 +664,11 @@ ${actions}
     choose: textOf(data, "choose"),
     solution: textOf(data, "solution")
   });
-  var scoreText = (template, right, total) => /%(\d|s)/.test(template) ? format(template, right, total) : format(`${template}: %1 / %2`, right, total);
+  var pagerTexts = (data) => ({
+    previous: textOf(data, "previous"),
+    next: textOf(data, "next"),
+    position: textOf(data, "position")
+  });
   function render(data) {
     const button = (className, key) => `<button type="button" class="exe-activity-button ${key === "check" ? "is-primary" : "is-secondary"} ${className}" hidden>${escapeHtml(textOf(data, key))}</button>`;
     const each = data.behaviour.feedback === "each";
@@ -614,6 +679,7 @@ ${actions}
 <div class="exe-activity-questions">
 ${renderQuestions(QUESTION_RUNTIMES, data.questions, questionTexts(data), actions)}
 </div>
+${data.behaviour.oneByOne ? renderPager(pagerTexts(data)) : ""}
 ${each ? "" : button(CHECK, "check") + answers}
 <p class="exe-activity-score" role="status" tabindex="-1"></p>`;
   }
@@ -631,6 +697,9 @@ ${each ? "" : button(CHECK, "check") + answers}
     const results = new Map;
     const solved = new Set;
     const questions = mountQuestions(QUESTION_RUNTIMES, list, data.questions, questionTexts(data), instanceId, signal);
+    const ordered = data.behaviour.shuffleQuestions ? shuffled(questions) : questions;
+    if (data.behaviour.shuffleQuestions)
+      list.append(...ordered.map((question) => question.element));
     const grading = ActivityGrading.create({
       root,
       data,
@@ -644,7 +713,7 @@ ${each ? "" : button(CHECK, "check") + answers}
     const showScore = () => {
       const right = [...results.values()].filter((result) => result === "right").length;
       const finished = results.size === questions.length;
-      score.textContent = finished ? scoreText(textOf(data, "score"), right, questions.length) : "";
+      score.textContent = finished ? formatCount(textOf(data, "score"), right, questions.length) : "";
       grading?.update(right, finished);
     };
     const answersAll = root.querySelector(`:scope > .${ANSWERS}`);
@@ -665,10 +734,20 @@ ${each ? "" : button(CHECK, "check") + answers}
         solved.add(question);
       }
       offerAnswers();
-      failed[0]?.focusSolution();
+      const first = ordered.find((question) => failed.includes(question));
+      if (!first)
+        return;
+      pager?.show(first);
+      first.focusSolution();
     };
     answersAll?.addEventListener("click", () => showAnswers(unsolved()));
     const checkAll = root.querySelector(`:scope > .${CHECK}`);
+    const offerCheck = () => {
+      if (checkAll)
+        checkAll.hidden = results.size === questions.length || pager?.seenAll === false;
+    };
+    const pagerElement = root.querySelector(":scope > .exe-activity-pager");
+    const pager = pagerElement ? new QuestionPager(pagerElement, ordered, pagerTexts(data), () => offerCheck()) : null;
     const check = (question, final = false) => {
       const result = question.check(final);
       if (result === "unanswered")
@@ -709,25 +788,20 @@ ${each ? "" : button(CHECK, "check") + answers}
         retry.hidden = true;
         if (checkOne)
           checkOne.hidden = false;
-        if (checkAll)
-          checkAll.hidden = false;
+        offerCheck();
         showScore();
         question.focusAnswer();
       });
     }
-    if (checkAll) {
-      checkAll.hidden = false;
-      checkAll.addEventListener("click", () => {
-        for (const question of questions)
-          if (!results.has(question))
-            check(question, true);
-        checkAll.hidden = true;
-        showScore();
-        score.focus();
-      });
-    }
-    if (data.behaviour.shuffleQuestions)
-      list.append(...shuffled(questions).map((question) => question.element));
+    offerCheck();
+    checkAll?.addEventListener("click", () => {
+      for (const question of questions)
+        if (!results.has(question))
+          check(question, true);
+      offerCheck();
+      showScore();
+      score.focus();
+    });
   }
   var formBuilderRuntime = (page) => createRuntime({
     className: "exe-form-builder",

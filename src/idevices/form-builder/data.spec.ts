@@ -12,6 +12,7 @@ describe('form-builder data', () => {
             showAnswers: true,
             shuffleQuestions: false,
             shuffleOptions: false,
+            oneByOne: false,
         });
     });
 

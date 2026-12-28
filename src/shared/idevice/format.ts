@@ -11,3 +11,10 @@ export function format(template: string, ...values: (string | number)[]): string
         return position >= 0 && position < values.length ? String(values[position]) : match;
     });
 }
+
+/**
+ * How many out of how many, in a text the author may have changed. Without placeholders, it is followed by the
+ * numbers; a literal `%`, as in "100%", is not a placeholder.
+ */
+export const formatCount = (template: string, count: number, total: number): string =>
+    /%(\d|s)/.test(template) ? format(template, count, total) : format(`${template}: %1 / %2`, count, total);
