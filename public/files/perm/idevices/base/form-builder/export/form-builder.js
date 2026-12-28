@@ -38,6 +38,10 @@
     const button = (name) => `<button type="button" class="exe-activity-button is-secondary exe-activity-${name}"><span>${escapeHtml(texts[name])}</span></button>`;
     return `<div class="exe-activity-pager" hidden>${button("previous")}<span role="status"></span>${button("next")}</div>`;
   }
+  function focusQuestion({ element }) {
+    element.tabIndex = -1;
+    element.focus();
+  }
 
   class QuestionPager {
     element;
@@ -56,7 +60,6 @@
       this.buttons = { previous: button("previous"), next: button("next") };
       this.buttons.previous.addEventListener("click", () => this.move(-1));
       this.buttons.next.addEventListener("click", () => this.move(1));
-      element.hidden = questions.length < 2;
       this.draw();
     }
     show(question) {
@@ -64,11 +67,13 @@
       if (position >= 0 && position !== this.position)
         this.go(position);
     }
+    restart() {
+      this.seenAll = false;
+      this.go(0);
+    }
     move(step) {
       this.go(this.position + step);
-      const { element } = this.questions[this.position];
-      element.tabIndex = -1;
-      element.focus();
+      focusQuestion(this.questions[this.position]);
     }
     go(position) {
       this.position = position;
@@ -77,6 +82,7 @@
     }
     draw() {
       const { position } = this;
+      this.element.hidden = this.questions.length < 2;
       const last = this.questions.length - 1;
       this.seenAll ||= position >= last;
       for (const [index, question] of this.questions.entries())
@@ -278,7 +284,11 @@ ${actions}
     const source = isRecord(raw) ? raw : {};
     return Object.fromEntries(keys.map((key) => [key, asString(source[key])]));
   }
-  var textOf = (data, key) => data.texts[key]?.trim() || data.defaultTexts[key] || key;
+  function readable(key) {
+    const words = key.replace(/^msg(?=[A-Z])/, "").replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`).trim();
+    return words.charAt(0).toUpperCase() + words.slice(1);
+  }
+  var textOf = (data, key) => data.texts[key]?.trim() || data.defaultTexts[key] || readable(key);
 
   // src/shared/idevice/runtime/lifetime.ts
   function signalWhileInPage(root) {
@@ -474,6 +484,90 @@ ${actions}
     }
   }
 
+  // src/shared/idevice/runtime/timer.ts
+  var SPOKEN = [60, 10];
+  var clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  function timeParts(text, seconds, total) {
+    const template = /%(\d|s)/.test(text) ? text : `${text.replace(/\s*:?\s*$/, "")}: %1`;
+    const [label, rest] = format(template, `
+`, clock(total)).split(`
+`);
+    return rest === undefined ? [label] : [label, clock(seconds), rest];
+  }
+  var renderTimer = (texts) => `<div class="exe-activity-timer" hidden><button type="button" class="exe-activity-button is-primary exe-activity-start">${escapeHtml(texts.start)}</button><span class="exe-activity-time" role="timer"></span><span class="sr-av" role="status"></span></div>`;
+
+  class ActivityTimer {
+    element;
+    options;
+    interval;
+    left = 0;
+    total;
+    constructor(element, options) {
+      this.element = element;
+      this.options = options;
+      const button = element.querySelector(".exe-activity-start");
+      button.addEventListener("click", () => {
+        button.hidden = true;
+        this.start();
+        options.onStart();
+      });
+      options.signal.addEventListener("abort", () => clearInterval(this.interval));
+      this.total = options.minutes * 60;
+      this.showLeft(this.total);
+      element.hidden = false;
+    }
+    start() {
+      clearInterval(this.interval);
+      this.say("");
+      this.state("is-running");
+      const end = Date.now() + this.total * 1000;
+      this.showLeft(this.total);
+      this.interval = setInterval(() => {
+        const left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+        if (left === this.left)
+          return;
+        const spoken = SPOKEN.some((mark) => left <= mark && this.left > mark);
+        this.showLeft(left);
+        if (left > 0) {
+          if (spoken)
+            this.say(timeParts(this.options.texts.timeLeft, left, this.total).join(""));
+          return;
+        }
+        clearInterval(this.interval);
+        this.state("is-over");
+        this.show(this.options.texts.timeOver);
+        this.say(this.options.texts.timeOver);
+        this.options.onEnd();
+      }, 250);
+    }
+    stop() {
+      if (this.left === 0)
+        return;
+      clearInterval(this.interval);
+      this.state("is-stopped");
+      this.show(...timeParts(this.options.texts.timeUsed, this.total - this.left, this.total));
+    }
+    state(name) {
+      this.element.className = `exe-activity-timer ${name}`;
+    }
+    showLeft(seconds) {
+      this.left = seconds;
+      this.show(...timeParts(this.options.texts.timeLeft, seconds, this.total));
+    }
+    show(label, time = "", rest = "") {
+      const part = (name, text) => {
+        const span = document.createElement("span");
+        span.className = `exe-activity-time-${name}`;
+        span.textContent = text;
+        return span;
+      };
+      this.element.querySelector(".exe-activity-time").replaceChildren(part("label", label), part("value", time), part("rest", rest));
+    }
+    say(text) {
+      this.element.querySelector('[role="status"]').textContent = text;
+    }
+  }
+
   // src/shared/idevice/richText.ts
   var asRichText = (raw) => isRecord(raw) && raw.format === "html" ? { format: "html", value: asString(raw.value) } : asString(raw);
 
@@ -612,9 +706,18 @@ ${actions}
     "previous",
     "next",
     "position",
+    "start",
+    "timeLeft",
+    "timeUsed",
+    "timeOver",
     "score"
   ];
   var TEXT_KEYS = [...ACTIVITY_TEXT_KEYS, ...GRADING_TEXT_KEYS];
+  var MAX_MINUTES = 180;
+  function asMinutes(value) {
+    const parsed = asNumber(value);
+    return Number.isFinite(parsed) ? Math.ceil(Math.min(MAX_MINUTES, Math.max(0, parsed))) : 0;
+  }
   var parseTexts = (raw) => parseTextValues(TEXT_KEYS, raw);
   var formBuilderData = {
     version: 1,
@@ -629,7 +732,8 @@ ${actions}
         shuffleQuestions: false,
         percentageQuestions: 100,
         shuffleOptions: false,
-        oneByOne: false
+        oneByOne: false,
+        timeLimit: 0
       },
       texts: parseTexts(null),
       defaultTexts: parseTexts(null),
@@ -649,7 +753,8 @@ ${actions}
           shuffleQuestions: asBoolean(behaviour.shuffleQuestions),
           percentageQuestions: asPercentage(behaviour.percentageQuestions),
           shuffleOptions: asBoolean(behaviour.shuffleOptions),
-          oneByOne: asBoolean(behaviour.oneByOne)
+          oneByOne: asBoolean(behaviour.oneByOne),
+          timeLimit: asMinutes(behaviour.timeLimit)
         },
         texts: parseTexts(raw.texts),
         defaultTexts: parseTexts(raw.defaultTexts),
@@ -662,6 +767,7 @@ ${actions}
   var CHECK = "exe-activity-check";
   var RETRY = "exe-activity-retry";
   var ANSWERS = "exe-activity-answers";
+  var RESTART = "exe-activity-restart";
   var QUESTION_RUNTIMES = [singleChoiceRuntime, multipleChoiceRuntime];
   var questionTexts = (data) => ({
     right: textOf(data, "right"),
@@ -675,19 +781,30 @@ ${actions}
     next: textOf(data, "next"),
     position: textOf(data, "position")
   });
+  var timerTexts = (data) => ({
+    start: textOf(data, "start"),
+    timeLeft: textOf(data, "timeLeft"),
+    timeUsed: textOf(data, "timeUsed"),
+    timeOver: textOf(data, "timeOver")
+  });
   function render(data) {
     const button = (className, key) => `<button type="button" class="exe-activity-button ${key === "check" ? "is-primary" : "is-secondary"} ${className}" hidden>${escapeHtml(textOf(data, key))}</button>`;
     const each = data.behaviour.feedback === "each";
     const answers = data.behaviour.showAnswers ? button(ANSWERS, "showAnswers") : "";
     const actions = `${each ? button(CHECK, "check") : ""}${data.behaviour.retry ? button(RETRY, "retry") : ""}${each ? answers : ""}`;
+    const limited = data.behaviour.timeLimit > 0;
     const instructions = richHtml(data.instructions);
     return `${instructions ? `<div class="exe-activity-text exe-activity-instructions">${instructions}</div>` : ""}
+${limited ? renderTimer(timerTexts(data)) : ""}
 <div class="exe-activity-questions">
 ${renderQuestions(QUESTION_RUNTIMES, data.questions, questionTexts(data), actions)}
 </div>
 ${data.behaviour.oneByOne ? renderPager(pagerTexts(data)) : ""}
+<div class="exe-activity-end">
+<p class="exe-activity-score" role="status" tabindex="-1"></p>
 ${each ? "" : button(CHECK, "check") + answers}
-<p class="exe-activity-score" role="status" tabindex="-1"></p>`;
+${limited && data.behaviour.retry ? button(RESTART, "retry") : ""}
+</div>`;
   }
   function shuffled(items, random = Math.random) {
     const result = [...items];
@@ -721,8 +838,18 @@ ${each ? "" : button(CHECK, "check") + answers}
       const finished = results.size === questions.length;
       score.textContent = finished ? formatCount(textOf(data, "score"), right, questions.length) : "";
       grading?.update(right, finished);
+      if (!timer || !finished)
+        return;
+      timer.stop();
+      for (const question of questions) {
+        const retry = question.element.querySelector(`.${RETRY}`);
+        if (retry)
+          retry.hidden = true;
+      }
+      if (restart)
+        restart.hidden = right === questions.length;
     };
-    const answersAll = root.querySelector(`:scope > .${ANSWERS}`);
+    const answersAll = root.querySelector(`.exe-activity-end > .${ANSWERS}`);
     const unsolved = () => questions.filter((question) => results.get(question) === "wrong" && !solved.has(question));
     const offerAnswers = () => {
       const pending = unsolved();
@@ -747,13 +874,29 @@ ${each ? "" : button(CHECK, "check") + answers}
       first.focusSolution();
     };
     answersAll?.addEventListener("click", () => showAnswers(unsolved()));
-    const checkAll = root.querySelector(`:scope > .${CHECK}`);
+    const checkAll = root.querySelector(`.exe-activity-end > .${CHECK}`);
     const offerCheck = () => {
       if (checkAll)
-        checkAll.hidden = results.size === questions.length || pager?.seenAll === false;
+        checkAll.hidden = list.hidden || results.size === questions.length || pager?.seenAll === false;
     };
     const pagerElement = root.querySelector(":scope > .exe-activity-pager");
     const pager = pagerElement ? new QuestionPager(pagerElement, questions, pagerTexts(data), () => offerCheck()) : null;
+    const restart = root.querySelector(`.exe-activity-end > .${RESTART}`);
+    const timerElement = root.querySelector(":scope > .exe-activity-timer");
+    const timer = timerElement ? new ActivityTimer(timerElement, {
+      minutes: data.behaviour.timeLimit,
+      texts: timerTexts(data),
+      signal,
+      onStart: () => begin(),
+      onEnd: () => finish()
+    }) : null;
+    const begin = () => {
+      list.hidden = false;
+      pager?.restart();
+      offerCheck();
+      if (questions[0])
+        focusQuestion(questions[0]);
+    };
     const check = (question, final = false) => {
       const result = question.check(final);
       if (result === "unanswered")
@@ -767,6 +910,25 @@ ${each ? "" : button(CHECK, "check") + answers}
         retry.hidden = result === "right";
       offerAnswers();
       return true;
+    };
+    const finish = () => {
+      for (const question of questions)
+        if (!results.has(question))
+          check(question, true);
+      offerCheck();
+      showScore();
+      score.focus();
+    };
+    const reset = (question) => {
+      question.reset();
+      results.delete(question);
+      solved.delete(question);
+      const checkOne = question.element.querySelector(`.${CHECK}`);
+      const retry = question.element.querySelector(`.${RETRY}`);
+      if (retry)
+        retry.hidden = true;
+      if (checkOne)
+        checkOne.hidden = false;
     };
     for (const question of questions) {
       if (data.behaviour.shuffleOptions)
@@ -787,27 +949,28 @@ ${each ? "" : button(CHECK, "check") + answers}
       }
       question.element.querySelector(`.${ANSWERS}`)?.addEventListener("click", () => showAnswers([question]));
       retry?.addEventListener("click", () => {
-        question.reset();
-        results.delete(question);
-        solved.delete(question);
+        reset(question);
         offerAnswers();
-        retry.hidden = true;
-        if (checkOne)
-          checkOne.hidden = false;
         offerCheck();
         showScore();
         question.focusAnswer();
       });
     }
-    offerCheck();
-    checkAll?.addEventListener("click", () => {
-      for (const question of questions)
-        if (!results.has(question))
-          check(question, true);
-      offerCheck();
+    checkAll?.addEventListener("click", finish);
+    restart?.addEventListener("click", () => {
+      questions.forEach(reset);
+      restart.hidden = true;
+      offerAnswers();
       showScore();
-      score.focus();
+      timer?.start();
+      begin();
     });
+    if (timer) {
+      list.hidden = true;
+      if (pagerElement)
+        pagerElement.hidden = true;
+    }
+    offerCheck();
   }
   var formBuilderRuntime = (page) => createRuntime({
     className: "exe-form-builder",

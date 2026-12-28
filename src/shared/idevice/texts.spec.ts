@@ -10,10 +10,14 @@ describe('learner texts', () => {
         expect(parseTextValues(['check'], null)).toEqual({ check: '' });
     });
 
-    it('uses the text of the author, then the default one, then the key', () => {
-        const data = { texts: { a: ' Mine ', b: ' ', c: '' }, defaultTexts: { a: 'A', b: 'B', c: '' } };
+    it('never shows the name of a key: a text that was not stored is read from it', () => {
+        const empty = (key: string) => textOf({ texts: { [key]: '' }, defaultTexts: { [key]: '' } }, key);
+        expect(['timeLeft', 'check', 'msgYouScore'].map(empty)).toEqual(['Time left', 'Check', 'You score']);
+    });
+
+    it('uses the text of the author, then the default one', () => {
+        const data = { texts: { a: ' Mine ', b: ' ' }, defaultTexts: { a: 'A', b: 'B' } };
         expect(textOf(data, 'a')).toBe('Mine');
         expect(textOf(data, 'b')).toBe('B');
-        expect(textOf(data, 'c')).toBe('c');
     });
 });

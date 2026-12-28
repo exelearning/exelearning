@@ -11,7 +11,7 @@ import { type QuestionEditors, questionList, validateQuestions } from '../../sha
 import { multipleChoiceEditor } from '../../shared/idevice/questions/multiple-choice/editor';
 import { shareCount } from '../../shared/idevice/questions/share';
 import { singleChoiceEditor } from '../../shared/idevice/questions/single-choice/editor';
-import { type FormBuilderData, formBuilderData, type TextKey } from './data';
+import { asMinutes, type FormBuilderData, formBuilderData, MAX_MINUTES, type TextKey } from './data';
 
 type FormBuilderSection = Section<FormBuilderData>;
 
@@ -35,6 +35,20 @@ const activityTexts = (): TextDefinition<TextKey>[] => [
         default: c_('%1 of %2'),
         help: _('%1 is replaced by the question in view and %2 by the number of questions.'),
     },
+    { key: 'start', label: _('Button to start, with a time limit'), default: c_('Start') },
+    {
+        key: 'timeLeft',
+        label: _('Time left'),
+        default: c_('Time left: %1'),
+        help: _('%1 is replaced by the time left and %2 by the time limit.'),
+    },
+    {
+        key: 'timeUsed',
+        label: _('Time used, when the learner ends before'),
+        default: c_('Time used: %1 of %2'),
+        help: _('%1 is replaced by the time used and %2 by the time limit.'),
+    },
+    { key: 'timeOver', label: _('End of the time'), default: c_('Time is up.') },
     {
         key: 'score',
         label: _('Result at the end'),
@@ -96,6 +110,18 @@ const settings = (): FormBuilderSection => ({
                     path: 'behaviour.shuffleQuestions',
                     label: _('Random questions'),
                 }),
+                checkboxField(form, {
+                    target,
+                    key: 'shuffleOptions',
+                    path: 'behaviour.shuffleOptions',
+                    label: _('Random options'),
+                }),
+                checkboxField(form, {
+                    target,
+                    key: 'oneByOne',
+                    path: 'behaviour.oneByOne',
+                    label: _('Show one question at a time'),
+                }),
                 numberField(form, {
                     target,
                     key: 'percentageQuestions',
@@ -110,17 +136,15 @@ const settings = (): FormBuilderSection => ({
                     meaning: value => format(_('%1 of %2 questions'), shareCount(total, value), total),
                     normalize: asPercentage,
                 }),
-                checkboxField(form, {
+                numberField(form, {
                     target,
-                    key: 'shuffleOptions',
-                    path: 'behaviour.shuffleOptions',
-                    label: _('Random options'),
-                }),
-                checkboxField(form, {
-                    target,
-                    key: 'oneByOne',
-                    path: 'behaviour.oneByOne',
-                    label: _('Show one question at a time'),
+                    key: 'timeLimit',
+                    path: 'behaviour.timeLimit',
+                    label: _('Time limit (minutes)'),
+                    help: _('0 means no limit. The time starts when the learner presses a button.'),
+                    min: 0,
+                    max: MAX_MINUTES,
+                    normalize: asMinutes,
                 }),
             ),
             group(

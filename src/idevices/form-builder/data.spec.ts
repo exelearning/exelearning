@@ -14,6 +14,7 @@ describe('form-builder data', () => {
             percentageQuestions: 100,
             shuffleOptions: false,
             oneByOne: false,
+            timeLimit: 0,
         });
     });
 

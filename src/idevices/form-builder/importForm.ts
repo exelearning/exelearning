@@ -56,7 +56,6 @@ export function fromForm(raw: Record<string, unknown>) {
     const fits =
         questions.length > 0 &&
         questions.every(question => question.activityType === 'selection') &&
-        !(Number(raw.time) > 0) &&
         !asString(raw.eXeIdeviceTextAfter).trim();
     if (!fits) return null;
     const scorm = isRecord(raw.exportScorm) ? raw.exportScorm : {};
@@ -77,6 +76,7 @@ export function fromForm(raw: Record<string, unknown>) {
             shuffleQuestions: raw.questionsRandom === true,
             percentageQuestions: raw.percentageQuestions,
             oneByOne: raw.showSlider === true,
+            timeLimit: raw.time,
         },
     });
 }

@@ -157,6 +157,11 @@ describe('import of a Form as a Form builder', () => {
         expect(fromForm({ ...form(), percentageQuestions: undefined })?.behaviour.percentageQuestions).toBe(100);
     });
 
+    it('keeps the time limit', () => {
+        expect(fromForm({ ...form(), time: '5' })?.behaviour.timeLimit).toBe(5);
+        expect(fromForm(form())?.behaviour.timeLimit).toBe(0);
+    });
+
     it('keeps one question at a time', () => {
         expect(fromForm({ ...form(), showSlider: true })?.behaviour.oneByOne).toBe(true);
         expect(fromForm(form())?.behaviour.oneByOne).toBe(false);
@@ -179,7 +184,6 @@ describe('import of a Form as a Form builder', () => {
         const others = [
             { ...form(), questionsData: [single(), { activityType: 'true-false', baseText: '', answer: '1' }] },
             { ...form(), questionsData: [] },
-            { ...form(), time: '5' },
             { ...form(), eXeIdeviceTextAfter: '<p>Bye</p>' },
             undefined,
         ];

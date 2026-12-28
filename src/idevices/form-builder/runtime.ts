@@ -5,13 +5,14 @@ import {
     type QuestionTexts,
     renderQuestions,
 } from '../../shared/idevice/questions/runtime';
-import { type PagerTexts, QuestionPager, renderPager } from '../../shared/idevice/questions/pager';
+import { focusQuestion, type PagerTexts, QuestionPager, renderPager } from '../../shared/idevice/questions/pager';
 import { multipleChoiceRuntime } from '../../shared/idevice/questions/multiple-choice/runtime';
 import { shareOf } from '../../shared/idevice/questions/share';
 import { singleChoiceRuntime } from '../../shared/idevice/questions/single-choice/runtime';
 import { type ClassicRuntime, createRuntime } from '../../shared/idevice/runtime/bridge';
 import { ActivityGrading, type GradingPage } from '../../shared/idevice/runtime/grading';
 import { escapeHtml, richHtml } from '../../shared/idevice/runtime/html';
+import { ActivityTimer, renderTimer, type TimerTexts } from '../../shared/idevice/runtime/timer';
 import { formatCount } from '../../shared/idevice/format';
 import { gradingMessages } from '../../shared/idevice/grading';
 import { type FormBuilderData, formBuilderData, textFor } from './data';
@@ -19,6 +20,7 @@ import { type FormBuilderData, formBuilderData, textFor } from './data';
 const CHECK = 'exe-activity-check';
 const RETRY = 'exe-activity-retry';
 const ANSWERS = 'exe-activity-answers';
+const RESTART = 'exe-activity-restart';
 
 const QUESTION_RUNTIMES: readonly QuestionRuntime[] = [singleChoiceRuntime, multipleChoiceRuntime];
 
@@ -36,6 +38,13 @@ const pagerTexts = (data: FormBuilderData): PagerTexts => ({
     position: textFor(data, 'position'),
 });
 
+const timerTexts = (data: FormBuilderData): TimerTexts => ({
+    start: textFor(data, 'start'),
+    timeLeft: textFor(data, 'timeLeft'),
+    timeUsed: textFor(data, 'timeUsed'),
+    timeOver: textFor(data, 'timeOver'),
+});
+
 function render(data: FormBuilderData): string {
     // The buttons only work with JavaScript, so they stay hidden until the activity starts. Checking is the main action.
     const button = (className: string, key: 'check' | 'retry' | 'showAnswers') =>
@@ -43,14 +52,19 @@ function render(data: FormBuilderData): string {
     const each = data.behaviour.feedback === 'each';
     const answers = data.behaviour.showAnswers ? button(ANSWERS, 'showAnswers') : '';
     const actions = `${each ? button(CHECK, 'check') : ''}${data.behaviour.retry ? button(RETRY, 'retry') : ''}${each ? answers : ''}`;
+    const limited = data.behaviour.timeLimit > 0;
     const instructions = richHtml(data.instructions);
     return `${instructions ? `<div class="exe-activity-text exe-activity-instructions">${instructions}</div>` : ''}
+${limited ? renderTimer(timerTexts(data)) : ''}
 <div class="exe-activity-questions">
 ${renderQuestions(QUESTION_RUNTIMES, data.questions, questionTexts(data), actions)}
 </div>
 ${data.behaviour.oneByOne ? renderPager(pagerTexts(data)) : ''}
+<div class="exe-activity-end">
+<p class="exe-activity-score" role="status" tabindex="-1"></p>
 ${each ? '' : button(CHECK, 'check') + answers}
-<p class="exe-activity-score" role="status" tabindex="-1"></p>`;
+${limited && data.behaviour.retry ? button(RESTART, 'retry') : ''}
+</div>`;
 }
 
 export function shuffled<T>(items: T[], random: () => number = Math.random): T[] {
@@ -69,7 +83,7 @@ function mount(
     signal: AbortSignal,
     page?: GradingPage,
 ): void {
-    const list = root.querySelector('.exe-activity-questions')!;
+    const list = root.querySelector<HTMLElement>('.exe-activity-questions')!;
     const score = root.querySelector<HTMLElement>('.exe-activity-score')!;
     const results = new Map<ActiveQuestion, 'right' | 'wrong'>();
     /** Questions whose right answer is in view. */
@@ -97,8 +111,16 @@ function mount(
         const finished = results.size === questions.length;
         score.textContent = finished ? formatCount(textFor(data, 'score'), right, questions.length) : '';
         grading?.update(right, finished);
+        if (!timer || !finished) return;
+        // The time is for the whole activity, so trying again is too: question by question there would be no limit.
+        timer.stop();
+        for (const question of questions) {
+            const retry = question.element.querySelector<HTMLButtonElement>(`.${RETRY}`);
+            if (retry) retry.hidden = true;
+        }
+        if (restart) restart.hidden = right === questions.length;
     };
-    const answersAll = root.querySelector<HTMLButtonElement>(`:scope > .${ANSWERS}`);
+    const answersAll = root.querySelector<HTMLButtonElement>(`.exe-activity-end > .${ANSWERS}`);
     /** Questions the learner has failed and whose right answer is not in view yet. */
     const unsolved = () => questions.filter(question => results.get(question) === 'wrong' && !solved.has(question));
     const offerAnswers = () => {
@@ -123,15 +145,34 @@ function mount(
     };
     answersAll?.addEventListener('click', () => showAnswers(unsolved()));
 
-    const checkAll = root.querySelector<HTMLButtonElement>(`:scope > .${CHECK}`);
+    const checkAll = root.querySelector<HTMLButtonElement>(`.exe-activity-end > .${CHECK}`);
     /** It ends the activity, so with one question at a time it waits until the learner gets to the last one. */
     const offerCheck = () => {
-        if (checkAll) checkAll.hidden = results.size === questions.length || pager?.seenAll === false;
+        if (checkAll) checkAll.hidden = list.hidden || results.size === questions.length || pager?.seenAll === false;
     };
     const pagerElement = root.querySelector<HTMLElement>(':scope > .exe-activity-pager');
     const pager = pagerElement
         ? new QuestionPager(pagerElement, questions, pagerTexts(data), () => offerCheck())
         : null;
+
+    const restart = root.querySelector<HTMLButtonElement>(`.exe-activity-end > .${RESTART}`);
+    const timerElement = root.querySelector<HTMLElement>(':scope > .exe-activity-timer');
+    const timer = timerElement
+        ? new ActivityTimer(timerElement, {
+              minutes: data.behaviour.timeLimit,
+              texts: timerTexts(data),
+              signal,
+              onStart: () => begin(),
+              onEnd: () => finish(),
+          })
+        : null;
+    /** Bring the questions into view, from the first one. */
+    const begin = () => {
+        list.hidden = false;
+        pager?.restart();
+        offerCheck();
+        if (questions[0]) focusQuestion(questions[0]);
+    };
 
     const check = (question: ActiveQuestion, final = false) => {
         const result = question.check(final);
@@ -143,6 +184,24 @@ function mount(
         if (retry) retry.hidden = result === 'right';
         offerAnswers();
         return true;
+    };
+
+    /** End the activity: what has no answer does not count as right. */
+    const finish = () => {
+        for (const question of questions) if (!results.has(question)) check(question, true);
+        offerCheck();
+        showScore();
+        // The button pressed is gone: the focus goes to the score, the closing of the activity.
+        score.focus();
+    };
+    const reset = (question: ActiveQuestion) => {
+        question.reset();
+        results.delete(question);
+        solved.delete(question);
+        const checkOne = question.element.querySelector<HTMLButtonElement>(`.${CHECK}`);
+        const retry = question.element.querySelector<HTMLButtonElement>(`.${RETRY}`);
+        if (retry) retry.hidden = true;
+        if (checkOne) checkOne.hidden = false;
     };
 
     for (const question of questions) {
@@ -161,27 +220,28 @@ function mount(
         }
         question.element.querySelector(`.${ANSWERS}`)?.addEventListener('click', () => showAnswers([question]));
         retry?.addEventListener('click', () => {
-            question.reset();
-            results.delete(question);
-            solved.delete(question);
+            reset(question);
             offerAnswers();
-            retry.hidden = true;
-            if (checkOne) checkOne.hidden = false;
             offerCheck();
             showScore();
             question.focusAnswer();
         });
     }
-    offerCheck();
-    checkAll?.addEventListener('click', () => {
-        // As in the activities of eXeLearning with one button for everything: it ends the activity, and what has no
-        // answer does not count as right.
-        for (const question of questions) if (!results.has(question)) check(question, true);
-        offerCheck();
+    checkAll?.addEventListener('click', finish);
+    restart?.addEventListener('click', () => {
+        questions.forEach(reset);
+        restart.hidden = true;
+        offerAnswers();
         showScore();
-        // The button is gone: the focus goes to the score, the closing of the activity.
-        score.focus();
+        timer?.start();
+        begin();
     });
+    if (timer) {
+        // Until the learner starts.
+        list.hidden = true;
+        if (pagerElement) pagerElement.hidden = true;
+    }
+    offerCheck();
 }
 
 export const formBuilderRuntime = (page?: GradingPage): ClassicRuntime =>

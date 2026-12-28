@@ -21,6 +21,12 @@ export function renderPager(texts: PagerTexts): string {
     return `<div class="exe-activity-pager" hidden>${button('previous')}<span role="status"></span>${button('next')}</div>`;
 }
 
+/** Not to its first control: a screen reader reads the question, and a long one is seen from its beginning. */
+export function focusQuestion({ element }: ActiveQuestion): void {
+    element.tabIndex = -1;
+    element.focus();
+}
+
 export class QuestionPager {
     private readonly buttons: Record<'previous' | 'next', HTMLButtonElement>;
     private position = 0;
@@ -38,7 +44,6 @@ export class QuestionPager {
         this.buttons = { previous: button('previous'), next: button('next') };
         this.buttons.previous.addEventListener('click', () => this.move(-1));
         this.buttons.next.addEventListener('click', () => this.move(1));
-        element.hidden = questions.length < 2;
         this.draw();
     }
 
@@ -48,12 +53,15 @@ export class QuestionPager {
         if (position >= 0 && position !== this.position) this.go(position);
     }
 
+    /** Back to the first question, as when the activity was opened. */
+    restart(): void {
+        this.seenAll = false;
+        this.go(0);
+    }
+
     private move(step: number): void {
         this.go(this.position + step);
-        // To the question and not the button: a screen reader reads it, and a long one is seen from its beginning.
-        const { element } = this.questions[this.position];
-        element.tabIndex = -1;
-        element.focus();
+        focusQuestion(this.questions[this.position]);
     }
 
     private go(position: number): void {
@@ -64,6 +72,7 @@ export class QuestionPager {
 
     private draw(): void {
         const { position } = this;
+        this.element.hidden = this.questions.length < 2;
         const last = this.questions.length - 1;
         this.seenAll ||= position >= last;
         for (const [index, question] of this.questions.entries()) question.element.hidden = index !== position;

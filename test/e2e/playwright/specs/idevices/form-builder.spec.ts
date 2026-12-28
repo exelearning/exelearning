@@ -261,6 +261,34 @@ test.describe('form-builder iDevice', () => {
         await expect(preview.locator('.exe-activity-score')).toContainText('1 / 1');
     });
 
+    test('corrects the activity when the time ends', async ({ authenticatedPage: page, createProject }) => {
+        await openWorkarea(page, await createProject(page, 'Form builder time'));
+        await addIdevice(page, 'form-builder');
+        const node = page.locator(NODE).first();
+        const id = (await node.getAttribute('id')) as string;
+        await node.locator('textarea').first().fill('Is water wet?');
+        await node.locator('.exe-kit-option .exe-kit-input').nth(0).fill('Yes');
+        await node.locator('.exe-kit-option .exe-kit-input').nth(1).fill('No');
+        await node.locator('input[type="radio"]').first().check();
+        await node.getByRole('tab', { name: 'Settings' }).click();
+        await node.getByLabel('Time limit (minutes)').fill('5');
+        await saveIdevice(page, id);
+
+        expect(await waitForPreviewContent(page)).toBe(true);
+        const preview = getPreviewFrame(page).locator('.exe-form-builder');
+        const question = preview.getByRole('group', { name: 'Is water wet?' });
+        await expect(preview.getByText('Time left: 5:00')).toBeVisible();
+        await expect(question).toBeHidden();
+        // From here the time of the page is ours.
+        await page.clock.install();
+        await preview.getByRole('button', { name: 'Start' }).click();
+        await expect(question).toBeFocused();
+        await question.getByRole('radio', { name: 'Yes' }).check();
+        await page.clock.fastForward('05:00');
+        await expect(preview.locator('.exe-activity-time')).toHaveText('Time is up.');
+        await expect(preview.locator('.exe-activity-score')).toContainText('1 / 1');
+    });
+
     test('lets the author change the texts of learners in the Texts tab, laid out in columns', async ({
         authenticatedPage: page,
         createProject,

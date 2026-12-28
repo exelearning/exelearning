@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { SingleChoiceQuestion } from '../../shared/idevice/questions/single-choice/data';
 import type { Game, Gamification } from '../../shared/idevice/runtime/grading';
 import { installDom, query } from '../../shared/idevice/testing/dom';
+import { stopClock } from '../../shared/idevice/testing/time';
 import { type FormBuilderData, formBuilderData, textFor } from './data';
 import { formBuilderRuntime, shuffled } from './runtime';
 
@@ -17,6 +18,10 @@ const texts = {
     previous: 'Previous',
     next: 'Next',
     position: 'Question %1 of %2',
+    start: 'Start',
+    timeLeft: 'Left: %1',
+    timeUsed: 'Used: %1 of %2',
+    timeOver: 'Time is up.',
     score: 'Score',
 };
 
@@ -183,7 +188,7 @@ describe('form-builder runtime', () => {
     it('ends the activity when correcting at the end, with what has no answer as not right', () => {
         const host = show(sample({ feedback: 'end' }));
         card(host, 0).answer('a');
-        query<HTMLButtonElement>('.exe-activity > .exe-activity-check', host).click();
+        query<HTMLButtonElement>('.exe-activity-end > .exe-activity-check', host).click();
         expect(score(host)).toBe('Score: 1 / 2');
         const blank = card(host, 1);
         expect(blank.result().className).toContain('is-wrong');
@@ -231,8 +236,8 @@ describe('form-builder runtime', () => {
     it('offers all the right answers with one button when correcting at the end', () => {
         const host = show(sample({ feedback: 'end' }));
         expect(host.querySelectorAll('.exe-activity-answers')).toHaveLength(1);
-        const answers = query<HTMLButtonElement>('.exe-activity > .exe-activity-answers', host);
-        const all = query<HTMLButtonElement>('.exe-activity > .exe-activity-check', host);
+        const answers = query<HTMLButtonElement>('.exe-activity-end > .exe-activity-answers', host);
+        const all = query<HTMLButtonElement>('.exe-activity-end > .exe-activity-check', host);
         card(host, 0).answer('a');
         all.click();
         expect(answers.hidden).toBe(false);
@@ -275,6 +280,74 @@ describe('form-builder runtime', () => {
         Math.random = random;
     });
 
+    describe('with a time limit', () => {
+        let time: ReturnType<typeof stopClock>;
+        beforeEach(() => {
+            time = stopClock();
+        });
+        afterEach(() => {
+            document.body.replaceChildren();
+            time.restore();
+        });
+        const button = (host: Element, name: string) =>
+            query<HTMLButtonElement>(`.exe-activity-end > .exe-activity-${name}`, host);
+        const list = (host: Element) => query('.exe-activity-questions', host);
+        const start = (host: Element) => query<HTMLButtonElement>('.exe-activity-start', host).click();
+        const shown = (host: Element) => query('.exe-activity-time', host).textContent;
+
+        it('shows the questions when the learner starts, and corrects them when the time ends', () => {
+            const host = show(sample({ timeLimit: 1, feedback: 'end', oneByOne: true }));
+            const pager = query('.exe-activity-pager', host);
+            expect([list(host).hidden, pager.hidden, button(host, 'check').hidden]).toEqual([true, true, true]);
+            start(host);
+            expect([list(host).hidden, pager.hidden]).toEqual([false, false]);
+            expect(document.activeElement).toBe(card(host, 0).element);
+            card(host, 0).answer('a');
+            time.pass(60);
+            expect(shown(host)).toBe('Time is up.');
+            expect(score(host)).toBe('Score: 1 / 2');
+            expect(document.activeElement).toBe(query('.exe-activity-score', host));
+            expect(card(host, 1).retry().hidden).toBe(true);
+
+            button(host, 'restart').click();
+            expect([shown(host), score(host), button(host, 'restart').hidden]).toEqual(['Left: 1:00', '', true]);
+            expect(host.querySelectorAll('input:checked')).toHaveLength(0);
+            time.pass(60);
+            expect(score(host)).toBe('Score: 0 / 2');
+        });
+
+        it('stops the time when everything is corrected, and offers to start again only if something is wrong', () => {
+            const host = show(sample({ timeLimit: 1 }));
+            start(host);
+            card(host, 0).answer('b');
+            card(host, 0).check().click();
+            // One by one while there is time.
+            card(host, 0).retry().click();
+            card(host, 0).answer('a');
+            card(host, 0).check().click();
+            card(host, 1).answer('b');
+            time.pass(10);
+            card(host, 1).check().click();
+            time.pass(90);
+            expect(shown(host)).toBe('Used: 0:10 of 1:00');
+            expect(card(host, 1).retry().hidden).toBe(true);
+            button(host, 'restart').click();
+            for (const position of [0, 1]) {
+                card(host, position).answer('a');
+                card(host, position).check().click();
+            }
+            expect(score(host)).toBe('Score: 2 / 2');
+            expect(button(host, 'restart').hidden).toBe(true);
+        });
+
+        it('shows everything without JavaScript, and has no way to start again if there are no retries', () => {
+            const html = runtime.renderView(sample({ timeLimit: 1, retry: false }), null, '{content}') as string;
+            expect(html).toContain('<div class="exe-activity-timer" hidden>');
+            expect(html).not.toMatch(/exe-activity-questions"[^>]*hidden|exe-activity-restart/);
+            expect(runtime.renderView(sample(), null, '{content}')).not.toContain('exe-activity-timer');
+        });
+    });
+
     describe('one question at a time', () => {
         const inView = (host: Element) =>
             [...host.querySelectorAll<HTMLElement>('.exe-activity-question')].filter(item => !item.hidden);
@@ -294,7 +367,7 @@ describe('form-builder runtime', () => {
 
         it('offers the button that ends the activity at the last question, and goes to what was failed', () => {
             const host = show(sample({ oneByOne: true, feedback: 'end' }));
-            const all = query<HTMLButtonElement>('.exe-activity > .exe-activity-check', host);
+            const all = query<HTMLButtonElement>('.exe-activity-end > .exe-activity-check', host);
             expect(all.hidden).toBe(true);
             next(host).click();
             expect(all.hidden).toBe(false);
@@ -302,7 +375,7 @@ describe('form-builder runtime', () => {
             all.click();
             expect(all.hidden).toBe(true);
             expect(score(host)).toBe('Score: 1 / 2');
-            query<HTMLButtonElement>('.exe-activity > .exe-activity-answers', host).click();
+            query<HTMLButtonElement>('.exe-activity-end > .exe-activity-answers', host).click();
             expect(inView(host)).toEqual([card(host, 0).element]);
             expect(document.activeElement?.textContent).toContain('Correct answer');
             card(host, 0).retry().click();
@@ -353,7 +426,7 @@ describe('form-builder runtime', () => {
 
     it('brings the common button back when a question is tried again', () => {
         const host = show(sample({ feedback: 'end' }));
-        const all = query<HTMLButtonElement>('.exe-activity > .exe-activity-check', host);
+        const all = query<HTMLButtonElement>('.exe-activity-end > .exe-activity-check', host);
         card(host, 0).answer('b');
         card(host, 1).answer('a');
         all.click();
@@ -464,6 +537,7 @@ describe('form-builder data', () => {
             percentageQuestions: 100,
             shuffleOptions: false,
             oneByOne: false,
+            timeLimit: 0,
         });
     });
 
@@ -474,6 +548,6 @@ describe('form-builder data', () => {
         });
         expect(textFor(data, 'check')).toBe('Go');
         expect(textFor(data, 'right')).toBe('Yes');
-        expect(textFor(data, 'wrong')).toBe('wrong');
+        expect(textFor(data, 'wrong')).toBe('Wrong');
     });
 });

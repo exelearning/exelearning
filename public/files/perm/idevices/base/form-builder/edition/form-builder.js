@@ -1546,9 +1546,18 @@
     "previous",
     "next",
     "position",
+    "start",
+    "timeLeft",
+    "timeUsed",
+    "timeOver",
     "score"
   ];
   var TEXT_KEYS = [...ACTIVITY_TEXT_KEYS, ...GRADING_TEXT_KEYS];
+  var MAX_MINUTES = 180;
+  function asMinutes(value) {
+    const parsed = asNumber(value);
+    return Number.isFinite(parsed) ? Math.ceil(Math.min(MAX_MINUTES, Math.max(0, parsed))) : 0;
+  }
   var parseTexts = (raw) => parseTextValues(TEXT_KEYS, raw);
   var formBuilderData = {
     version: 1,
@@ -1563,7 +1572,8 @@
         shuffleQuestions: false,
         percentageQuestions: 100,
         shuffleOptions: false,
-        oneByOne: false
+        oneByOne: false,
+        timeLimit: 0
       },
       texts: parseTexts(null),
       defaultTexts: parseTexts(null),
@@ -1583,7 +1593,8 @@
           shuffleQuestions: asBoolean(behaviour.shuffleQuestions),
           percentageQuestions: asPercentage(behaviour.percentageQuestions),
           shuffleOptions: asBoolean(behaviour.shuffleOptions),
-          oneByOne: asBoolean(behaviour.oneByOne)
+          oneByOne: asBoolean(behaviour.oneByOne),
+          timeLimit: asMinutes(behaviour.timeLimit)
         },
         texts: parseTexts(raw.texts),
         defaultTexts: parseTexts(raw.defaultTexts),
@@ -1611,6 +1622,20 @@
       default: c_("%1 of %2"),
       help: _("%1 is replaced by the question in view and %2 by the number of questions.")
     },
+    { key: "start", label: _("Button to start, with a time limit"), default: c_("Start") },
+    {
+      key: "timeLeft",
+      label: _("Time left"),
+      default: c_("Time left: %1"),
+      help: _("%1 is replaced by the time left and %2 by the time limit.")
+    },
+    {
+      key: "timeUsed",
+      label: _("Time used, when the learner ends before"),
+      default: c_("Time used: %1 of %2"),
+      help: _("%1 is replaced by the time used and %2 by the time limit.")
+    },
+    { key: "timeOver", label: _("End of the time"), default: c_("Time is up.") },
     {
       key: "score",
       label: _("Result at the end"),
@@ -1657,6 +1682,16 @@
           key: "shuffleQuestions",
           path: "behaviour.shuffleQuestions",
           label: _("Random questions")
+        }), checkboxField(form, {
+          target,
+          key: "shuffleOptions",
+          path: "behaviour.shuffleOptions",
+          label: _("Random options")
+        }), checkboxField(form, {
+          target,
+          key: "oneByOne",
+          path: "behaviour.oneByOne",
+          label: _("Show one question at a time")
         }), numberField(form, {
           target,
           key: "percentageQuestions",
@@ -1668,16 +1703,15 @@
           unit: "%",
           meaning: (value) => format(_("%1 of %2 questions"), shareCount(total, value), total),
           normalize: asPercentage
-        }), checkboxField(form, {
+        }), numberField(form, {
           target,
-          key: "shuffleOptions",
-          path: "behaviour.shuffleOptions",
-          label: _("Random options")
-        }), checkboxField(form, {
-          target,
-          key: "oneByOne",
-          path: "behaviour.oneByOne",
-          label: _("Show one question at a time")
+          key: "timeLimit",
+          path: "behaviour.timeLimit",
+          label: _("Time limit (minutes)"),
+          help: _("0 means no limit. The time starts when the learner presses a button."),
+          min: 0,
+          max: MAX_MINUTES,
+          normalize: asMinutes
         })),
         group(form, { id: "answers", title: _("Answers") }, selectField(form, {
           target,

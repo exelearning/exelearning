@@ -689,6 +689,10 @@
     align-items: center;
     gap: 8px;
 }
+/* After a checkbox, as far as two fields are: they are not one setting. */
+#node-content-container .exe-kit-check-label + .exe-kit-field {
+    margin-top: 12px;
+}
 #node-content-container .exe-kit .exe-kit-number .exe-kit-help {
     margin: 0;
 }

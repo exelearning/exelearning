@@ -1153,6 +1153,50 @@ html:not(.mode-teacher) .js .teacher-only {
     border-color: var(--exe-activity-button-hover);
     background: var(--exe-activity-button-hover);
 }
+/* Time limit: with the button to start; running, in view along the questions; stopped; and over. */
+.exe-activity-timer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5em 1em;
+    width: fit-content;
+    margin: 0 0 1em;
+}
+.exe-activity-timer:is(.is-running, .is-stopped, .is-over) {
+    margin-left: auto;
+}
+.exe-activity-timer.is-running {
+    position: sticky;
+    z-index: 1;
+    top: 0.5em;
+}
+.exe-activity .exe-activity-start {
+    margin: 0;
+}
+.exe-activity-time {
+    font-variant-numeric: tabular-nums;
+}
+/* The figure stands out. Its label is .exe-activity-time-label and what follows, .exe-activity-time-rest. */
+.exe-activity-time-value {
+    font-weight: 600;
+}
+.exe-activity-start[hidden] + .exe-activity-time {
+    padding: 0.25em 0.75em;
+    border: 1px solid var(--exe-activity-line);
+    border-radius: var(--exe-activity-radius);
+    background: var(--exe-activity-hover);
+}
+.exe-activity-timer.is-running .exe-activity-time {
+    border-color: var(--exe-activity-button);
+    background: var(--exe-activity-button);
+    color: var(--exe-activity-button-text);
+}
+.exe-activity-timer.is-over .exe-activity-time {
+    border-color: var(--bs-danger-border-subtle, #f1aeb5);
+    background: var(--bs-danger-bg-subtle, #f8d7da);
+    color: var(--bs-danger-text-emphasis, #58151c);
+    font-weight: 600;
+}
 /* One question at a time. Equal columns in a row as wide as its content: both buttons take the width of the longest. */
 .exe-activity-pager {
     display: grid;
@@ -1189,10 +1233,10 @@ html:not(.mode-teacher) .js .teacher-only {
 }
 @media print {
     /* On paper, all of them. !important, as in the rule of Bootstrap for [hidden]. */
-    .exe-activity .exe-activity-question[hidden] {
+    .exe-activity :is(.exe-activity-question, .exe-activity-questions)[hidden] {
         display: block !important;
     }
-    .exe-activity .exe-activity-pager {
+    .exe-activity :is(.exe-activity-pager, .exe-activity-timer) {
         display: none;
     }
 }
@@ -1259,9 +1303,19 @@ html:not(.mode-teacher) .js .teacher-only {
     --bs-alert-margin-bottom: 0.75em;
     margin-top: 0.75em;
 }
-.exe-activity-score:not(:empty) {
-    margin: 1em 0 0;
-    font-size: 1.2em;
-    font-weight: 700;
+/* End of the activity: its buttons and the score, plain text after them. In the page it goes before, to be read first. */
+.exe-activity-end {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5em 0.75em;
+}
+.exe-activity .exe-activity-end .exe-activity-button {
+    margin: 0;
+}
+.exe-activity .exe-activity-score {
+    order: 1;
+    margin: 0;
+    font-weight: 600;
 }
 /* End of the iDevice kit */

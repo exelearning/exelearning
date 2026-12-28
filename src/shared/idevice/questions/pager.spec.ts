@@ -58,6 +58,14 @@ describe('one question at a time', () => {
         expect(inView().map(item => item.id)).toEqual(['q3']);
     });
 
+    it('starts again from the first question', () => {
+        const { pager } = start(2);
+        buttonNamed('Next').click();
+        pager.restart();
+        expect(inView().map(item => item.id)).toEqual(['q1']);
+        expect(pager.seenAll).toBe(false);
+    });
+
     it('has nothing to offer with only one question', () => {
         const { pager } = start(1);
         expect(query('.exe-activity-pager').hidden).toBe(true);

@@ -216,6 +216,9 @@ The three shared sections cover distinct cases: one with a rich-text editor, one
   6 KB), with or without activities of the kit.
 - What the catalogue does not cover is drawn by the iDevice inside `customField`, which still provides its label, help,
   error and focus.
+- The score is plain text, in the row of the last buttons and after them. A box was discarded: next to the results of the
+  questions there would be too many bars. In the page it goes before the buttons, so a screen reader reads it first and
+  the next Tab goes to them.
 - Light and clean: thin borders still at 3:1 against white (WCAG 1.4.11), no character glyphs (arrows, `+`, `✓`,
   `✕`), no close buttons that are not needed. References: [Components for Learning](https://componentsforlearning.org/),
   and H5P and Google Forms in case of doubt.
@@ -328,6 +331,8 @@ Usability study from the layout proposed in #2700 (review of 10 November 2026).
   labels elsewhere, and the colour tells what a field is from what the learner reads. The classic iDevices colour
   them too, each in its own colour, some below AA. The folded group after the grid spans the whole width, so its
   columns line up with those above, and has one line above it, on its legend.
+- An activity saved before a text existed does not have it. It gets the key as words, in English ("Time left" for
+  `timeLeft`), until it is saved again; never the name of the key.
 - The defaults are stored when saving (`defaultTexts`), because the export cannot translate. The texts of the shared
   grading code are part of the same list, including the three it reads in SCORM (`msgYouLastScore`, `msgSaveAuto`,
   `msgPlaySeveralTimes`), which were missing and would have shown "undefined".
@@ -412,12 +417,11 @@ Chosen on 2026-12-23, implemented on 2026-12-27.
   author would have to go activity by activity and tell apart two iDevices that are almost the same. What the Form
   builder cannot do yet stays a `form`, whole. Only selection questions, single and multiple, because this is a
   demonstration.
-- One check: every question of selection, and no time limit or text after the activity. With
+- One check: every question of selection, and no text after the activity. With
   anything else the activity stays a `form`, whole.
 - The button to show the answers is kept as the author left it (D27).
 - The slider is kept too, as one question at a time (D28). Nothing is lost without notice any more.
-- So is the share of the questions (D29).
-- To come: the time limit, so that those activities, which now stay a `form`, are converted too. An entry of the list of questions or options that is not recognized is dropped or left empty today; it
+- So are the share of the questions (D29) and the time limit (D30). An entry of the list of questions or options that is not recognized is dropped or left empty today; it
   will leave the activity as a `form`.
 - The text after the activity is open to debate (see [tasks.md](tasks.md)); an activity that has it stays a `form`.
 - The feedback of each option of 2.9, which `form` stores and does not show, goes to the feedback of the question.
@@ -528,6 +532,23 @@ Chosen on 2026-12-28. Not implemented: they are still committed, as the issue as
 - The others leave the page when the activity starts, and are not only hidden, so that they are not printed. The score
   counts the ones the learner gets. The worksheet asks the same share. Without JavaScript the whole list is there.
 - The learner may get others on opening the page again, as in the classic iDevices.
+
+### D30. Time limit
+
+- Minutes for the whole activity, 0 by default. It is a piece of the kit (`runtime/timer.ts`). As in `form`: the
+  questions are not in view until the learner presses Start, what is not corrected when the time ends is corrected as it
+  is, and trying again starts the whole activity with all the time. A "Try again" for a single question is only there
+  while the time runs: after that there would be no limit.
+- While it runs it says "Time left"; for who ends before, "Time used: 0:42 of 5:00", which needs no sums; and "Time is up." in the
+  colours of a wrong result.
+- The text has three parts, `exe-activity-time-label`, `-value` (in bold) and `-rest`, so that a style can make another
+  one stand out.
+- The clock stops when everything is corrected, and when the activity leaves the page.
+- It counts against the clock and not by ticks, which browsers slow down in a tab that is not in view.
+- The time stays in view along a list of questions. Screen readers say it with one minute and ten seconds left, and at
+  the end; not every second.
+- Without JavaScript, and on paper, the questions are there and the timer is not.
+- A limit cannot be extended by the learner (WCAG 2.2.1), so it is off unless the author wants it.
 
 ### D12. First version: what is left out
 

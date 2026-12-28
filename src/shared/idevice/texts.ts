@@ -38,6 +38,19 @@ export function parseTextValues<K extends string>(keys: readonly K[], raw: unkno
     return Object.fromEntries(keys.map(key => [key, asString(source[key])])) as TextValues<K>;
 }
 
-/** Text the learner reads: the one of the author or, if empty, the default one. */
+/** `timeLeft` as "Time left", and `msgScore` as "Score". */
+function readable(key: string): string {
+    const words = key
+        .replace(/^msg(?=[A-Z])/, '')
+        .replace(/[A-Z]/g, letter => ` ${letter.toLowerCase()}`)
+        .trim();
+    return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/**
+ * Text the learner reads: the one of the author or, if empty, the default one. An activity saved before the text
+ * existed has neither until it is saved again: it gets the key as words, in English, because the export cannot
+ * translate. So name the keys after what they say.
+ */
 export const textOf = <K extends string>(data: TextData<K>, key: K): string =>
-    data.texts[key]?.trim() || data.defaultTexts[key] || key;
+    data.texts[key]?.trim() || data.defaultTexts[key] || readable(key);

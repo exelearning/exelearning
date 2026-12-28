@@ -1,5 +1,5 @@
 import type { DataContract } from '../../shared/idevice/contract.types';
-import { asBoolean, asOneOf, asPercentage, isRecord, parseList } from '../../shared/idevice/data';
+import { asBoolean, asNumber, asOneOf, asPercentage, isRecord, parseList } from '../../shared/idevice/data';
 import { createGrading, GRADING_TEXT_KEYS, type GradingData, parseGrading } from '../../shared/idevice/grading';
 import { asRichText, type RichText } from '../../shared/idevice/richText';
 import { knowsQuestions, type Question, type QuestionTypes, questionParser } from '../../shared/idevice/questions/data';
@@ -23,6 +23,10 @@ export const ACTIVITY_TEXT_KEYS = [
     'previous',
     'next',
     'position',
+    'start',
+    'timeLeft',
+    'timeUsed',
+    'timeOver',
     'score',
 ] as const;
 /** Every text the learner reads: those of the activity and those of the shared grading code. */
@@ -47,7 +51,17 @@ export interface FormBuilderData extends GradingData, TextData<TextKey> {
         shuffleOptions: boolean;
         /** One question at a time, instead of the whole list. */
         oneByOne: boolean;
+        /** Minutes to do the activity, up to `MAX_MINUTES`. 0: no limit. */
+        timeLimit: number;
     };
+}
+
+export const MAX_MINUTES = 180;
+
+/** Whole minutes. Part of one counts as one: 0 would take the limit away. */
+export function asMinutes(value: unknown): number {
+    const parsed = asNumber(value);
+    return Number.isFinite(parsed) ? Math.ceil(Math.min(MAX_MINUTES, Math.max(0, parsed))) : 0;
 }
 
 const parseTexts = (raw: unknown): Texts => parseTextValues(TEXT_KEYS, raw);
@@ -67,6 +81,7 @@ export const formBuilderData: DataContract<FormBuilderData> = {
             percentageQuestions: 100,
             shuffleOptions: false,
             oneByOne: false,
+            timeLimit: 0,
         },
         texts: parseTexts(null),
         defaultTexts: parseTexts(null),
@@ -90,6 +105,7 @@ export const formBuilderData: DataContract<FormBuilderData> = {
                 percentageQuestions: asPercentage(behaviour.percentageQuestions),
                 shuffleOptions: asBoolean(behaviour.shuffleOptions),
                 oneByOne: asBoolean(behaviour.oneByOne),
+                timeLimit: asMinutes(behaviour.timeLimit),
             },
             texts: parseTexts(raw.texts),
             defaultTexts: parseTexts(raw.defaultTexts),
