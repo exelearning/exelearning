@@ -23,8 +23,7 @@ export type AuthenticatedUser = AuthenticatedIdentity;
  * Auth result - either success with user or error with response
  */
 export type AuthResult =
-    | { success: true; user: AuthenticatedUser }
-    | { success: false; status: number; response: ApiErrorResponse };
+    { success: true; user: AuthenticatedUser } | { success: false; status: number; response: ApiErrorResponse };
 
 /**
  * Standard API error response
