@@ -625,6 +625,14 @@ describe('OdeXmlGenerator', () => {
                 '&lt;a href=&quot;test&quot;&gt;Link &amp; Text&lt;/a&gt;',
             );
         });
+
+        it('should strip XML-forbidden control characters so the project can be reopened', () => {
+            expect(escapeXml('a\x00b\x01c\x08d\x0Be\x0Cf\x1Fg')).toBe('abcdefg');
+        });
+
+        it('should keep tab, line feed and carriage return', () => {
+            expect(escapeXml('a\tb\nc\rd')).toBe('a\tb\nc\rd');
+        });
     });
 
     describe('escapeCdata', () => {
@@ -645,6 +653,10 @@ describe('OdeXmlGenerator', () => {
         it('should handle null and undefined', () => {
             expect(escapeCdata(null)).toBe('');
             expect(escapeCdata(undefined)).toBe('');
+        });
+
+        it('should strip XML-forbidden control characters', () => {
+            expect(escapeCdata('a\x00b\x0Cc\x1Fd')).toBe('abcd');
         });
     });
 
