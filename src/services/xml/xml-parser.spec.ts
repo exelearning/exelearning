@@ -135,6 +135,40 @@ describe('xml-parser', () => {
             expect(result).toBeDefined();
             expect(result.pages).toBeDefined();
         });
+
+        it('should not hang or drop pages when two pages are each other\u0027s parent', () => {
+            const cyclicXml = `
+                <ode>
+                    <odeProperties>
+                        <odeProperty>
+                            <key>pp_title</key>
+                            <value>Cyclic</value>
+                        </odeProperty>
+                    </odeProperties>
+                    <odeNavStructures>
+                        <odeNavStructure>
+                            <odePageId>page-a</odePageId>
+                            <odeParentPageId>page-b</odeParentPageId>
+                            <pageName>Page A</pageName>
+                            <odeNavStructureOrder>0</odeNavStructureOrder>
+                        </odeNavStructure>
+                        <odeNavStructure>
+                            <odePageId>page-b</odePageId>
+                            <odeParentPageId>page-a</odeParentPageId>
+                            <pageName>Page B</pageName>
+                            <odeNavStructureOrder>1</odeNavStructureOrder>
+                        </odeNavStructure>
+                    </odeNavStructures>
+                </ode>`;
+
+            const result = parseFromString(cyclicXml);
+            // Both pages survive, and every level is a finite number (the cycle is broken).
+            expect(result.pages.length).toBe(2);
+            expect(result.pages.map(p => p.title).sort()).toEqual(['Page A', 'Page B']);
+            for (const page of result.pages) {
+                expect(Number.isFinite(page.level)).toBe(true);
+            }
+        });
     });
 
     describe('extractMetadataFromOdeProperties', () => {
