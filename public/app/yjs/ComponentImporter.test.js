@@ -1431,7 +1431,7 @@ describe('ComponentImporter', () => {
       const zipBytes = new Uint8Array(
         realFflate.zipSync({
           'content.xml': new TextEncoder().encode(SAMPLE_COMPONENT_XML),
-          'small.txt': new TextEncoder().encode('x'),
+          'small.txt': [new TextEncoder().encode('x'), { level: 0 }],
         })
       );
 
@@ -1482,7 +1482,7 @@ describe('ComponentImporter', () => {
       const zipBytes = new Uint8Array(
         realFflate.zipSync({
           'content.xml': new TextEncoder().encode(SAMPLE_COMPONENT_XML),
-          'small.txt': new TextEncoder().encode('x'),
+          'small.txt': [new TextEncoder().encode('x'), { level: 0 }],
         })
       );
       const forged = new Uint8Array(zipBytes);
