@@ -354,6 +354,28 @@ describe('form-builder edition', () => {
         expect(save()).toMatchObject({ behaviour: { percentageQuestions: 1 } });
     });
 
+    it('lets the author choose when the notice of AI is shown, also before there are any', () => {
+        edition.init(host, stored());
+        buttonNamed('Settings').click();
+        const notice = query<HTMLSelectElement>('[data-kit-path="behaviour.aiNotice"]');
+        expect(notice.value).toBe('unreviewed');
+        notice.value = 'always';
+        notice.dispatchEvent(new Event('change'));
+        expect(save()).toMatchObject({ behaviour: { aiNotice: 'always' } });
+    });
+
+    it('saves questions of AI not reviewed, and those reviewed stay so when they are edited', () => {
+        const [question] = stored().questions;
+        const questions = [
+            { ...question, ai: 'reviewed' },
+            { ...question, id: 'q2', ai: 'pending' },
+        ];
+        edition.init(host, { ...stored(), questions });
+        type(query<HTMLTextAreaElement>(STATEMENT), 'Changed?');
+        expect(save().questions).toMatchObject([{ text: 'Changed?', ai: 'reviewed' }, { ai: 'pending' }]);
+        expect(save().defaultTexts.generatedWithAi).toBe('Generated with AI');
+    });
+
     it('lets the author change every text the learner reads, in the Texts tab', () => {
         edition.init(host, stored());
         buttonNamed('Texts').click();

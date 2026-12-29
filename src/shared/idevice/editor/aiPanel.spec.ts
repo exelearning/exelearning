@@ -139,6 +139,30 @@ describe('panel to create with AI', () => {
         expect(copied).toHaveLength(1);
     });
 
+    it('asks for what the author chooses in the lists of each source', () => {
+        const options = [
+            { value: 'no', label: 'No' },
+            { value: 'yes', label: 'Yes' },
+        ] as const;
+        const verb = { ...kind('verb'), example: (chosen?: Record<string, string>) => ({ tense: chosen?.tense }) };
+        open(
+            ['A'],
+            source({
+                kinds: [verb],
+                choices: [{ key: 'tense', label: 'Tense', options }],
+                fields: chosen => [`Tense: ${chosen.tense}.`],
+            }),
+        );
+        const request = () => query<HTMLTextAreaElement>('#exe-kit-words-ai-request').value;
+        expect(request()).toContain('{"tense":"no"}');
+        const select = query<HTMLSelectElement>('[data-kit-path="words-ai.tense"]');
+        select.value = 'yes';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        expect(request()).toContain('{"tense":"yes"}');
+        expect(request()).toContain('Tense: yes.');
+        expect(field('tense').value).toBe('yes');
+    });
+
     it('leaves out what it does not know, and says when it could not copy', async () => {
         Object.assign(window, { eXeLearning: undefined });
         document.execCommand = () => false;
@@ -181,15 +205,29 @@ describe('panel to create with AI', () => {
         expect(words.map(word => word.text)).toEqual(['A', 'B']);
         expect(document.activeElement?.id).toBe('exe-kit-words-w-A-title');
         expect(field('answer').value).toBe('');
-        expect(document.body.textContent).toContain('Added: 2.');
+        // The panel folds, and what it has to say goes where the author is taken: over the first one added.
+        const line = () => query('#exe-kit-words-ai-added');
+        const next = () => line().parentElement?.nextElementSibling?.getAttribute('aria-labelledby');
+        expect(line().textContent).toContain('Added: 2. Check them');
+        expect(next()).toBe('exe-kit-words-w-A-title');
+        const toggle = () => buttonNamed('Create with AI');
+        expect([toggle().getAttribute('aria-expanded'), query('#exe-kit-words-ai-panel').hidden]).toEqual([
+            'false',
+            true,
+        ]);
+        toggle().click();
+        expect(document.activeElement === field('topic')).toBe(true);
         words[0].text = 'Mine';
         paste(answerWith('C'));
         expect(words.map(word => word.text)).toEqual(['Mine', 'B', 'C']);
+        expect(line().textContent).toContain('Added: 1.');
+        expect(next()).toBe('exe-kit-words-w-C-title');
         await settle();
         expect(query('.exe-kit > [role="status"]').textContent).toBe('Added: 1. Not read: 0.');
         buttonNamed('Delete the last 1 added').click();
         expect(words.map(word => word.text)).toEqual(['Mine', 'B']);
-        expect(document.querySelector('#exe-kit-words-ai-remove')).toBeNull();
+        expect(document.querySelector('#exe-kit-words-ai-added')).toBeNull();
+        expect(document.activeElement).toBe(toggle());
         await settle();
         expect(query('.exe-kit > [role="status"]').textContent).toBe('Deleted: 1');
     });
@@ -199,17 +237,38 @@ describe('panel to create with AI', () => {
         paste(answerWith('A', 'B', 'B', '', ''));
         expect(words.map(word => word.text)).toEqual(['A', 'B', '', '']);
         const status = () => query('#exe-kit-words-ai-read').textContent;
-        expect(status()).toContain('Added: 3.');
-        expect(status()).toContain('already in the list: 2.');
+        const line = () => query('#exe-kit-words-ai-added').textContent;
+        expect(line()).toContain('Added: 3.');
+        expect(line()).toContain('already in the list: 2.');
+        expect(status()).toBe('');
         await settle();
         expect(query('.exe-kit > [role="status"]').textContent).toContain('Already in the list: 2.');
         paste(answerWith('B'));
         expect(words).toHaveLength(4);
+        // Nothing to go to: the panel stays, and says why.
+        expect(query('#exe-kit-words-ai-panel').hidden).toBe(false);
+        expect(line()).not.toContain('already in the list');
         expect(status()).toBe('Not added, already in the list: 1.');
         // What was added before can still be deleted together.
         buttonNamed('Delete the last 3 added').click();
         expect(words.map(word => word.text)).toEqual(['A']);
         expect(status()).toBe('');
+    });
+
+    it('stops offering to delete what was added once all of it is accepted', () => {
+        const accepted = new Set<string>();
+        open(['A'], source({ isAccepted: word => accepted.has(word.text) }));
+        paste(answerWith('B', 'C'));
+        const line = () => document.querySelector('#exe-kit-words-ai-added');
+        accepted.add('B');
+        form.render();
+        expect(line()?.textContent).toContain('Added: 2.');
+        accepted.add('C');
+        form.render();
+        expect(line()).toBeNull();
+        accepted.clear();
+        form.render();
+        expect(line()).toBeNull();
     });
 
     it('marks what is missing, and keeps in the box what cannot be read', () => {
@@ -219,6 +278,9 @@ describe('panel to create with AI', () => {
         expect(document.querySelectorAll('[aria-invalid="true"]')).toHaveLength(1);
         expect(field('answer').value).toBe('{"type": "noun", "text": "cut');
         expect(query('#exe-kit-words-ai-unread').textContent).toContain('incomplete or has a mistake.');
+        // There is still something to do in it.
+        expect(query('#exe-kit-words-ai-panel').hidden).toBe(false);
+        expect(query('#exe-kit-words-ai-read').textContent).toBe('Added: 1. Not read: 1.');
         paste('{"type": "adverb"}');
         expect(query('#exe-kit-words-ai-unread').textContent).toContain('This type is not available: adverb');
         paste('Sorry, no.');

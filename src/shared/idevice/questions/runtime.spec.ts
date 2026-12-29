@@ -5,7 +5,8 @@ import { type ActiveQuestion, mountQuestions, type QuestionRuntime, renderQuesti
 
 const runtime = (type: string): QuestionRuntime => ({
     type,
-    render: (question, _texts, actions) => `<div data-question="${question.id}">${type}${actions}</div>`,
+    render: (question, _texts, actions, notice) =>
+        `<div data-question="${question.id}">${type}${notice}${actions}</div>`,
     mount: (element, _question, _texts, _instanceId, signal) => {
         signal.addEventListener('abort', () => element.remove());
         return { element } as ActiveQuestion;
@@ -28,6 +29,8 @@ describe('types of question for the learner', () => {
     it('shows and starts each question with its type', () => {
         document.body.innerHTML = renderQuestions(runtimes, stored(), texts, '!');
         expect(document.body.textContent).toBe('two!\none!');
+        const named = renderQuestions(runtimes, stored(), texts, '!', question => `(${question.id})`);
+        expect(named).toContain('two(a)!');
         const missing = { id: 'not drawn', type: 'one', text: '' };
         const page = new AbortController();
         const active = mountQuestions(runtimes, document.body, [...stored(), missing], texts, 'x', page.signal);

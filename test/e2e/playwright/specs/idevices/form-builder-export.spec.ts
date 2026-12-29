@@ -47,7 +47,7 @@ async function addActivity(page: Page, statement: string, right = 'Yes & <right>
     await options.nth(0).fill(right);
     await options.nth(1).fill('No');
     await form.locator('input[type="radio"]').first().check();
-    await form.locator('summary', { hasText: 'Feedback (optional)' }).click();
+    await form.locator('summary', { hasText: 'Feedback and hint' }).click();
     await form.getByLabel('Message shown when answer is correct', { exact: true }).fill(feedback);
     await form.getByRole('tab', { name: 'Grading' }).click();
     await form.getByLabel('Automatically save the score').check();

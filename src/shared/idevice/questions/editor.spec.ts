@@ -3,7 +3,7 @@ import type { Issue } from '../contract.types';
 import { asId, asString, newId } from '../data';
 import { h } from '../editor/dom';
 import { EditionForm } from '../editor/form';
-import { buttonNamed, installDom } from '../testing/dom';
+import { buttonNamed, installDom, query } from '../testing/dom';
 import type { Question, QuestionData } from './data';
 import { type QuestionEditor, questionList, validateQuestions } from './editor';
 
@@ -74,6 +74,94 @@ describe('editors of the types of question', () => {
         ]);
         expect(document.querySelector('select')).toBeNull();
         form.destroy();
+    });
+
+    describe('written by an AI assistant', () => {
+        const generated = (): Question[] => [
+            { id: 'a', type: 'two', text: 'A', ai: 'pending' },
+            { id: 'b', type: 'one', text: 'B' },
+            { id: 'c', type: 'one', text: 'C', ai: 'pending' },
+        ];
+        let form: EditionForm<Question[]>;
+        const open = (items: Question[], types: Parameters<typeof questionList>[3] = editors) => {
+            form = new EditionForm(document.body, items, [
+                { id: 'questions', title: 'Questions', render: form => questionList(form, items, 'questions', types) },
+            ]);
+        };
+        const marks = (items: Question[]) => items.map(item => item.ai);
+        const notes = () => document.querySelectorAll('.exe-kit-item-note').length;
+        afterEach(() => form.destroy());
+
+        it('lets the author say that each one has been reviewed, and take it back', () => {
+            const items = generated();
+            open(items);
+            expect([document.querySelectorAll('.exe-kit-ai-review').length, notes()]).toEqual([2, 2]);
+            const box = () => query<HTMLInputElement>('#exe-kit-questions-a-reviewed');
+            box().click();
+            expect([marks(items), notes()]).toEqual([['reviewed', undefined, 'pending'], 1]);
+            expect(box().checked).toBe(true);
+            box().click();
+            expect(marks(items)).toEqual(['pending', undefined, 'pending']);
+        });
+
+        it('marks all of them at once, only if the author confirms it, and takes the marks away', () => {
+            const items = generated();
+            open(items);
+            let answer = false;
+            Object.assign(window, { confirm: () => answer });
+            buttonNamed('Mark all as reviewed (2)').click();
+            expect(marks(items)).toEqual(['pending', undefined, 'pending']);
+            answer = true;
+            buttonNamed('Mark all as reviewed (2)').click();
+            expect(marks(items)).toEqual(['reviewed', undefined, 'reviewed']);
+            expect(document.activeElement).toBe(buttonNamed('Mark all as not reviewed'));
+            buttonNamed('Mark all as not reviewed').click();
+            expect(marks(items)).toEqual(['pending', undefined, 'pending']);
+        });
+
+        it('keeps the mark in a copy and in a question of another type, and has no button for a single one', () => {
+            const items = generated().slice(0, 2);
+            open(items);
+            expect(document.querySelector('#exe-kit-questions-review')).toBeNull();
+            const select = query<HTMLSelectElement>('select');
+            select.value = 'one';
+            select.dispatchEvent(new Event('change'));
+            expect(items[0]).toMatchObject({ type: 'one', ai: 'pending' });
+            buttonNamed('Duplicate: Question 1').click();
+            expect(marks(items)).toEqual(['pending', 'pending', undefined]);
+        });
+
+        it('asks for hints only where the author wants them, and marks what is added', () => {
+            const items = generated().slice(1, 2);
+            const ai = {
+                help: () => 'Help.',
+                example: () => ({ type: 'one', text: '…', hint: '…' }),
+                read: (raw: Record<string, unknown>) => ({ id: newId(), type: 'one', text: asString(raw.text) }),
+            };
+            open(items, [{ ...editors[0], ai }, { ...editors[1] }]);
+            const request = () => query<HTMLTextAreaElement>('#exe-kit-questions-ai-request').value;
+            const choose = (value: string) => {
+                const select = query<HTMLSelectElement>('#exe-kit-questions-ai-hints');
+                select.value = value;
+                select.dispatchEvent(new Event('change'));
+            };
+            expect(request()).not.toContain('hint');
+            choose('hard');
+            expect(request()).toContain('"hint":"…"');
+            expect(request()).toContain('only in the difficult questions');
+            choose('all');
+            expect(request()).toContain('"hint" is a clue');
+            expect(request()).not.toContain('difficult');
+
+            const answer = query<HTMLTextAreaElement>('[data-kit-path="questions-ai.answer"]');
+            answer.value = '[{"type": "one", "text": "New"}]';
+            answer.dispatchEvent(new Event('input'));
+            buttonNamed('Add these questions').click();
+            expect(items.map(item => [item.text, item.ai])).toEqual([
+                ['B', undefined],
+                ['New', 'pending'],
+            ]);
+        });
     });
 
     it('checks each question with its type', () => {

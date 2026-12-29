@@ -16,7 +16,20 @@ describe('form-builder data', () => {
             shuffleOptions: false,
             oneByOne: false,
             timeLimit: 0,
+            aiNotice: 'unreviewed',
         });
+    });
+
+    it('keeps which questions an AI assistant wrote, whatever their type', () => {
+        const questions = [
+            { id: 'a', ai: 'pending' },
+            { id: 'b', type: 'multiple-choice', ai: 'reviewed' },
+            { id: 'c' },
+        ];
+        const read = loadData(formBuilderData, { questions, behaviour: { aiNotice: 'always' } });
+        expect(read.questions.map(question => question.ai)).toEqual(['pending', 'reviewed', undefined]);
+        expect('ai' in read.questions[2]).toBe(false);
+        expect(read.behaviour.aiNotice).toBe('always');
     });
 
     it('reads data without ids, as converters or the API may send it, the same every time', () => {

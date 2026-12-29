@@ -1025,6 +1025,20 @@ html:not(.mode-teacher) .js .teacher-only {
     font-weight: 400;
     line-height: 1.4;
 }
+/* Written by an AI assistant: quiet, but always in view, on paper too. */
+.exe-activity.exe-activity .exe-activity-ai {
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+    margin: -0.5em 0 1em;
+    color: var(--exe-activity-muted);
+    font-size: 0.875em;
+}
+.exe-activity-ai svg {
+    flex: none;
+    width: 1.15em;
+    height: 1.15em;
+}
 .exe-activity .exe-activity-options {
     /* Its own space below, not that of the last option: being a container, it would add to what follows. */
     margin: 0 0 0.5em;

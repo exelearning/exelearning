@@ -23,6 +23,10 @@ export interface ItemListOptions<T, I extends { id: string }> {
     duplicate(item: I): I;
     /** One line that tells the item apart when it is folded, e.g. the start of the statement. */
     summary(item: I): string;
+    /** Said at the end of that line about an item written by an AI assistant, e.g. that it has not been reviewed. */
+    aiNote?(item: I): string;
+    /** Buttons for the whole list, over it, when it has several items. */
+    tools?: Node[];
     renderItem(item: I, path: string): Node[];
     /** Path of the field that gets the focus when an item is added or visited. */
     firstField(path: string): string;
@@ -180,6 +184,7 @@ export function itemList<T, I extends { id: string }>(form: EditionForm<T>, opti
             });
 
         const summary = h('span', { class: 'exe-kit-item-summary' });
+        const note = options.aiNote?.(item);
         const toggle = h(
             'button',
             {
@@ -193,12 +198,14 @@ export function itemList<T, I extends { id: string }>(form: EditionForm<T>, opti
             icon('chevron'),
             h('span', { class: 'exe-kit-item-name' }, nameOf(position)),
             summary,
+            note && h('span', { class: 'exe-kit-item-note' }, icon('ai'), note),
         );
         // Heard as one sentence, "Question 1: statement", in the order and punctuation of each language.
         const showSummary = (wait?: number) => {
             const text = options.summary(item).trim();
             showWithMath(summary, text, wait);
-            toggle.setAttribute('aria-label', text ? format(_('%1: %2'), nameOf(position), text) : nameOf(position));
+            const name = text ? format(_('%1: %2'), nameOf(position), text) : nameOf(position);
+            toggle.setAttribute('aria-label', note ? format(_('%1 (%2)'), name, note) : name);
         };
         showSummary();
         const body = h(
@@ -276,8 +283,11 @@ export function itemList<T, I extends { id: string }>(form: EditionForm<T>, opti
     updateFoldAll();
 
     return [
-        ...(items.length > 1 ? [h('div', { class: 'exe-kit-list-tools' }, foldAll)] : []),
-        ...items.map(renderItem),
+        ...(items.length > 1 ? [h('div', { class: 'exe-kit-list-tools' }, ...(options.tools ?? []), foldAll)] : []),
+        ...items.flatMap((item, position) => {
+            const section = renderItem(item, position);
+            return ai && ai.added?.before === item.id ? [ai.added.line, section] : [section];
+        }),
         h('div', { class: 'exe-kit-add' }, add, ai && ai.toggle, fieldError(form, options.path, true)),
         ...(ai ? [ai.panel] : []),
     ];

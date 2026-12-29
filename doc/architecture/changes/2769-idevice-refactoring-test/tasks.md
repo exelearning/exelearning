@@ -128,6 +128,8 @@ Only if the proposal is approved:
 - 2026-12-28: fixes of an independent review of the branch; grading and trying again checked in Moodle as an enrolled
   learner (`mod_exescorm` and `mod_exelearning`).
 - 2026-12-28: questions can be created with AI, by copying the request and pasting the answer (D31).
+- 2026-12-29: questions generated with AI are marked until the author reviews them (D32), and the author chooses which
+  ones have a hint (D33).
 
 ## References
 

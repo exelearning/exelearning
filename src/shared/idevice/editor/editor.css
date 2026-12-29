@@ -435,6 +435,7 @@
 #node-content-container .exe-kit-list-tools {
     display: flex;
     justify-content: flex-end;
+    gap: 4px;
     margin: -8px 0 4px;
 }
 #node-content-container .exe-kit-item {
@@ -532,6 +533,36 @@
     margin-inline-start: auto;
     color: var(--kit-error);
 }
+/* Written by an AI assistant and still to be reviewed. */
+#node-content-container .exe-kit-item-note {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+    margin-inline-start: auto;
+    color: var(--kit-soft);
+    font-size: 14px;
+}
+#node-content-container .exe-kit-item-note + .exe-kit-item-error {
+    margin-inline-start: 0;
+}
+#node-content-container .exe-kit-ai-review {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 20px;
+    margin-bottom: 12px;
+}
+#node-content-container .exe-kit-ai-review > span {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--kit-soft);
+}
+#node-content-container :is(.exe-kit-item-note, .exe-kit-ai-review > span) .exe-kit-icon {
+    width: 16px;
+    height: 16px;
+}
 #node-content-container .exe-kit-item-body {
     padding: 8px 38px 4px;
     border-top: 1px solid var(--kit-line);
@@ -621,17 +652,29 @@
 #node-content-container .exe-kit-ai :is([role="status"], .exe-kit-alert) {
     margin-top: 8px;
 }
-/* Reads as the end of the line before it. */
-#node-content-container .exe-kit-ai-row:has(> [role="status"]) {
-    column-gap: 14px;
-    align-items: baseline;
+/* Over the first item added, where the author is taken. */
+#node-content-container .exe-kit-ai-added {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 6px;
+    margin: 4px 0;
 }
-#node-content-container .exe-kit-ai [role="status"] + .exe-kit-button {
+#node-content-container .exe-kit-ai-added > .exe-kit-help {
+    margin: 0;
+}
+/* Its icon goes last, in the column of those that delete each item, and in their colours. */
+#node-content-container .exe-kit-ai-added > .exe-kit-button {
+    flex-direction: row-reverse;
     min-height: 32px;
-    margin-inline-start: -8px;
-    padding: 2px 8px;
+    margin-inline: auto 5px;
+    padding: 2px 9px;
+    color: var(--gray-500, #6b7280);
     font-size: 15px;
     font-weight: 400;
+}
+#node-content-container .exe-kit-ai-added > .exe-kit-button:hover {
+    color: var(--kit-error);
 }
 #node-content-container .exe-kit-ai textarea ~ .exe-kit-help {
     margin: 8px 0 12px;

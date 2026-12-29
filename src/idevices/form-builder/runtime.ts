@@ -9,6 +9,7 @@ import { focusQuestion, type PagerTexts, QuestionPager, renderPager } from '../.
 import { multipleChoiceRuntime } from '../../shared/idevice/questions/multiple-choice/runtime';
 import { shareOf } from '../../shared/idevice/questions/share';
 import { singleChoiceRuntime } from '../../shared/idevice/questions/single-choice/runtime';
+import { renderAiNotice } from '../../shared/idevice/runtime/aiNotice';
 import { type ClassicRuntime, createRuntime } from '../../shared/idevice/runtime/bridge';
 import { ActivityGrading, evaluationMark, type GradingPage, isPassed } from '../../shared/idevice/runtime/grading';
 import { escapeHtml, figure, richHtml } from '../../shared/idevice/runtime/html';
@@ -55,10 +56,14 @@ function render(data: FormBuilderData, instanceId: string): string {
     const actions = each ? `${button(CHECK, 'check')}${retry ? button(RETRY, 'retry') : ''}${answers}` : '';
     const limited = data.behaviour.timeLimit > 0;
     const instructions = richHtml(data.instructions);
+    const noticeTexts = {
+        generated: textFor(data, 'generatedWithAi'),
+        reviewed: textFor(data, 'generatedWithAiAndReviewed'),
+    };
     return `${instructions ? `<div class="exe-activity-text exe-activity-instructions">${instructions}</div>` : ''}
 ${limited ? renderTimer(timerTexts(data)) : ''}
 <div class="exe-activity-questions">
-${renderQuestions(QUESTION_RUNTIMES, data.questions, questionTexts(data), actions)}
+${renderQuestions(QUESTION_RUNTIMES, data.questions, questionTexts(data), actions, question => renderAiNotice(question.ai, data.behaviour.aiNotice, noticeTexts))}
 </div>
 ${data.behaviour.oneByOne ? renderPager(pagerTexts(data)) : ''}
 <div class="exe-activity-end">

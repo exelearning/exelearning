@@ -1,4 +1,5 @@
 import type { DataContract } from '../../shared/idevice/contract.types';
+import { type AiNotice, asAiNotice } from '../../shared/idevice/ai';
 import { asBoolean, asNumber, asOneOf, asPercentage, isRecord, parseList } from '../../shared/idevice/data';
 import { createGrading, GRADING_TEXT_KEYS, type GradingData, parseGrading } from '../../shared/idevice/grading';
 import { asRichText, type RichText } from '../../shared/idevice/richText';
@@ -30,6 +31,8 @@ export const ACTIVITY_TEXT_KEYS = [
     'score',
     'passed',
     'notPassed',
+    'generatedWithAi',
+    'generatedWithAiAndReviewed',
 ] as const;
 /** Every text the learner reads: those of the activity and those of the shared grading code. */
 export const TEXT_KEYS = [...ACTIVITY_TEXT_KEYS, ...GRADING_TEXT_KEYS] as const;
@@ -57,6 +60,8 @@ export interface FormBuilderData extends GradingData, TextData<TextKey> {
         oneByOne: boolean;
         /** Minutes to do the activity, up to `MAX_MINUTES`. 0: no limit. */
         timeLimit: number;
+        /** When learners are told that an AI assistant wrote a question. */
+        aiNotice: AiNotice;
     };
 }
 
@@ -87,6 +92,7 @@ export const formBuilderData: DataContract<FormBuilderData> = {
             shuffleOptions: false,
             oneByOne: false,
             timeLimit: 0,
+            aiNotice: asAiNotice(null),
         },
         texts: parseTexts(null),
         defaultTexts: parseTexts(null),
@@ -112,6 +118,7 @@ export const formBuilderData: DataContract<FormBuilderData> = {
                 shuffleOptions: asBoolean(behaviour.shuffleOptions),
                 oneByOne: asBoolean(behaviour.oneByOne),
                 timeLimit: asMinutes(behaviour.timeLimit),
+                aiNotice: asAiNotice(behaviour.aiNotice),
             },
             texts: parseTexts(raw.texts),
             defaultTexts: parseTexts(raw.defaultTexts),

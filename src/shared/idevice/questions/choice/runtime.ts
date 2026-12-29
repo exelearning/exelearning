@@ -5,8 +5,14 @@ import type { ChoiceQuestion } from './data';
 
 type Control = 'radio' | 'checkbox';
 
-/** Markup of one question. `actions` goes after the options. */
-function renderChoice(question: ChoiceQuestion, control: Control, texts: QuestionTexts, actions: string): string {
+/** Markup of one question. `notice` goes after the statement and `actions` after the options. */
+function renderChoice(
+    question: ChoiceQuestion,
+    control: Control,
+    texts: QuestionTexts,
+    actions: string,
+    notice = '',
+): string {
     const options = question.options
         .map(
             option => `<li><label class="exe-activity-option">
@@ -23,6 +29,7 @@ function renderChoice(question: ChoiceQuestion, control: Control, texts: Questio
         `<div data-result="${name}" hidden="hidden"><p><strong>${escapeHtml(title)}</strong></p>${richHtml(feedback)}</div>`;
     return `<fieldset class="exe-activity-question" data-question="${escapeHtml(question.id)}">
 <legend class="exe-activity-text">${richHtml(question.text)}</legend>
+${notice}
 ${hint}
 <ul class="exe-activity-options">
 ${options}
@@ -141,7 +148,7 @@ export const choiceRuntime = <Q extends ChoiceQuestion>(
     rightIds: (question: Q) => string[],
 ): QuestionRuntime<Q> => ({
     type,
-    render: (question, texts, actions) => renderChoice(question, control, texts, actions),
+    render: (question, texts, actions, notice) => renderChoice(question, control, texts, actions, notice),
     mount: (element, question, texts, instanceId) =>
         new ActiveChoice(element, `${instanceId}-${question.id}`, rightIds(question), texts.solution),
 });

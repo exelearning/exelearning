@@ -1,3 +1,4 @@
+import { type AiOrigin, aiOriginOf } from '../ai';
 import { asArray, asString, isRecord } from '../data';
 import type { RichText } from '../richText';
 
@@ -10,6 +11,8 @@ export interface Question {
     type: string;
     /** The statement. */
     text: RichText;
+    /** Only when an AI assistant wrote it, whatever its type. The shared code reads it and keeps it, not the types. */
+    ai?: AiOrigin;
 }
 
 /** How one type of question is stored. */
@@ -48,5 +51,5 @@ export const questionParser =
     (raw: Record<string, unknown>): Question => {
         const type = findType(types, raw);
         if (!type) throw new Error(`Unknown type of question: ${raw.type}`);
-        return type.parse(raw);
+        return { ...type.parse(raw), ...aiOriginOf(raw) };
     };

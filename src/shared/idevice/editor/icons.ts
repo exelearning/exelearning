@@ -1,3 +1,5 @@
+import { AI_ICON } from '../ai';
+
 /**
  * Icons of the workarea (Feather style, in public/style/workarea/images/icons), drawn inline so that they take the
  * colour of the text and need no path to the application.
@@ -36,6 +38,7 @@ const ICONS = {
     ],
     alert: ['0 0 24 24', ['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z', 'M12 8v4', 'M12 16h.01']],
     check: ['0 0 24 24', ['M20 6 9 17l-5-5']],
+    ai: ['0 0 24 24', AI_ICON],
 } satisfies Record<string, [string, string[]]>;
 
 export type IconName = keyof typeof ICONS;

@@ -57,6 +57,12 @@ const activityTexts = (): TextDefinition<TextKey>[] => [
     },
     { key: 'passed', label: _('Minimum score reached'), default: c_('Congratulations! You passed the test') },
     { key: 'notPassed', label: _('Minimum score not reached'), default: c_('Sorry. You failed the test') },
+    { key: 'generatedWithAi', label: _('Question generated with AI'), default: c_('Generated with AI') },
+    {
+        key: 'generatedWithAiAndReviewed',
+        label: _('Question generated with AI and reviewed'),
+        default: c_('Generated with AI and reviewed'),
+    },
 ];
 
 /** The type of activity in the progress report. */
@@ -151,6 +157,18 @@ const settings = (): FormBuilderSection => ({
                     min: 0,
                     max: MAX_MINUTES,
                     normalize: asMinutes,
+                }),
+                // Always there, so that it can be decided before creating anything with AI.
+                selectField(form, {
+                    target,
+                    key: 'aiNotice',
+                    path: 'behaviour.aiNotice',
+                    label: _('Show the notice of content generated with AI'),
+                    help: _('Learners see it in each question. "Always" also says which ones have been reviewed.'),
+                    options: [
+                        { value: 'unreviewed', label: _('Until it is reviewed') },
+                        { value: 'always', label: _('Always') },
+                    ],
                 }),
             ),
             group(

@@ -595,7 +595,11 @@ Chosen and implemented on 2026-12-28, after an independent review of the idea.
 - What is incomplete enters the list with its errors marked, and is completed in the form. Only what cannot be read
   stays in the box, with the reason. Texts are always plain.
 - What is pasted is always added at the end, and only replaces an empty first item: nothing written is lost, and several
-  requests can be mixed. "Delete the last 10 added" undoes the last time. The panel says both.
+  requests can be mixed. "Delete the last 10 added" undoes the last time.
+- With everything read, the panel folds: what comes next is to check the items. With something left in the box, or
+  nothing new, it stays open. What was added, and the button that deletes it, go over the first item added, where the
+  author is taken: in the panel they were out of view, under the list. That line goes away when all of it is reviewed.
+  The icon of the button is in the column of those that delete each item, and in their grey: red means error here.
 - A question already in the list is not added again, and the panel says how many were left out. The same one means same
   type, statement and options, in any order. Only here: by hand, repeating a question may be on purpose.
 - Opening the panel folds the items, so that the list and the panel are seen together. Saving can also open it, and then
@@ -612,6 +616,39 @@ Chosen and implemented on 2026-12-28, after an independent review of the idea.
 - The request travels in the address, and is copied too. When it is too long, the assistant opens empty: over 2000
   characters in the desktop application, which cannot open longer ones on Windows, and over 6000 in a browser.
 - Checked with real answers of ChatGPT, with formulas. Not with the other assistants.
+
+### D32. Telling what was generated with AI
+
+Chosen and implemented on 2026-12-29.
+
+- Each question added from an assistant carries `ai`: `pending`, or `reviewed` once the author says so. It is data, not
+  a text inside the statement, which would travel with it, be translated and be deleted without reviewing anything.
+- The author says it with a box in the question, or for all of them at once, which asks for confirmation. Editing a
+  question does not mark it: correcting a comma is not reviewing. Saving never waits for the review.
+- The origin is kept once reviewed, in copies and when the type changes. Without it the mark could not be taken back,
+  nor "Always" be possible.
+- The learner reads "Generated with AI" next to the question until it is reviewed. The setting "Show the notice of
+  content generated with AI" can also show it always; then it says which questions have been reviewed.
+- An icon and its text, in the language of the content. Not a tooltip: it is not seen on a touch screen nor on paper.
+- Why the setting: in the European Union (article 50 of Regulation 2024/1689) human review and editorial responsibility
+  exempt a text from the notice. Other countries differ, and eXeLearning does not know where the content is published. The
+  interface names no law and promises no compliance: the author or the institution decides.
+- The setting is always in view, so that the author can decide before creating anything with AI.
+- A question already reviewed stays so when the author edits it: whoever changes it is who reviews it.
+- `ai` is read by the shared code of the questions, so every type has it. Images will need their own answer: in the
+  European Union, reviewing a deepfake does not exempt it.
+- Version 1 of the data still: `form-builder` has not been published.
+- Later: a default for the whole installation, in `/admin` or `.env`.
+
+### D33. Hints in the request, and optional fields
+
+Chosen and implemented on 2026-12-29.
+
+- The author chooses which questions have a hint: none (default), the difficult ones or all of them. Not a percentage:
+  assistants count badly, and it does not say where a hint is needed. Without hints, the example has no `hint` either.
+- The feedback for a right answer says briefly why it is right. That for a wrong one gives no clues: it is read before
+  trying again.
+- Required fields have an asterisk, and the form explains it. Nothing says "(optional)": what has no mark is optional.
 
 ### D12. First version: what is left out
 

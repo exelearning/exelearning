@@ -297,6 +297,7 @@ test.describe('form-builder iDevice', () => {
         const copied = await page.evaluate(() => navigator.clipboard.readText());
         expect(copied).toContain('Write 10 questions about this topic: Fractions');
         expect(copied).toContain('"type":"multiple-choice"');
+        expect(copied).not.toContain('hint');
 
         await answer.fill(String.raw`Here you are:
 \`\`\`json
@@ -323,12 +324,36 @@ test.describe('form-builder iDevice', () => {
         await panel.getByRole('button', { name: 'Add these questions' }).click();
         await expect(panel).toContainText('already in the list: 1.');
         await expect(items).toHaveCount(2);
+        // With all of it read, the panel folds, and what was added is said over the first one, in view.
+        await answer.fill('[{"type": "single-choice", "text": "Extra", "options": ["2", "4"]}]');
+        await panel.getByRole('button', { name: 'Add these questions' }).click();
+        await expect(items).toHaveCount(3);
+        await expect(panel).toBeHidden();
+        const added = form.locator('.exe-kit-ai-added');
+        await expect(added).toBeInViewport();
+        await added.getByRole('button', { name: 'Delete the last 1 added' }).click();
+        await page.locator('#modalConfirm').getByRole('button', { name: 'Yes' }).click();
+        await expect(items).toHaveCount(2);
+        await expect(form.getByRole('button', { name: 'Create with AI' })).toBeFocused();
         await items.nth(1).locator('.exe-kit-item-toggle').click();
         await items.nth(1).locator('.exe-kit-option input[type="checkbox"]').first().check();
+        // Both are still to be reviewed: the author checks one of them.
+        await expect(form.locator('.exe-kit-item-note')).toHaveCount(2);
+        await expect(form.getByRole('button', { name: 'Mark all as reviewed (2)' })).toBeVisible();
+        await items
+            .nth(1)
+            .getByLabel(/^Reviewed:/)
+            .check();
+        await expect(form.locator('.exe-kit-item-note')).toHaveCount(1);
         await saveIdevice(page, id);
         const view = page.locator(NODE).first();
         await expect(view.locator('legend')).toHaveCount(2);
         await expect(view.getByRole('radio', { name: '0.5' })).toBeVisible();
+        // Learners are told about the other one, in view and not in a tooltip.
+        await expect(view.locator('.exe-activity-ai')).toHaveCount(1);
+        await expect(view.locator('.exe-activity-ai')).toBeVisible();
+        await expect(view.locator('.exe-activity-ai')).toHaveText('Generated with AI');
+        await expect(view.locator('.exe-activity-ai svg')).toBeVisible();
         const stored = await page.evaluate(() => {
             const bridge = (window as any).eXeLearning.app.project._yjsBridge;
             return JSON.stringify(bridge.getDocumentManager().getDoc().getArray('navigation').toJSON());

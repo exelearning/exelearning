@@ -37,9 +37,9 @@ export interface QuestionRuntime<Q extends Question = Question> {
     type: Q['type'];
     /**
      * Markup of the question, with every author text escaped, in an element with its id in `data-question`. `actions`
-     * is the markup of the buttons, and goes at the end.
+     * is the markup of the buttons, and goes at the end. `notice`, if any, goes right after the statement.
      */
-    render(question: Q, texts: QuestionTexts, actions: string): string;
+    render(question: Q, texts: QuestionTexts, actions: string, notice?: string): string;
     /** Bring that markup to life. `signal` aborts when the activity leaves the page (see `RuntimeDefinition.mount`). */
     mount(
         element: HTMLElement,
@@ -56,13 +56,17 @@ function runtimeOf(types: readonly QuestionRuntime[], question: Question): Quest
     return type;
 }
 
-/** Markup of a list of questions of any of the given types. */
+/** Markup of a list of questions of any of the given types. `noticeOf` gives what is said about each one. */
 export const renderQuestions = (
     types: readonly QuestionRuntime[],
     questions: Question[],
     texts: QuestionTexts,
     actions: string,
-): string => questions.map(question => runtimeOf(types, question).render(question, texts, actions)).join('\n');
+    noticeOf: (question: Question) => string = () => '',
+): string =>
+    questions
+        .map(question => runtimeOf(types, question).render(question, texts, actions, noticeOf(question)))
+        .join('\n');
 
 /** Start the questions drawn by `renderQuestions` inside `list`. */
 export function mountQuestions(

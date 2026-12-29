@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { buttonNamed, installDom, query, type } from '../testing/dom';
+import { button } from './dom';
 import { textField } from './fields';
 import { EditionForm } from './form';
 import { itemList } from './itemList';
@@ -31,6 +32,8 @@ describe('list of items', () => {
                         create: () => ({ id: `new${++created}`, text: '' }),
                         duplicate: item => ({ id: `${item.id}-copy`, text: item.text }),
                         summary: item => item.text,
+                        aiNote: item => (item.text === 'AI' ? 'Look' : ''),
+                        tools: [button({ label: 'Tool', onClick: () => {} })],
                         renderItem: (item, path) => [
                             textField(form, { target: item, key: 'text', path: `${path}.text`, label: 'Text' }),
                         ],
@@ -70,6 +73,14 @@ describe('list of items', () => {
         expect(toggles()[0].getAttribute('aria-label')).toBe('Item 1: A');
         type(query<HTMLInputElement>('.exe-kit-item-body input'), '');
         expect(toggles()[0].getAttribute('aria-label')).toBe('Item 1');
+    });
+
+    it('says which items need a look because an assistant wrote them, also to screen readers', () => {
+        open('A', 'AI', '');
+        const notes = toggles().map(toggle => toggle.querySelector('.exe-kit-item-note')?.textContent);
+        expect(notes).toEqual([undefined, 'Look', undefined]);
+        expect(toggles()[1].getAttribute('aria-label')).toBe('Item 2: AI (Look)');
+        expect(buttonNamed('Tool').nextElementSibling).toBe(buttonNamed('Expand all'));
     });
 
     it('adds and duplicates items, and takes the author to the new one', () => {

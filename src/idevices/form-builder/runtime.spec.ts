@@ -25,6 +25,8 @@ const texts = {
     passed: 'You passed',
     notPassed: 'You failed',
     score: 'Score',
+    generatedWithAi: 'Made with AI',
+    generatedWithAiAndReviewed: 'Made with AI, reviewed',
 };
 
 const question = (id: string) => ({
@@ -110,6 +112,16 @@ describe('form-builder runtime', () => {
         first.answer('b');
         first.check().click();
         expect(first.result().innerHTML).toContain('<p><em>Read</em> $&amp; again</p>');
+    });
+
+    it('tells which questions are generated with AI until they are reviewed, or always', () => {
+        const questions = [{ ...question('q1'), ai: 'pending' }, { ...question('q2'), ai: 'reviewed' }, question('q3')];
+        const notices = (behaviour: Partial<FormBuilderData['behaviour']>, id: string) =>
+            [...show({ ...sample(behaviour, id), questions }).querySelectorAll('.exe-activity-question')].map(
+                item => item.querySelector('legend + .exe-activity-ai')?.textContent?.trim() ?? '',
+            );
+        expect(notices({}, 'one')).toEqual(['Made with AI', '', '']);
+        expect(notices({ aiNotice: 'always' }, 'two')).toEqual(['Made with AI', 'Made with AI, reviewed', '']);
     });
 
     it('is complete without JavaScript, and does not offer buttons that would not work', () => {
@@ -615,6 +627,7 @@ describe('form-builder data', () => {
             shuffleOptions: false,
             oneByOne: false,
             timeLimit: 0,
+            aiNotice: 'unreviewed',
         });
     });
 

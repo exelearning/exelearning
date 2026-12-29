@@ -5,9 +5,19 @@ import { readGenerated, type UnreadItem } from '../generated';
 import { assistants, contentLanguage, copyText, openAssistant, preferredAssistant } from './aiAssistants';
 import { confirmLoss } from './confirm';
 import { button, h } from './dom';
-import { checkboxField, controlAttributes, fieldError, numberField, textField } from './fields';
+import { checkboxField, controlAttributes, fieldError, numberField, selectField, textField } from './fields';
 import { type EditionForm, FOCUS_EVENT } from './form';
 import { icon } from './icons';
+
+/** Something else the author chooses about the request, e.g. which items have a hint. The first option is the default. */
+export interface AiChoice {
+    key: string;
+    label: string;
+    options: readonly [{ value: string; label: string }, ...{ value: string; label: string }[]];
+}
+
+/** Value chosen in each `AiChoice`, by its key. */
+export type AiChosen = Record<string, string>;
 
 /** One kind of item an assistant can write. */
 export interface AiKind<I> {
@@ -16,8 +26,8 @@ export interface AiKind<I> {
     name(): string;
     /** What makes it different, for the assistant. */
     help(): string;
-    /** The object the assistant has to imitate. */
-    example(): Record<string, unknown>;
+    /** The object the assistant has to imitate. Without `chosen`, with every field it can have. */
+    example(chosen?: AiChosen): Record<string, unknown>;
     read(raw: Record<string, unknown>): I;
 }
 
@@ -32,13 +42,16 @@ export interface AiSource<I> {
     ask(count: number, topic: string): string;
     /** Teaching criteria the author starts from. Short. */
     criteria: string;
+    choices?: readonly AiChoice[];
     /** What each field of the answer means. */
-    fields(): string[];
+    fields(chosen: AiChosen): string[];
     /**
      * What makes two items the same for who reads them, so that nothing is added twice. Empty when there is not enough
      * to tell. Without it, everything is added.
      */
     identity?(item: I): string;
+    /** Whether the author has already accepted the item. With all of them accepted, deleting them together is no longer offered. */
+    isAccepted?(item: I): boolean;
     /** What is still missing in the items added, so that it is marked. */
     missing(items: I[]): Issue[];
     /**
@@ -79,6 +92,7 @@ interface State {
     level: string;
     count: number;
     kinds: Record<string, boolean>;
+    chosen: AiChosen;
     criteria: string;
     assistant: string;
     answer: string;
@@ -104,15 +118,19 @@ export const pendingAnswer = (items: object, path: string): Issue[] =>
           ]
         : [];
 
+export interface AiPanel {
+    toggle: HTMLElement;
+    panel: HTMLElement;
+    /** What to say about the last items added, and the item it goes before: the place the author is taken to. */
+    added?: { before: string; line: HTMLElement };
+}
+
 /**
  * Create items of a list with AI, by hand: the panel writes the request, the author takes it to an assistant and
  * pastes the answer. The author never has to edit the format: it is not in the box of the instructions, and what comes
  * incomplete enters the list with its errors marked.
  */
-export function aiPanel<T, I extends { id: string }>(
-    form: EditionForm<T>,
-    options: AiPanelOptions<I>,
-): { toggle: HTMLElement; panel: HTMLElement } {
+export function aiPanel<T, I extends { id: string }>(form: EditionForm<T>, options: AiPanelOptions<I>): AiPanel {
     const { items, source } = options;
     const path = `${options.path}-ai`;
     const id = form.fieldId(path);
@@ -124,6 +142,7 @@ export function aiPanel<T, I extends { id: string }>(
         level: '',
         count: 10,
         kinds: Object.fromEntries(source.kinds.map(kind => [kind.type, true])),
+        chosen: Object.fromEntries((source.choices ?? []).map(choice => [choice.key, choice.options[0].value])),
         criteria: source.criteria,
         assistant: preferredAssistant(),
         answer: '',
@@ -147,9 +166,9 @@ export function aiPanel<T, I extends { id: string }>(
             '',
             _('Answer only with a code block of JSON: a list with one object for each of them, like these:'),
             // Short, one object in each line: it also travels in the address of the assistant.
-            `[\n${kinds.map(kind => JSON.stringify(kind.example())).join(',\n')}\n]`,
+            `[\n${kinds.map(kind => JSON.stringify(kind.example(state.chosen))).join(',\n')}\n]`,
             ...kinds.map(kind => kind.help()),
-            ...source.fields(),
+            ...source.fields(state.chosen),
             _('Do not change the names of the fields. Write plain text, without HTML or Markdown.'),
             format(
                 _('Write formulas in LaTeX between %1 and %2, with every backslash doubled, as JSON needs.'),
@@ -241,6 +260,15 @@ export function aiPanel<T, I extends { id: string }>(
                 ),
             ),
         );
+    const choices = (source.choices ?? []).map(choice =>
+        selectField(form, {
+            target: state.chosen,
+            key: choice.key,
+            path: `${path}.${choice.key}`,
+            label: choice.label,
+            options: [...choice.options],
+        }),
+    );
     const criteria = textField(form, {
         target: state,
         key: 'criteria',
@@ -340,6 +368,11 @@ export function aiPanel<T, I extends { id: string }>(
                 items.push(...added);
             }
         }
+        if (added.length && !unread.length) {
+            // Done: what comes next is to check the items. The next time, it starts again.
+            state.open = false;
+            state.step = 'asking';
+        }
         form.render();
         form.forget(`${path}.answer`);
         for (const issue of source.missing(added)) form.touch(issue.path);
@@ -356,8 +389,12 @@ export function aiPanel<T, I extends { id: string }>(
         if (added.length && !unread.length) options.show(added[0]);
         else form.focus(`${path}.answer`);
     };
-    const kept = items.filter(item => state.added.includes(item.id)).length;
-    const removeLabel = format(_('Delete the last %s added'), kept);
+    const kept = items.filter(item => state.added.includes(item.id));
+    if (source.isAccepted && kept.every(source.isAccepted)) {
+        kept.length = 0;
+        state.added = [];
+    }
+    const removeLabel = format(_('Delete the last %s added'), kept.length);
     const removeAdded = () =>
         confirmLoss(
             removeLabel,
@@ -368,7 +405,7 @@ export function aiPanel<T, I extends { id: string }>(
                 state.added = [];
                 state.repeated = 0;
                 form.render();
-                form.focus(`${path}.answer`);
+                document.getElementById(id)?.focus();
                 form.announce(format(_('Deleted: %s'), added.size));
             },
         );
@@ -400,14 +437,37 @@ export function aiPanel<T, I extends { id: string }>(
         unfold('pasting');
     });
 
-    if (kept && state.isNew) {
-        read.say(format(_('Added: %s. Check them before saving: the AI can make mistakes.'), kept));
-    }
-    if (state.repeated) {
-        read.element.append(
-            h('p', { class: 'exe-kit-help' }, format(_('Not added, already in the list: %s.'), state.repeated)),
+    const repeated =
+        state.repeated > 0 &&
+        h('p', { class: 'exe-kit-help' }, format(_('Not added, already in the list: %s.'), state.repeated));
+    // With nothing new, or something left in the box, the author is still here: the line of the list is out of view.
+    if (state.isNew && state.unread.length) {
+        read.say(format(_('Added: %1. Not read: %2.'), state.added.length, state.unread.length));
+    } else if (!state.isNew && repeated) read.element.append(repeated);
+    const line =
+        kept.length > 0 &&
+        h(
+            'div',
+            { class: 'exe-ai' },
+            h(
+                'div',
+                { class: 'exe-kit-ai-added', id: `${id}-added` },
+                h(
+                    'p',
+                    { class: 'exe-kit-help' },
+                    format(_('Added: %s. Check them: the AI can make mistakes.'), kept.length),
+                ),
+                state.isNew && repeated,
+                button({
+                    id: `${id}-remove`,
+                    label: removeLabel,
+                    icon: 'delete',
+                    kind: 'quiet',
+                    danger: true,
+                    onClick: removeAdded,
+                }),
+            ),
         );
-    }
 
     // The text is in the box: here, only what to do with it.
     const reasons = new Set(
@@ -438,6 +498,7 @@ export function aiPanel<T, I extends { id: string }>(
         topic,
         h('div', { class: 'exe-kit-ai-row' }, level, count),
         kinds,
+        ...choices,
         criteria,
         h(
             'div',
@@ -478,19 +539,7 @@ export function aiPanel<T, I extends { id: string }>(
             { class: 'exe-kit-ai-row' },
             button({ id: `${id}-add`, label: source.addLabel, icon: 'add', kind: 'add', onClick: add }),
         ),
-        h(
-            'div',
-            { class: 'exe-kit-ai-row' },
-            read.element,
-            kept > 0 &&
-                button({
-                    id: `${id}-remove`,
-                    label: removeLabel,
-                    kind: 'quiet',
-                    danger: true,
-                    onClick: removeAdded,
-                }),
-        ),
+        read.element,
     );
     const unfold = (key: Step) => {
         state.step = key;
@@ -530,5 +579,9 @@ export function aiPanel<T, I extends { id: string }>(
     toggle.setAttribute('aria-expanded', String(state.open));
 
     // The class to hide AI goes in elements without styles of their own, which nothing shows again.
-    return { toggle: h('span', { class: 'exe-ai' }, toggle), panel: h('div', { class: 'exe-ai' }, drawn) };
+    return {
+        toggle: h('span', { class: 'exe-ai' }, toggle),
+        panel: h('div', { class: 'exe-ai' }, drawn),
+        added: line ? { before: kept[0].id, line } : undefined,
+    };
 }

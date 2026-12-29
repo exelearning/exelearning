@@ -179,7 +179,7 @@ export function renderChoice<T, Q extends ChoiceQuestion>(
             form,
             {
                 path: `${path}.feedback`,
-                title: _('Feedback (optional)'),
+                title: _('Feedback and hint'),
                 open: Boolean(question.feedbackRight || question.feedbackWrong || question.hint),
             },
             optional('feedbackRight', _('Message shown when answer is correct')),
