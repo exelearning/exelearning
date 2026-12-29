@@ -1729,6 +1729,42 @@ describe('common.js $exe helpers', () => {
   });
 
   describe('$exe.math.init detailed behavior', () => {
+    it('does not request MathJax for hidden JSON or raw text in a disabled export', () => {
+      const meta = document.createElement('meta');
+      meta.name = 'exe-mathjax';
+      meta.content = 'false';
+      document.head.appendChild(meta);
+      try {
+        document.body.innerHTML = '<div class="flipcards-DataGame">{"eText":"\\\\(x\\\\)"}</div><p>\\(y\\)</p>';
+        const load = vi.spyOn(global.$exe.math, 'loadMathJax').mockImplementation(() => {});
+        const links = vi.spyOn(global.$exe.math, 'createLinks');
+        global.$exe.math.init();
+        expect(load).not.toHaveBeenCalled();
+        expect(links).toHaveBeenCalled();
+      } finally {
+        meta.remove();
+      }
+    });
+
+    it('links to the image of an engine block, but not to its code, in a disabled export', () => {
+      const meta = document.createElement('meta');
+      meta.name = 'exe-mathjax';
+      meta.content = 'false';
+      document.head.appendChild(meta);
+      try {
+        const block = (engine, image) =>
+          `<div class="exe-math ${engine}">${image}<p class="exe-math-code"><math></math></p></div>`;
+        const image = '<div class="exe-math-img"><img src="a.gif"></div>';
+        document.body.innerHTML = block('exe-math-engine', '') + block('exe-math-engine', image) + block('', image);
+        global.$exe.math.init();
+        const links = [...document.querySelectorAll('.exe-math')].map(math =>
+          [...math.querySelectorAll('.exe-math-links a')].map(link => link.textContent));
+        expect(links).toEqual([[], ['GIF'], ['GIF', 'MathML']]);
+      } finally {
+        meta.remove();
+      }
+    });
+
     it('handles inline math with $ delimiters', () => {
       document.body.innerHTML = '<div class="exe-math exe-math-engine"><div class="exe-math-code">$x^2$</div></div>';
       expect(() => global.$exe.math.init()).not.toThrow();
@@ -5367,6 +5403,71 @@ describe('common.js $exeDevices', () => {
       document.body.innerHTML = '<div class="math-content">\\(x^2\\)</div>';
       const element = document.querySelector('.math-content');
       expect(() => math.updateLatex(element)).not.toThrow();
+    });
+
+    describe('formulas drawn by the export for games with plain data', () => {
+      const formula = (latex) =>
+        `<span class="exe-math-rendered" data-latex="${latex}"><svg></svg></span>`;
+      const template = `<template class="exe-math-formulas">${formula('\\(x^2\\)')}${formula('\\(a &lt; b\\)')}</template>`;
+
+      it('places available formulas without loading or running the disabled engine', async () => {
+        const meta = document.createElement('meta');
+        meta.name = 'exe-mathjax';
+        meta.content = 'false';
+        document.head.appendChild(meta);
+        const math = getMath();
+        try {
+          document.body.innerHTML = template + '<div class="game">\\(x^2\\) \\(y\\)</div>';
+          const callback = vi.fn();
+          math.loadMathJax(callback);
+          expect(callback).not.toHaveBeenCalled();
+          const typeset = global.MathJax.typesetPromise;
+          math.updateLatex('.game');
+          await Promise.resolve(); // A runtime typeset would run after the startup promise.
+          expect(document.querySelectorAll('.game .exe-math-rendered')).toHaveLength(1);
+          expect(document.querySelector('.game').textContent).toBe(' \\(y\\)');
+          expect(typeset).not.toHaveBeenCalled();
+          delete global.MathJax;
+          const append = vi.spyOn(document.head, 'appendChild').mockImplementation(node => node);
+          math.loadMathJax(callback);
+          math.updateLatex('.game');
+          expect(append).not.toHaveBeenCalled();
+          expect(math._loading).toBe(false);
+          expect(math._callbacks).toHaveLength(0);
+        } finally {
+          meta.remove();
+        }
+      });
+
+      it('places them, as often as they appear, without asking for MathJax', () => {
+        global.MathJax = { startup: {} };
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+        document.body.innerHTML = `${template}<div class="game"><p>A \\(x^2\\), \\(a  &lt; b\\) and \\(x^2\\).</p></div>`;
+        getMath().updateLatex('.game');
+
+        const text = document.querySelector('.game p');
+        expect(text.querySelectorAll('.exe-math-rendered > svg')).toHaveLength(3);
+        expect(text.textContent).toBe('A ,  and .');
+        expect(consoleError).not.toHaveBeenCalled();
+        consoleError.mockRestore();
+      });
+
+      it('leaves code, game data and formulas already placed as they are', () => {
+        const content = `<code>\\(x^2\\)</code><div class="a-DataGame">\\(x^2\\)</div>${formula('x')}<p>5 $</p>`;
+        document.body.innerHTML = `${template}<div class="game">${content}</div>`;
+        const before = document.querySelector('.game').innerHTML;
+        getMath().updateLatex('.game');
+        expect(document.querySelector('.game').innerHTML).toBe(before);
+      });
+
+      it('leaves a formula the export could not draw to MathJax', async () => {
+        document.body.innerHTML = `${template}<div class="game">\\(x^2\\) \\(y\\)</div>`;
+        const game = document.querySelector('.game');
+        getMath().updateLatex('.game');
+        await vi.waitFor(() => expect(global.MathJax.typesetPromise).toHaveBeenCalledWith([game]));
+        expect(game.querySelectorAll('.exe-math-rendered')).toHaveLength(1);
+        expect(game.textContent).toBe(' \\(y\\)');
+      });
     });
 
     it('updateLatex handles deferred option', async () => {

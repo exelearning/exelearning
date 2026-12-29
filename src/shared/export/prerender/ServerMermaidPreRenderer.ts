@@ -253,7 +253,8 @@ export class ServerMermaidPreRenderer implements ServerMermaidPreRendererInterfa
             mermaidDom = new jsdom.JSDOM(
                 '<!DOCTYPE html><html><head></head><body><div id="mermaid-container"></div></body></html>',
                 {
-                    runScripts: 'dangerously',
+                    // Mermaid runs in this process. A separate script context breaks jsdom's
+                    // Window event dispatch on Bun, even for an export without diagrams.
                     pretendToBeVisual: true,
                     url: 'http://localhost',
                 },
@@ -444,7 +445,7 @@ export class ServerMermaidPreRenderer implements ServerMermaidPreRendererInterfa
                             const svg = await this.renderMermaidToSvg(code);
                             if (svg) {
                                 const wrapper = this.createRenderedWrapper(code, svg);
-                                propertyHtml = propertyHtml.replace(fullMatch, wrapper);
+                                propertyHtml = propertyHtml.replace(fullMatch, () => wrapper);
                                 renderedCount++;
                                 jsonUpdated = true;
                             }
@@ -470,7 +471,7 @@ export class ServerMermaidPreRenderer implements ServerMermaidPreRendererInterfa
 
                     result = result.replace(
                         `data-idevice-json-data="${encodedJson}"`,
-                        `data-idevice-json-data="${escapedNewJson}"`,
+                        () => `data-idevice-json-data="${escapedNewJson}"`,
                     );
                 }
             } catch (err) {
@@ -509,7 +510,7 @@ export class ServerMermaidPreRenderer implements ServerMermaidPreRendererInterfa
 
         // Apply replacements (from end to avoid index shifting)
         for (const { original, replacement } of processedMatches.reverse()) {
-            result = result.replace(original, replacement);
+            result = result.replace(original, () => replacement);
         }
 
         return {

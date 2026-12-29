@@ -989,6 +989,8 @@ describe('Html5Exporter', () => {
 
             const indexHtml = zip.files.get('index.html');
             const indexHtmlText = decodePreviewFile(indexHtml as ArrayBuffer | Uint8Array | string | undefined);
+            expect(requestedLibs).not.toContain('exe_math');
+            expect(indexHtmlText).toContain('<meta name="exe-mathjax" content="false">');
             expect(indexHtmlText).not.toContain('libs/exe_math/tex-mml-svg.js');
         });
 
@@ -1038,6 +1040,8 @@ describe('Html5Exporter', () => {
 
             const indexHtml = files.get('index.html');
             const indexHtmlText = decodePreviewFile(indexHtml);
+            expect(requestedLibs).not.toContain('exe_math');
+            expect(indexHtmlText).toContain('<meta name="exe-mathjax" content="false">');
             expect(indexHtmlText).not.toContain('libs/exe_math/tex-mml-svg.js');
         });
     });

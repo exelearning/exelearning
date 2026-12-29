@@ -107,6 +107,11 @@ export class LibraryDetector {
                 continue;
             }
 
+            // An explicit opt-out applies even if some LaTeX could not be drawn.
+            if (options.includeMathJax === false && lib.files.includes('exe_math')) {
+                continue;
+            }
+
             // Skip MathJax libraries if LaTeX was pre-rendered
             if (options.skipMathJax && (lib.name === 'exe_math' || lib.name === 'exe_math_datagame')) {
                 continue;

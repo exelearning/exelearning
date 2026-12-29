@@ -921,6 +921,119 @@ describe('LatexPreRenderer', () => {
         });
     });
 
+    describe('games that keep their data as plain JSON (#2941)', () => {
+        let originalMathJax;
+
+        beforeEach(() => {
+            originalMathJax = globalThis.MathJax;
+            globalThis.MathJax = {
+                tex2svg: () => {
+                    const node = document.createElement('div');
+                    node.innerHTML = '<svg><g></g></svg>';
+                    return node;
+                },
+            };
+        });
+
+        afterEach(() => {
+            globalThis.MathJax = originalMathJax;
+        });
+
+        const game = (data) =>
+            `<div class="flipcards-DataGame js-hidden">${typeof data === 'string' ? data : JSON.stringify(data)}</div>`;
+        const drawn = (html) =>
+            [...html.matchAll(/class="exe-math-rendered" data-latex="([^"]*)"/g)].map((match) => match[1]);
+
+        test('adds the formulas next to the data and leaves the data as it is', async () => {
+            const block = game({ cardsGame: [{ eText: '\\(x^2\\)' }, { eText: encodeURIComponent('\\(50\\&percnt;\\)') }] });
+            const result = await LatexPreRenderer.preRenderDataGameLatex(`<p>A</p>${block}<p>B</p>`);
+
+            expect(result.count).toBe(1);
+            expect(result.html.startsWith(`<p>A</p>${block}<template class="exe-math-formulas"><span`)).toBe(true);
+            expect(result.html.endsWith('</template><p>B</p>')).toBe(true);
+            expect(drawn(result.html)).toEqual(['\\(x^2\\)', '\\(50\\%\\)']);
+        });
+
+        test('draws each formula once and tells a comparison from a tag', async () => {
+            const result = await LatexPreRenderer.preRenderDataGameLatex(
+                game({ a: 'If \\(a < b\\) or \\[\\begin{matrix}1\\end{matrix}\\]', b: ['\\(a < b\\)'] })
+            );
+            expect(drawn(result.html)).toEqual(['\\(a &lt; b\\)', '\\[\\begin{matrix}1\\end{matrix}\\]']);
+        });
+
+        test('keeps the whole JSON when instructions contain nested divs, including in the body pass', async () => {
+            const first = game({
+                instructions: '<div><!-- </div> --><div>Match each pair.</div></div>',
+                cardsGame: [{ eText: '\\(\\frac{1}{2}\\)', eTextBk: encodeURIComponent('\\(2^{10}\\)') }],
+            });
+            const second = game({ cardsGame: [{ eText: '\\(a < b\\)' }] });
+            const games = await LatexPreRenderer.preRenderDataGameLatex(first + '<p>\\(y\\)</p>' + second);
+            expect(games.count).toBe(2);
+            const result = await LatexPreRenderer.preRender('<div class="idevice_node">' + games.html + '</div>');
+            expect(result.count).toBe(1);
+            expect(result.html).toContain(first + '<template class="exe-math-formulas">');
+            expect(result.html).toContain(second + '<template class="exe-math-formulas">');
+            expect(drawn(result.html)).toEqual(['\\(\\frac{1}{2}\\)', '\\(2^{10}\\)', '\\(y\\)', '\\(a &lt; b\\)']);
+        });
+
+        test.each([
+            '<textarea></div></textarea>',
+            '<textarea rows="2"><div></textarea>',
+            '<style>/* </div> */</style>',
+            '<iframe></div></iframe>',
+            '<p title="</div>">x</p>',
+            '<!--><svg><title/></svg>',
+        ])('does not take for a tag what the browser reads as text: %s', async (instructions) => {
+            const blocks = [instructions, 'b'].map((text) => game({ instructions: text, a: '\\(x\\)' }));
+            const games = await LatexPreRenderer.preRenderDataGameLatex(blocks.join('<p>\\(y\\)</p>'));
+            expect(games.count).toBe(2);
+            const { html } = await LatexPreRenderer.preRender('<div class="idevice_node">' + games.html + '</div>');
+            for (const block of blocks) expect(html).toContain(block + '<template class="exe-math-formulas">');
+            expect(drawn(html)).toEqual(['\\(x\\)', '\\(y\\)', '\\(x\\)']);
+        });
+
+        test('reads data with raw control characters and texts escaped as Latin-1', async () => {
+            const result = await LatexPreRenderer.preRenderDataGameLatex(game('{"a":"1\n2","b":"%F3 %5C(x%5C)"}'));
+            expect(drawn(result.html)).toEqual(['\\(x\\)']);
+        });
+
+        test('leaves alone a game without formulas or that cannot be read', async () => {
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+            for (const block of [game({ a: '100%25' }), game('{broken'), game('{broken \\(x\\)')]) {
+                expect(await LatexPreRenderer.preRenderDataGameLatex(block)).toEqual({ html: block, count: 0 });
+            }
+            expect(warn).toHaveBeenCalledTimes(1);
+            warn.mockRestore();
+        });
+
+        test('does not touch the data nor its formulas when drawing the visible body', async () => {
+            const { html } = await LatexPreRenderer.preRenderDataGameLatex(game({ a: '\\(x\\)', price: '$& $1' }));
+            const template = html.slice(html.indexOf('<template'));
+            const wrap = (content) => `<div class="idevice_node flipcards">${content}</div>`;
+
+            const result = await LatexPreRenderer.preRender(wrap(`${html}<p>\\(y\\)</p>`));
+            expect(result.count).toBe(1);
+            expect(result.html).toContain('"price":"$& $1"');
+            expect(result.html).toContain(template);
+
+            expect(await LatexPreRenderer.preRender(wrap(html))).toEqual({
+                html: wrap(html), hasLatex: false, latexRendered: false, count: 0,
+            });
+        });
+
+        test('gives the data back when no visible formula can be drawn', async () => {
+            globalThis.MathJax.tex2svg = () => { throw new Error('no'); };
+            const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+            const html = `<div class="idevice_node">${game({ a: 1 })}<p>\\(y\\)</p></div>`;
+            const result = await LatexPreRenderer.preRender(html);
+            expect(result.latexRendered).toBe(false);
+            expect(result.html).toBe(html);
+            error.mockRestore();
+            warn.mockRestore();
+        });
+    });
+
     describe('preRenderDataGameLatex', () => {
         let originalMathJax;
 
@@ -1655,6 +1768,164 @@ describe('LatexPreRenderer', () => {
         });
     });
 
+    describe('LaTeX blocks of eXeLearning 2.x without delimiters (#2941)', () => {
+        let originalMathJax;
+        const block = (code) =>
+            `<p><span class="exe-math code-only exe-math-engine"><span class="exe-math-code">${code}</span></span></p>`;
+        // What each block shows: its formulas, as [LaTeX, display], and the text around them
+        const shown = (html) => {
+            const root = document.createElement('div');
+            root.innerHTML = html;
+            return [...root.querySelectorAll('.exe-math-engine > .exe-math-code')].map((code) => [
+                code.textContent,
+                ...[...code.querySelectorAll('.exe-math-rendered > svg')].map(({ parentNode }) => [
+                    parentNode.getAttribute('data-latex'),
+                    parentNode.getAttribute('data-display'),
+                ]),
+            ]);
+        };
+
+        beforeEach(() => {
+            originalMathJax = globalThis.MathJax;
+            globalThis.MathJax = {
+                tex2svg: () => {
+                    const node = document.createElement('div');
+                    node.innerHTML = '<svg><g></g></svg>';
+                    return node;
+                },
+            };
+        });
+
+        afterEach(() => {
+            globalThis.MathJax = originalMathJax;
+        });
+
+        test.each([
+            ['P(A)=\\frac{a}{b}', '\\[P(A)=\\frac{a}{b}\\]'],
+            [' x<br> y ', '\\[x\n y\\]'],
+            ['A=\\begin{pmatrix}a \\\\[2pt] b\\end{pmatrix}^{-1}', '\\[A=\\begin{pmatrix}a \\\\[2pt] b\\end{pmatrix}^{-1}\\]'],
+        ])('draws the whole code %j as a display formula', async (code, latex) => {
+            const result = await LatexPreRenderer.preRender(block(code));
+            expect(result).toMatchObject({ latexRendered: true, count: 1 });
+            expect(shown(result.html)).toEqual([['', [latex, 'block']]]);
+            // Exporters may draw a page twice
+            expect(await LatexPreRenderer.preRender(result.html)).toMatchObject({ html: result.html, count: 0 });
+        });
+
+        test.each([
+            ['\\[x\\]', ['', ['\\[x\\]', 'block']]],
+            ['\\(x\\)', ['', ['\\(x\\)', null]]],
+            ['$$x$$', ['', ['$$x$$', 'block']]],
+            ['a \\(x\\) b', ['a  b', ['\\(x\\)', null]]],
+            ['\\begin{align*}x\\end{align*}', ['', ['\\begin{align*}x\\end{align*}', 'block']]],
+        ])('does not add delimiters to %j', async (code, expected) => {
+            expect(shown((await LatexPreRenderer.preRender(block(code))).html)).toEqual([expected]);
+        });
+
+        test('leaves alone empty blocks, other blocks and the ones that are not elements of the page', async () => {
+            for (const html of [
+                block(' '),
+                block('$x$'),
+                block('<em>x</em>'),
+                '<span class="exe-math show-image"><span class="exe-math-code">x</span></span>',
+                `<pre>${block('x')}</pre><i title='${block('x')}'></i>`,
+                `<div class="x-DataGame">${JSON.stringify({ instructions: block('x') })}</div>`,
+            ]) {
+                expect(await LatexPreRenderer.preRender(html)).toMatchObject({ html, latexRendered: false, count: 0 });
+            }
+        });
+
+        test('keeps what it had set aside from the parser', async () => {
+            const code = '<pre><link rel="x"></pre>';
+            const result = await LatexPreRenderer.preRender(block('x') + code);
+            expect(shown(result.html)).toEqual([['', ['\\[x\\]', 'block']]]);
+            expect(result.html).toContain(code);
+        });
+
+        test.each(['form', 'text'])('draws those in the properties of the iDevice %s', async (type) => {
+            const node = document.createElement('div');
+            node.className = 'idevice_node';
+            node.setAttribute('data-idevice-type', type);
+            node.setAttribute('data-idevice-json-data', JSON.stringify({ text: block('x') }));
+            node.innerHTML = (await LatexPreRenderer.preRender(node.outerHTML)).html;
+            const data = node.firstElementChild.getAttribute('data-idevice-json-data');
+            expect(shown(JSON.parse(data).text)).toEqual([['', ['\\[x\\]', 'block']]]);
+        });
+    });
+
+    describe('MathML blocks of eXeLearning 2.x (#2941)', () => {
+        let originalMathJax;
+        const interval = '<math><mfenced open="[" close=")"><mi>a</mi><mi>b</mi></mfenced></math>';
+        const block = (code) => `<div class="exe-math exe-math-engine"><p class="exe-math-code">${code}</p></div>`;
+        const rendered = (code, display = '') =>
+            `<span class="exe-math-rendered" data-latex=""${display}><svg><g></g></svg>${code}</span>`;
+
+        beforeEach(() => {
+            originalMathJax = globalThis.MathJax;
+            const draw = () => {
+                const node = document.createElement('div');
+                node.innerHTML = '<svg><g></g></svg>';
+                return node;
+            };
+            globalThis.MathJax = { tex2svg: draw, mathml2svgPromise: vi.fn(async () => draw()) };
+        });
+
+        afterEach(() => {
+            globalThis.MathJax = originalMathJax;
+        });
+
+        test('draws them and keeps the MathML for screen readers', async () => {
+            const result = await LatexPreRenderer.preRender(block(interval));
+            expect(result).toMatchObject({ html: block(rendered(interval)), latexRendered: true, count: 1 });
+            expect(globalThis.MathJax.mathml2svgPromise).toHaveBeenCalledWith(interval);
+
+            const mixed = await LatexPreRenderer.preRender(block('<math display="block"></math>') + '<p>\\(x\\)</p>');
+            expect(mixed.count).toBe(2);
+            expect(mixed.html).toContain(rendered('<math display="block"></math>', ' data-display="block"'));
+        });
+
+        test('leaves alone any other MathML, and the one in the data of a game', async () => {
+            for (const html of [
+                `<p>${interval}</p>`,
+                block('$x$') + `<p>${interval}</p>`,
+                `<div class="x-DataGame">${JSON.stringify({ instructions: block(interval) })}</div>`,
+            ]) {
+                expect(await LatexPreRenderer.preRender(html)).toMatchObject({ html, latexRendered: false, count: 0 });
+            }
+        });
+
+        test('leaves as it is the one that cannot be drawn', async () => {
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+            for (const mathml2svgPromise of [undefined, () => Promise.reject(new Error('no'))]) {
+                globalThis.MathJax.mathml2svgPromise = mathml2svgPromise;
+                expect(await LatexPreRenderer.preRender(block(interval))).toMatchObject({
+                    html: block(interval), latexRendered: false, count: 0,
+                });
+            }
+            warn.mockRestore();
+        });
+
+        test.each(['form', 'text'])('draws those in the properties of the iDevice %s', async (type) => {
+            const node = document.createElement('div');
+            node.className = 'idevice_node';
+            node.setAttribute('data-idevice-type', type);
+            node.setAttribute('data-idevice-json-data', JSON.stringify({ text: block(interval) }));
+            const result = await LatexPreRenderer.preRender(node.outerHTML);
+            expect(result.latexRendered).toBe(true);
+            node.innerHTML = result.html;
+            const data = node.firstElementChild.getAttribute('data-idevice-json-data');
+            expect(JSON.parse(data).text).toBe(block(rendered(interval)));
+        });
+
+        test('draws those of an encrypted game', async () => {
+            const data = LatexPreRenderer._encrypt(JSON.stringify({ instructions: block(interval) }));
+            const result = await LatexPreRenderer.preRenderDataGameLatex(`<div class="x-DataGame">${data}</div>`);
+            expect(result.count).toBe(1);
+            const saved = LatexPreRenderer._decrypt(result.html.replace(/^<div class="x-DataGame">|<\/div>$/g, ''));
+            expect(JSON.parse(saved).instructions).toBe(block(rendered(interval)));
+        });
+    });
+
     describe('JSON iDevice nested LaTeX (recursive gate by data-idevice-type)', () => {
         let originalMathJax;
 
@@ -1801,6 +2072,35 @@ describe('LatexPreRenderer', () => {
             expect(newJsonData.questionsData[0].answers[0][1]).toContain('exe-math-rendered');
             // ...but dropdown distractors (placed in <option value>) stay raw.
             expect(newJsonData.questionsData[0].wrongAnswersValue).toBe('\\(z\\)|other');
+        });
+
+        test('pre-renders the rich text of casestudy and magnifier, but not what goes into an attribute', async () => {
+            const caseStudy = {
+                history: '<p>Story \\(a\\)</p>',
+                textInfoDurationTextInput: 'Time \\(t\\)',
+                activities: [
+                    { activity: '<p>\\(x^2\\)</p>', feedback: '<p>\\(y^2\\)</p>', buttonCaption: 'See \\(z\\)' },
+                ],
+            };
+            const magnifier = { textTextarea: '<p>Look \\(b\\)</p>', alt: 'Graph of \\(f\\)' };
+            const build = (type, data) =>
+                `<div class="idevice_node ${type}" data-idevice-type="${type}" data-idevice-json-data="${JSON.stringify(data).replace(/"/g, '&quot;')}"></div>`;
+
+            const result = await LatexPreRenderer.preRender(
+                build('casestudy', caseStudy) + build('magnifier', magnifier)
+            );
+
+            const doc = new globalThis.DOMParser().parseFromString(result.html, 'text/html');
+            const [study, glass] = Array.from(doc.querySelectorAll('[data-idevice-json-data]')).map((node) =>
+                JSON.parse(node.getAttribute('data-idevice-json-data'))
+            );
+            const [activity] = study.activities;
+            for (const text of [study.history, activity.activity, activity.feedback, glass.textTextarea]) {
+                expect(text).toContain('exe-math-rendered');
+            }
+            expect(study.textInfoDurationTextInput).toBe(caseStudy.textInfoDurationTextInput);
+            expect(activity.buttonCaption).toBe(caseStudy.activities[0].buttonCaption);
+            expect(glass.alt).toBe(magnifier.alt);
         });
 
         test('does not pre-render scrambled-list buttonText (rendered in an input value)', async () => {

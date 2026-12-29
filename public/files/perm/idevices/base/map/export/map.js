@@ -326,7 +326,12 @@ var $eXeMapa = {
             }
         }
         $('#mapaMultimedia-' + instance).append(spoints);
-        $('#mapaOptionsTest-' + instance).append(options);
+        // The click compares this title: a formula in the label is no longer its source text.
+        const $options = $(options);
+        $options.each(function (j) {
+            $(this).data('title', pts[j].title);
+        });
+        $('#mapaOptionsTest-' + instance).append($options);
         if (mOptions.evaluationG == 6 && mOptions.numLevel == 0) {
             $eXeMapa.paintAreas(instance, $eXeMapa.colors.game);
             if (
@@ -3023,7 +3028,7 @@ var $eXeMapa = {
 
         $('#mapaTest-' + instance).on('click', '.MPQ-OptionTest', function (e) {
             e.preventDefault();
-            let text = $(this).text(),
+            let text = $(this).data('title'),
                 num = $(this).data('number');
             if (mOptions.showData) {
                 return;
@@ -3279,6 +3284,9 @@ var $eXeMapa = {
         $('#mapaAuthorPoint-' + instance).html(q.slides[i].author);
         $('#mapaTitlePoint-' + instance).text(q.slides[i].title);
         $('#mapaFooterPoint-' + instance).text(q.slides[i].footer);
+        $eXeMapa.drawFormulas(
+            `#mapaTitlePoint-${instance}, #mapaFooterPoint-${instance}`
+        );
         $('#mapaMultimediaPoint-' + instance).show();
         if (q.slides[0].author > 0) {
             $('#mapaAuthorPoint-' + instance).show();
@@ -3334,6 +3342,7 @@ var $eXeMapa = {
             );
 
         $('#mapaToolTipTitle-' + instance).text(q.title);
+        $eXeMapa.drawFormulas('#mapaToolTipTitle-' + instance);
         $('#mapaToolTipText-' + instance).show();
         $('#mapaFooterPoint-' + instance).hide();
         $('#mapaMultimediaPoint-' + instance).hide();
@@ -4030,6 +4039,11 @@ var $eXeMapa = {
         $('#mapaPNumber-' + instance).text(mOptions.numberQuestions);
     },
 
+    drawFormulas: function (selector) {
+        const math = $exeDevices.iDevice.gamification.math;
+        if (math.hasLatex($(selector).text())) math.updateLatex(selector);
+    },
+
     showMessageModal: function (instance, message, type, color1, num) {
         const mOptions = $eXeMapa.options[instance],
             colors = [
@@ -4050,6 +4064,7 @@ var $eXeMapa = {
         $('#mapaFMessageAccess-' + instance).hide();
         $('#mapaFMessageOver-' + instance).hide();
         $('#mapaMessageInfoText-' + instance).text(message);
+        $eXeMapa.drawFormulas('#mapaMessageInfoText-' + instance);
         $('#mapaFMessageInfo-' + instance).css({
             color: color,
             'font-size': '1em',

@@ -521,6 +521,15 @@ describe('LibraryDetector', () => {
     });
 
     describe('includeMathJax option', () => {
+        it('respects an explicit opt-out for raw formulas, games and MathML', () => {
+            const html =
+                '<div class="exe-fx"><math></math>\\(x\\)<div class="test-DataGame">{}</div></div>' +
+                '<div class="exe-math exe-math-engine"><p class="exe-math-code"><math></math></p></div>';
+            const result = detector.detectLibraries(html, { includeMathJax: false });
+            expect(result.files).not.toContain('exe_math');
+            expect(result.files).toContain('exe_effects/exe_effects.js');
+        });
+
         it('should include exe_math when includeMathJax=true even without LaTeX content', () => {
             const html = '<p>No math content here at all</p>';
             const result = detector.detectLibraries(html, { includeMathJax: true });

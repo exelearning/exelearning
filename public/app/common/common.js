@@ -154,7 +154,8 @@ window.MathJax = window.MathJax || (function() {
         options: {
             // Exclude navbar dropdown menus from MathJax processing (File, Edit, etc.)
             // Note: nav-element is NOT excluded - page titles with LaTeX must be processed
-            ignoreHtmlClass: 'tex2jax_ignore|dropdown-menu|dropdown-item|modal',
+            // A formula drawn inside the hidden data of a game (*-DataGame) breaks its JSON
+            ignoreHtmlClass: 'tex2jax_ignore|dropdown-menu|dropdown-item|modal|\\S*-DataGame',
             // Skip processing inside these HTML tags
             skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'],
             enableAssistiveMml: true,
@@ -357,6 +358,10 @@ var $exe = {
 
     // Math options (MathJax, etc.) - To review (some options might not be needed)
     math: {
+        // The editor and older exports have no marker and keep their usual loader.
+        isMathJaxDisabled: function () {
+            return !!document.head.querySelector('meta[name="exe-mathjax"][content="false"]');
+        },
         get engine() {
             return $exeDevices.iDevice.gamification.math.engine;
         },
@@ -567,8 +572,14 @@ var $exe = {
         },
         // Load MathJax or just create the links to the code and/or image
         init: function () {
-            $("body").addClass("exe-auto-math"); // Always load it
             var math = $(".exe-math");
+            if ($exe.math.isMathJaxDisabled()) {
+                // As when MathJax draws them, engine blocks only link to their image
+                $exe.math.createLinks(math.not(".exe-math-engine"));
+                $exe.math.createLinks();
+                return;
+            }
+            $("body").addClass("exe-auto-math");
             var mathjax = false;
 
             // Check if content is pre-rendered (SVG+MathML)
@@ -2928,6 +2939,7 @@ var $exeDevices = {
                 engineConfig: window.MathJax,
 
                 loadMathJax: function (callback) {
+                    if ($exe.math.isMathJaxDisabled()) return;
                     var self = $exeDevices.iDevice.gamification.math;
 
                     if (typeof window.MathJax === 'object' && typeof MathJax.typesetPromise === 'function') {
@@ -3044,6 +3056,52 @@ var $exeDevices = {
                     return /\\\(|\\\[|\\begin\{|\$\$/.test(stripped);
                 },
 
+                // Put in place the formulas the export drew for the games that keep plain data (see
+                // LatexPreRenderer.js), where MathJax would have drawn them. Returns whether there were any.
+                placeRenderedFormulas: function (nodes) {
+                    var templates = document.querySelectorAll('template.exe-math-formulas');
+                    if (!templates.length) return false;
+
+                    function keyOf(latex) {
+                        return latex.replace(/\s+/g, ' ').trim();
+                    }
+
+                    var formulas = new Map();
+                    templates.forEach(function (template) {
+                        template.content.querySelectorAll('.exe-math-rendered').forEach(function (formula) {
+                            formulas.set(keyOf(formula.getAttribute('data-latex') || ''), formula);
+                        });
+                    });
+
+                    var pattern = /\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$|\\begin\{[^}]+\}[\s\S]*?\\end\{[^}]+\}|\\\([\s\S]*?\\\)|\\(?:eq)?ref\{[^}]+\}/g;
+                    var skip = 'script, style, textarea, code, pre, svg, math, mjx-container, .exe-math-rendered, [class*="DataGame"]';
+
+                    nodes.forEach(function (node) {
+                        var walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+                        var texts = [];
+                        while (walker.nextNode()) texts.push(walker.currentNode);
+
+                        texts.forEach(function (textNode) {
+                            var text = textNode.nodeValue;
+                            if (text.indexOf('\\') === -1 && text.indexOf('$$') === -1) return;
+                            if (textNode.parentElement.closest(skip)) return;
+
+                            var fragment = document.createDocumentFragment();
+                            var end = 0;
+                            Array.from(text.matchAll(pattern)).forEach(function (match) {
+                                var formula = formulas.get(keyOf(match[0]));
+                                if (!formula) return;
+                                fragment.append(text.slice(end, match.index), document.importNode(formula, true));
+                                end = match.index + match[0].length;
+                            });
+                            if (!end) return;
+                            fragment.append(text.slice(end));
+                            textNode.replaceWith(fragment);
+                        });
+                    });
+                    return true;
+                },
+
                 updateLatex: function (target, opts) {
                     var self = $exeDevices.iDevice.gamification.math;
                     var options = opts || {};
@@ -3087,6 +3145,11 @@ var $exeDevices = {
                     function typesetNow() {
                         var nodes = nodesFrom(target);
                         if (!nodes.length) return;
+
+                        // Games can reveal new text after page load, even in a static export.
+                        var hasTemplates = self.placeRenderedFormulas(nodes);
+                        if ($exe.math.isMathJaxDisabled()) return;
+                        if (hasTemplates && !nodes.some(function (n) { return self.hasLatex(n.textContent); })) return;
 
                         if (typeof MathJax === 'undefined') {
                             self.loadMathJax(function () {

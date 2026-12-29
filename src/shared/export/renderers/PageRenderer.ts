@@ -291,6 +291,7 @@ ${madeWithExeHtml}
         let head = `<meta charset="utf-8">
 <meta name="generator" content="eXeLearning${version ? ` ${version}` : ''}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="exe-mathjax" content="${addMathJax}">
 <meta name="${PASS_SCORE_META_NAME}" content="${normalizePassScore(passScore)}">
 ${this.renderPassScoreEveryActivityMeta(passScoreEveryActivity)}${licenseUrl ? `<link rel="license" type="text/html" href="${licenseUrl}">\n` : ''}<title>${this.escapeHtml(pageTitle)}</title>`;
 
@@ -1403,6 +1404,7 @@ ${sectionContent}
 <meta charset="utf-8">
 <meta name="generator" content="eXeLearning${version ? ` ${version}` : ''}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="exe-mathjax" content="${addMathJax}">
 <meta name="${PASS_SCORE_META_NAME}" content="${normalizePassScore(passScore)}">
 ${this.renderPassScoreEveryActivityMeta(passScoreEveryActivity)}<title>${this.escapeHtml(projectTitle)}</title>
 ${this.renderFavicon('', faviconPath, faviconType)}

@@ -2298,7 +2298,7 @@ var $eXeFlipCards = {
         if ($text.length === 0) return;
 
         const latex =
-            $text.find('mjx-container').length > 0 ||
+            $text.find('mjx-container, .exe-math-rendered').length > 0 ||
             $exeDevices.iDevice.gamification.math.hasLatex($text.text());
 
         if (latex) {

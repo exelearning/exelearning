@@ -54,6 +54,17 @@ describe('PageRenderer', () => {
             expect(html).toContain('id="siteNav"'); // navigation present
         });
 
+        it.each([false, true])('publishes the MathJax setting (%s) before common.js in both layouts', addMathJax => {
+            const page = createTestPage();
+            const options = createDefaultOptions({ addMathJax });
+            for (const html of [renderer.render(page, options), renderer.renderSinglePage([page], options)]) {
+                const marker = '<meta name="exe-mathjax" content="' + addMathJax + '">';
+                expect(html).toContain(marker);
+                expect(html.indexOf(marker)).toBeLessThan(html.indexOf('libs/common.js'));
+                expect(html.includes('libs/exe_math/tex-mml-svg.js')).toBe(addMathJax);
+            }
+        });
+
         describe('pass score META', () => {
             it('should publish the project value so iDevices can read it at runtime', () => {
                 const page = createTestPage();

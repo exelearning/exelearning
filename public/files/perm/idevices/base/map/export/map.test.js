@@ -123,6 +123,45 @@ describe('map iDevice export — runtime guards (#2272)', () => {
         });
     });
 
+    describe('titles with formulas', () => {
+        let updateLatex;
+        let restoreMath;
+
+        beforeEach(() => {
+            updateLatex = vi.fn();
+            restoreMath = swapGamification('math', { hasLatex: (text) => text.includes('\\('), updateLatex });
+        });
+
+        afterEach(() => restoreMath());
+
+        it('keeps the title of each option, whatever its label becomes', () => {
+            document.body.innerHTML = '<div id="mapaMultimedia-0"></div><div id="mapaOptionsTest-0"></div>';
+            m.options[instance] = { evaluationG: 1, numLevel: 0 };
+            m.addPoints(instance, [
+                { id: 'b', title: 'Side \\(l\\)', iconType: 0 },
+                { id: 'a', title: 'Area \\(s\\)', iconType: 0 },
+            ]);
+
+            const $options = $('#mapaOptionsTest-0 .MPQ-OptionTest');
+            $options.empty();
+            expect($options.map((_, option) => $(option).data('title')).get()).toEqual([
+                'Area \\(s\\)',
+                'Side \\(l\\)',
+            ]);
+        });
+
+        it('draws the formulas of a message, and only when it has any', () => {
+            document.body.innerHTML = '<div id="mapaMessageInfoText-0"></div>';
+            m.options[instance] = {};
+            vi.spyOn(m, 'placePointInWindow').mockImplementation(() => {});
+
+            m.showMessageModal(instance, 'Plain', 2, 0, 0);
+            expect(updateLatex).not.toHaveBeenCalled();
+            m.showMessageModal(instance, '\\(x\\)', 2, 0, 0);
+            expect(updateLatex).toHaveBeenCalledWith('#mapaMessageInfoText-0');
+        });
+    });
+
     describe('answerTPQuestion', () => {
         it('returns early without throwing when options[instance] is gone', () => {
             expect(() => m.answerTPQuestion(instance)).not.toThrow();

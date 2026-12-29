@@ -19,6 +19,23 @@
     // LaTeX detection patterns (for hasLatex quick check)
     const HAS_LATEX_PATTERN = /\\\(|\\\[|\$\$|\\begin\{|\\(?:eq)?ref\{/;
 
+    // Up to the code of a formula inserted with the button of eXeLearning 2.x
+    const ENGINE_CODE = /exe-math-engine[^>]*>(?:(?!exe-math-(?:engine|code))[\s\S])*exe-math-code[^>]*>/.source;
+
+    // MathML blocks of eXeLearning 2.x. Browsers ignore some of their elements, such as <mfenced>,
+    // so they are drawn too. Any other MathML is left to the browser.
+    const MATHML_BLOCK_PATTERN = new RegExp(
+        `(${ENGINE_CODE}(?:(?!</)[\\s\\S])*?)(<math[\\s>][\\s\\S]*?</math>)`,
+        'gi',
+    );
+
+    // That button also accepted LaTeX without delimiters. The code may have <br>, but no other tag.
+    const LATEX_BLOCK_PATTERN = new RegExp(`(${ENGINE_CODE})([^<]*(?:<br\\b[^>]*>[^<]*)*)(?=</)`, 'gi');
+
+    // LaTeX with delimiters, or with an environment that does not need them
+    const DELIMITED_LATEX_PATTERN =
+        /^\s*\$|\$\$|(?<!\\)\\[[\]()]|\\begin\{(?:equation|align|gather|multline|flalign|alignat|eqnarray|tikzpicture|circuitikz)\*?\}/;
+
     // Patterns for matching LaTeX in innerHTML (may contain <br>, &nbsp;, etc.)
     const LATEX_PATTERNS = [
         // Display: \[...\] (may span multiple lines with <br>)
@@ -35,6 +52,59 @@
         { regex: /\\(?:eq)?ref\{[^}]+\}/g, display: 'inline' },
     ];
 
+    // Formulas already drawn for a game whose data is not encrypted. They travel next to the data,
+    // which is left as it is, and $exeDevices.iDevice.gamification.math.updateLatex() places them.
+    // Mirrored in src/shared/export/prerender/ServerLatexPreRenderer.ts and read in common.js.
+    const FORMULAS_CLASS = 'exe-math-formulas';
+
+    // Comments, elements whose content is text and tags, told apart as browsers do: a "<div>" inside a
+    // <textarea>, a comment or an attribute is not an element.
+    const ATTRIBUTES = /[^>=]*(?:=(?:\s*"[^"]*"|\s*'[^']*'|(?!\s*["']))[^>=]*)*/.source;
+    const HTML_TOKENS = new RegExp(
+        [
+            '<!--(?:-?>|[\\s\\S]*?--!?>)',
+            `<(textarea|title|style|script|xmp|iframe|noembed|noframes|noscript)(?=[\\s/>])${ATTRIBUTES}(?<!/)>[\\s\\S]*?</\\1(?=[\\s/>])[^>]*>`,
+            `</?([a-z][^\\s/>]*)${ATTRIBUTES}>`,
+        ].join('|'),
+        'gi',
+    );
+
+    /**
+     * Locate each game's original source for both passes. TinyMCE instructions in
+     * the JSON can contain their own divs. Re-serializing the DOM would change the
+     * payload, so count nested divs and slice at the matching closing tag.
+     */
+    function* gameBlocks(html) {
+        if (!/DataGame|exe-math-formulas/i.test(html)) return;
+        let wrapper = '';
+        let depth = 0;
+        let start = 0;
+        let contentStart = 0;
+        for (const match of html.matchAll(HTML_TOKENS)) {
+            if (!match[2]) continue; // Comment or text
+            const tag = match[0];
+            const name = match[2].toLowerCase();
+            const end = match.index + tag.length;
+            if (!depth) {
+                const classes = tag.match(/\sclass\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+                if (!classes) continue;
+                const value = classes[1] ?? classes[2];
+                const isBlock =
+                    name === 'div'
+                        ? /DataGame/i.test(value)
+                        : name === 'template' && value.split(/\s+/).includes(FORMULAS_CLASS);
+                if (!isBlock) continue;
+                wrapper = name;
+                start = match.index;
+                contentStart = end;
+                depth = 1;
+            } else if (name === wrapper) {
+                depth += tag.startsWith('</') ? -1 : 1;
+                if (!depth) yield { start, contentStart, contentEnd: match.index, end, template: name === 'template' };
+            }
+        }
+    }
+
     // Elements that should be processed for multiline LaTeX
     // Note: Only BLOCK-level containers are included here. Inline elements like <span>, <a>, <strong>
     // are NOT included because they shouldn't prevent innerHTML processing of their parent.
@@ -50,10 +120,13 @@
     // author text with escapeHtmlButKeepRenderedMath, which keeps the pre-rendered
     // <span class="exe-math-rendered"> wrappers. form is safe because its question
     // text/feedback are inserted as innerHTML and graded by index or by the plain
-    // text inside <u> blanks (never by the surrounding stem). Other JSON iDevices
+    // text inside <u> blanks (never by the surrounding stem). casestudy and magnifier
+    // insert their rich text as it is stored. Other JSON iDevices
     // keep the top-level-only behaviour because their runtime escapes/transforms
     // text in ways incompatible with pre-rendered SVG (see audit: scrambled-list).
-    const RECURSIVE_JSON_LATEX_IDEVICES = new Set(['trueorfalse', 'adaptative-quiz', 'scrambled-list', 'form']);
+    const RECURSIVE_JSON_LATEX_IDEVICES = new Set([
+        'trueorfalse', 'adaptative-quiz', 'scrambled-list', 'form', 'casestudy', 'magnifier',
+    ]);
 
     // JSON keys whose values are compared/used verbatim at runtime, or rendered in a
     // context that cannot show an SVG (access codes, identifiers, button labels placed
@@ -62,9 +135,13 @@
     // SVG would change the literal (e.g. adaptative-quiz enterCodeAccess() matches
     // itinerary.codeAccess), appear as raw markup (scrambled-list buttonText), or
     // corrupt an <option value=""> while breaking the value/answer comparison
-    // (form dropdown wrongAnswersValue).
+    // (form dropdown wrongAnswersValue). casestudy button captions and info labels, and
+    // image alternative texts, also end up inside an attribute.
     // Mirrors NON_RENDERABLE_JSON_KEYS in src/shared/export/prerender/ServerLatexPreRenderer.ts.
-    const NON_RENDERABLE_JSON_KEYS = new Set(['codeAccess', 'buttonText', 'wrongAnswersValue']);
+    const NON_RENDERABLE_JSON_KEYS = new Set([
+        'codeAccess', 'buttonText', 'wrongAnswersValue',
+        'buttonCaption', 'textInfoDurationTextInput', 'textInfoParticipantsTextInput', 'alt',
+    ]);
 
     // Patterns for numbered equation environments (define labels, must be processed first)
     // These create equation numbers and register \label{} for later \ref{} resolution
@@ -326,6 +403,56 @@
             console.error('[LatexPreRenderer] Render error:', error);
             throw error;
         }
+    }
+
+    /**
+     * Whether there is something to draw: LaTeX or an old MathML block
+     * @param {string} html
+     * @returns {boolean}
+     */
+    function hasMath(html) {
+        return HAS_LATEX_PATTERN.test(html) || html.includes('exe-math-engine');
+    }
+
+    /**
+     * Draw the MathML blocks of eXeLearning 2.x. The MathML stays next to the drawing for screen readers.
+     * @param {string} html - HTML without game data
+     * @returns {Promise<{ html: string, count: number }>}
+     */
+    async function preRenderMathmlBlocks(html) {
+        let result = '';
+        let cursor = 0;
+        let count = 0;
+        if (typeof MathJax === 'undefined' || !MathJax.mathml2svgPromise) return { html, count };
+        for (const match of html.matchAll(MATHML_BLOCK_PATTERN)) {
+            const mathml = match[2];
+            const start = match.index + match[1].length;
+            if (shouldSkipPosition(html, start)) continue; // In an attribute, for example
+            try {
+                const node = await MathJax.mathml2svgPromise(mathml);
+                const display = /^<math[^>]*\sdisplay\s*=\s*["']?block/i.test(mathml) ? 'block' : 'inline';
+                const svg = node.querySelector('svg').outerHTML;
+                result += html.slice(cursor, start) + createRenderedWrapperHtml('', '', display, svg, mathml);
+                cursor = start + mathml.length;
+                count++;
+            } catch (error) {
+                console.warn('[LatexPreRenderer] Failed to render MathML:', error);
+            }
+        }
+        return { html: result + html.slice(cursor), count };
+    }
+
+    /**
+     * Delimit the LaTeX blocks of eXeLearning 2.x that have no delimiters, as $exe.math.init() does for MathJax
+     * @param {string} html - HTML without game data
+     * @returns {string}
+     */
+    function delimitLatexBlocks(html) {
+        return html.replace(LATEX_BLOCK_PATTERN, (block, opening, code, position) => {
+            const delimited = !code.trim() || DELIMITED_LATEX_PATTERN.test(code);
+            if (delimited || shouldSkipPosition(html, position + opening.length)) return block;
+            return `${opening}\\[${code.trim()}\\]`;
+        });
     }
 
     /**
@@ -657,7 +784,17 @@
     function preserveSkipElementContent(html) {
         const preserved = new Map();
         let counter = 0;
-        let result = html;
+
+        // Game data is not visible text: a formula drawn inside it would break its JSON.
+        let result = '';
+        let cursor = 0;
+        for (const { contentStart, contentEnd } of gameBlocks(html)) {
+            const placeholder = `__LATEX_PRESERVE_${counter++}__`;
+            result += html.slice(cursor, contentStart) + placeholder;
+            preserved.set(placeholder, html.slice(contentStart, contentEnd));
+            cursor = contentEnd;
+        }
+        result += html.slice(cursor);
 
         for (const tagName of PRESERVE_CONTENT_TAGS) {
             // Match opening tag, content, and closing tag
@@ -698,7 +835,8 @@
     function restorePreservedContent(html, preserved) {
         let result = html;
         for (const [placeholder, content] of preserved) {
-            result = result.replace(placeholder, content);
+            // A function, so that "$" in the content is not taken as a replacement pattern.
+            result = result.replace(placeholder, () => content);
         }
         return result;
     }
@@ -755,7 +893,7 @@
 
         for (const [key, value] of Object.entries(jsonData)) {
             // Only process string values that might contain LaTeX
-            if (typeof value !== 'string' || !HAS_LATEX_PATTERN.test(value)) {
+            if (typeof value !== 'string' || !hasMath(value)) {
                 continue;
             }
 
@@ -797,7 +935,7 @@
         const jsonDataElements = doc.querySelectorAll('[data-idevice-json-data]');
         for (const element of Array.from(jsonDataElements)) {
             const jsonStr = element.getAttribute('data-idevice-json-data');
-            if (!jsonStr || !HAS_LATEX_PATTERN.test(jsonStr)) {
+            if (!jsonStr || !hasMath(jsonStr)) {
                 continue;
             }
 
@@ -857,7 +995,7 @@
 
         if (totalReplaced === 0) {
             return {
-                html: html.includes('idevice_node') ? html : html,
+                html: restorePreservedContent(html, preserved),
                 hasLatex: true,
                 latexRendered: false,
                 count: 0,
@@ -889,13 +1027,32 @@
     }
 
     /**
-     * Main pre-render function using DOM parsing
-     * @param {string} html - HTML content with LaTeX expressions
+     * Main pre-render function: blocks of eXeLearning 2.x first, then LaTeX
+     * @param {string} html - HTML content with formulas
      * @returns {Promise<{html: string, hasLatex: boolean, latexRendered: boolean, count: number}>}
      */
     async function preRender(html) {
+        if (!html || !html.includes('exe-math-engine')) return await preRenderLatex(html);
+
+        const { html: safeHtml, preserved } = preserveSkipElementContent(html);
+        const blocks = await preRenderMathmlBlocks(safeHtml);
+        const drawable = delimitLatexBlocks(blocks.html);
+        const result = await preRenderLatex(drawable === safeHtml ? html : restorePreservedContent(drawable, preserved));
+        return {
+            ...result,
+            latexRendered: result.latexRendered || blocks.count > 0,
+            count: result.count + blocks.count,
+        };
+    }
+
+    /**
+     * Pre-render LaTeX using DOM parsing
+     * @param {string} html - HTML content with LaTeX expressions
+     * @returns {Promise<{html: string, hasLatex: boolean, latexRendered: boolean, count: number}>}
+     */
+    async function preRenderLatex(html) {
         // Quick check: any LaTeX at all?
-        if (!html || !HAS_LATEX_PATTERN.test(html)) {
+        if (!html || !hasMath(html)) {
             return {
                 html,
                 hasLatex: false,
@@ -918,6 +1075,16 @@
         // Preserve content in skip elements BEFORE DOMParser
         // This prevents DOMParser from corrupting content like <link> inside <code> blocks
         const { html: safeHtml, preserved } = preserveSkipElementContent(html);
+
+        // All the LaTeX was in game data, which preRenderDataGameLatex() takes care of.
+        if (!hasMath(safeHtml)) {
+            return {
+                html,
+                hasLatex: false,
+                latexRendered: false,
+                count: 0,
+            };
+        }
 
         // Check if HTML has iDevice structure (preview mode with equation numbering scopes)
         // Use per-iDevice processing to reset equation numbers between iDevices
@@ -1032,9 +1199,10 @@
      * @returns {Promise<string>} Text with pre-rendered LaTeX
      */
     async function preRenderString(text) {
-        if (!text || typeof text !== 'string' || !hasLatex(text)) {
+        if (!text || typeof text !== 'string' || !hasMath(text)) {
             return text;
         }
+        text = delimitLatexBlocks((await preRenderMathmlBlocks(text)).html);
 
         // Collect ALL matches from all patterns with their positions
         const allMatches = [];
@@ -1127,10 +1295,110 @@
     }
 
     /**
-     * Pre-render LaTeX inside encrypted DataGame divs
-     * Called BEFORE the main preRender() to handle encrypted game data
+     * Read the data of a game that stores it as plain JSON, as its runtime does: from the text of the block
+     * @param {string} content - HTML inside the DataGame div
+     * @returns {any} The data, or null when it cannot be read
+     */
+    function parsePlainGameData(content) {
+        const text = new DOMParser().parseFromString(content, 'text/html').body.textContent;
+        // Raw control characters are not valid JSON, but the runtimes accept them.
+        for (const candidate of [text, content, text.replace(/\p{Cc}/gu, ' ')]) {
+            try {
+                return JSON.parse(candidate);
+            } catch {
+                // Try the next reading.
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The text a game shows for a stored string. Some games percent-encode it and some do not, and
+     * the same activity can hold both, so each string is looked at on its own.
+     * @param {string} value - Stored string
+     * @returns {string} Text shown
+     */
+    function decodeGameText(value) {
+        if (hasLatex(value) || !/%(?:5c|24)/i.test(value)) return value;
+        let decoded;
+        try {
+            decoded = decodeURIComponent(value);
+        } catch {
+            decoded = unescape(value);
+        }
+        return decoded.replaceAll('&percnt;', '%');
+    }
+
+    /**
+     * Collect the formulas of every string in a game's data, each one once
+     * @param {any} data - Game data (object, array, or primitive)
+     * @param {Set<string>} formulas - Formulas found so far
+     * @returns {Set<string>} Formulas, with their delimiters
+     */
+    function collectFormulas(data, formulas = new Set()) {
+        if (typeof data === 'string') {
+            const text = decodeGameText(data);
+            const matches = LATEX_PATTERNS.flatMap(({ regex }) => [...text.matchAll(regex)]);
+            matches.sort((a, b) => a.index - b.index);
+            let lastEnd = 0;
+            for (const match of matches) {
+                if (match.index < lastEnd) continue;
+                // As in a browser, "<" only opens a tag before a letter, "/" or "!".
+                formulas.add(match[0].replace(/<(?![a-z/!])/gi, '&lt;'));
+                lastEnd = match.index + match[0].length;
+            }
+        } else if (data && typeof data === 'object') {
+            for (const value of Object.values(data)) collectFormulas(value, formulas);
+        }
+        return formulas;
+    }
+
+    /**
+     * Pre-render the LaTeX of a game with encrypted data
+     * @param {string} block - Whole DataGame div
+     * @param {string} content - Its encrypted content
+     * @returns {Promise<string|null>} The new block, or null when it has no LaTeX
+     */
+    async function preRenderEncryptedGame(block, content) {
+        const decrypted = decrypt(content);
+        if (!hasMath(decrypted)) return null;
+
+        const data = await preRenderLatexInGameData(JSON.parse(decrypted));
+        return block.replace(content, () => encrypt(JSON.stringify(data)));
+    }
+
+    /**
+     * Add the formulas of a game with plain data next to it
+     * @param {string} block - Whole DataGame div
+     * @param {string} content - Its JSON
+     * @returns {Promise<string|null>} The block and its formulas, or null when none can be drawn
+     */
+    async function addPlainGameFormulas(block, content) {
+        const data = parsePlainGameData(content);
+        if (data === null) {
+            if (hasLatex(decodeGameText(content))) {
+                console.warn('[LatexPreRenderer] Unreadable game data: its formulas will show as LaTeX source');
+            }
+            return null;
+        }
+
+        let rendered = '';
+        for (const formula of collectFormulas(data)) {
+            const formulaHtml = await preRenderString(formula);
+            if (formulaHtml !== formula) rendered += formulaHtml;
+        }
+        return rendered ? `${block}<template class="${FORMULAS_CLASS}">${rendered}</template>` : null;
+    }
+
+    /**
+     * Pre-render the LaTeX of the games, which keep their data in hidden DataGame blocks.
+     * Called BEFORE the main preRender().
+     *
+     * Encrypted data is decrypted, processed and encrypted again. Data stored as plain JSON is left
+     * untouched, because games compare, sort and measure those strings: its formulas are added next
+     * to it, for the runtime to place them where the text is shown.
      * @param {string} html - HTML containing DataGame divs
-     * @returns {Promise<{html: string, count: number}>} HTML with pre-rendered LaTeX in DataGame
+     * @returns {Promise<{html: string, count: number}>} HTML and number of games processed
      */
     async function preRenderDataGameLatex(html) {
         if (!html || typeof html !== 'string') {
@@ -1142,53 +1410,33 @@
             return { html, count: 0 };
         }
 
-        // Find all DataGame divs (various naming conventions)
-        // quext-DataGame, DataGame, etc.
-        const dataGamePattern = /<div[^>]*class="[^"]*DataGame[^"]*"[^>]*>([\s\S]*?)<\/div>/gi;
-        const matches = [...html.matchAll(dataGamePattern)];
-
-        if (matches.length === 0) {
-            return { html, count: 0 };
-        }
-
-        let result = html;
+        let result = '';
+        let lastIndex = 0;
         let totalCount = 0;
 
-        for (const match of matches) {
-            const fullMatch = match[0];
-            const encryptedContent = match[1].trim();
+        for (const { start, end, contentStart, contentEnd, template } of gameBlocks(html)) {
+            if (template) continue;
+            const block = html.slice(start, end);
+            const content = html.slice(contentStart, contentEnd).trim();
+            if (!content) continue;
 
-            if (!encryptedContent) continue;
-
-            // Decrypt the content
-            const decrypted = decrypt(encryptedContent);
-
-            // Quick check for LaTeX
-            if (!hasLatex(decrypted)) continue;
-
+            let newBlock = null;
             try {
-                // Parse JSON
-                const data = JSON.parse(decrypted);
-
-                // Pre-render LaTeX in all string fields
-                const processedData = await preRenderLatexInGameData(data);
-
-                // Re-encrypt
-                const newEncrypted = encrypt(JSON.stringify(processedData));
-
-                // Replace in HTML
-                const newDiv = fullMatch.replace(encryptedContent, newEncrypted);
-                result = result.replace(fullMatch, newDiv);
-
-                totalCount++;
-                console.log('[LatexPreRenderer] Pre-rendered LaTeX in DataGame');
+                newBlock = content.startsWith('{')
+                    ? await addPlainGameFormulas(block, content)
+                    : await preRenderEncryptedGame(block, content);
             } catch (error) {
                 console.warn('[LatexPreRenderer] Failed to process DataGame:', error);
-                // Keep original on error
             }
+            if (newBlock === null) continue;
+
+            result += html.slice(lastIndex, start) + newBlock;
+            lastIndex = end;
+            totalCount++;
+            console.log('[LatexPreRenderer] Pre-rendered LaTeX in DataGame');
         }
 
-        return { html: result, count: totalCount };
+        return { html: result + html.slice(lastIndex), count: totalCount };
     }
 
     /**

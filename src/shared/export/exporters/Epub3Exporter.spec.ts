@@ -269,6 +269,21 @@ describe('Epub3Exporter', () => {
         exporter = new Epub3Exporter(document, resources, assets, zip);
     });
 
+    it.each([false, true])('keeps the MathJax setting (%s) in sync with the EPUB files', async addMathJax => {
+        const doc = new MockDocument({ addMathJax }, samplePages);
+        const tested = new Epub3Exporter(doc, resources, assets, zip);
+        resources.fetchLibraryFiles = async files => {
+            const libs = new Map<string, Buffer>();
+            if (files.includes('exe_math')) libs.set('exe_math/tex-mml-svg.js', Buffer.from('// MathJax'));
+            return libs;
+        };
+        expect((await tested.export()).success).toBe(true);
+        const html = String(zip.files.get('EPUB/index.xhtml'));
+        expect(html).toContain(`name="exe-mathjax" content="${addMathJax}"`);
+        expect(html.includes('libs/exe_math/tex-mml-svg.js')).toBe(addMathJax);
+        expect(zip.files.has('EPUB/libs/exe_math/tex-mml-svg.js')).toBe(addMathJax);
+    });
+
     it('ships pre-rendered pages, supporting CSS and the selected font', async () => {
         Object.assign(resources, {
             fetchGlobalFontFiles: async () => new Map([['fonts/coverage.woff2', Buffer.from('font-bytes')]]),
@@ -302,6 +317,34 @@ describe('Epub3Exporter', () => {
         expect(css).toContain('exe-math-rendered');
         expect(css).toContain('exe-mermaid-rendered');
         expect(zip.files.has('EPUB/fonts/coverage.woff2')).toBe(true);
+    });
+
+    it.each(['preRenderLatex', 'preRenderMermaid'])('ships XHTML after the HTML of %s', async hook => {
+        // What a browser returns: void elements left open, and MathJax sources with a raw "<"
+        const drawn = '<p>1<br>2&nbsp;<svg xmlns="http://www.w3.org/2000/svg"><g data-latex="a<b"></g></svg></p>';
+        const render = async (html: string) => ({
+            html: html.replace(/\s*\/>/g, '>').replace('</body>', drawn + '</body>'),
+            latexRendered: true,
+            hasLatex: true,
+            mermaidRendered: true,
+            hasMermaid: true,
+            count: 1,
+        });
+        expect((await exporter.export({ [hook]: render })).success).toBe(true);
+
+        const pages = [...zip.files.keys()].filter(name => name.endsWith('.xhtml'));
+        expect(pages.length).toBeGreaterThan(samplePages.length);
+        for (const name of pages) {
+            const problems: string[] = [];
+            new XmldomDOMParser({
+                onError: (_level: string, message: string) => problems.push(message),
+            }).parseFromString(String(zip.files.get(name)), 'text/xml');
+            expect(problems).toEqual([]);
+        }
+        const html = String(zip.files.get('EPUB/index.xhtml'));
+        expect(html).toStartWith('<?xml');
+        expect(html).toContain('1<br/>2\u00a0<svg');
+        expect(html).toContain('data-latex="a&lt;b"');
     });
 
     it('keeps author content when optional rendering and resources fail', async () => {

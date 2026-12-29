@@ -28,6 +28,19 @@ describe('ServerMermaidPreRenderer', () => {
         }
     });
 
+    it('can dispatch events on the window used by Mermaid', () => {
+        let received = false;
+        window.addEventListener(
+            'mermaid-ready',
+            () => {
+                received = true;
+            },
+            { once: true },
+        );
+        window.dispatchEvent(new window.Event('mermaid-ready'));
+        expect(received).toBe(true);
+    });
+
     describe('hasMermaid', () => {
         it('should detect <pre class="mermaid">', () => {
             expect(renderer.hasMermaid('<pre class="mermaid">graph TD; A-->B</pre>')).toBe(true);
@@ -117,6 +130,30 @@ describe('ServerMermaidPreRenderer', () => {
             const result = await renderer.preRender(html);
 
             expect(result.hasMermaid).toBe(true);
+        });
+
+        it('keeps the "$" of a diagram and of the data that goes with it', async () => {
+            const code = 'graph TD\n  A["5 $"] --> B["$&"]';
+            const pre = `<pre class="mermaid">${code.replace(/&/g, '&amp;').replace(/>/g, '&gt;')}</pre>`;
+            const attribute = (text: string) =>
+                text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+            const data = { text: pre, price: '5 $' };
+            const { html, count } = await renderer.preRender(
+                `<div data-idevice-json-data="${attribute(JSON.stringify(data))}"></div>${pre}<p>End</p>`,
+            );
+            expect(count).toBe(2);
+            expect(html).not.toContain('<pre');
+            expect(html).toEndWith('</svg></div><p>End</p>');
+
+            const { document } = new JSDOM(html).window;
+            const saved = JSON.parse(
+                document.querySelector('[data-idevice-json-data]')?.getAttribute('data-idevice-json-data') ?? '',
+            );
+            expect(saved.price).toBe('5 $');
+            const drawnInData = new JSDOM(saved.text).window.document;
+            for (const root of [document, drawnInData]) {
+                expect(root.querySelector('.exe-mermaid-rendered')?.getAttribute('data-mermaid')).toBe(code);
+            }
         });
 
         it('draws a flowchart, with its labels and a box that fits it', async () => {

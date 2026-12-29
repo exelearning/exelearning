@@ -776,6 +776,16 @@ describe('flipcards iDevice export', () => {
         expect(byCardCount.mock.calls[0][0].text().trim()).toBe('\\(E=mc^2\\)');
       });
 
+      it('sizes a formula the export already drew like any other', () => {
+        const { byCardCount } = givenCardWithMathsOnTheBack(
+          '<span class="exe-math-rendered" data-latex="x"><svg></svg></span>'
+        );
+
+        $eXeFlipCards.setFontSize(0);
+
+        expect(byCardCount).toHaveBeenCalledTimes(1);
+      });
+
       it('measures both faces when neither holds a formula', () => {
         const { measured, byCardCount } = givenCardWithMathsOnTheBack('Masa por c al cuadrado');
 
