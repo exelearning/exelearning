@@ -533,7 +533,7 @@
     margin-inline-start: auto;
     color: var(--kit-error);
 }
-/* Written by an AI assistant and still to be reviewed. */
+/* Written by an AI assistant. */
 #node-content-container .exe-kit-item-note {
     display: flex;
     flex: none;
@@ -542,6 +542,10 @@
     margin-inline-start: auto;
     color: var(--kit-soft);
     font-size: 14px;
+}
+/* Still to be reviewed. */
+#node-content-container .exe-kit-item-note.is-pending {
+    color: var(--kit-ink);
 }
 #node-content-container .exe-kit-item-note + .exe-kit-item-error {
     margin-inline-start: 0;

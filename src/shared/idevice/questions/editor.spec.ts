@@ -89,16 +89,20 @@ describe('editors of the types of question', () => {
             ]);
         };
         const marks = (items: Question[]) => items.map(item => item.ai);
-        const notes = () => document.querySelectorAll('.exe-kit-item-note').length;
+        const notes = () => [...document.querySelectorAll('.exe-kit-item-note')].map(note => note.textContent);
         afterEach(() => form.destroy());
 
         it('lets the author say that each one has been reviewed, and take it back', () => {
             const items = generated();
             open(items);
-            expect([document.querySelectorAll('.exe-kit-ai-review').length, notes()]).toEqual([2, 2]);
+            expect(document.querySelectorAll('.exe-kit-ai-review').length).toBe(2);
+            expect(notes()).toEqual(['AI, not reviewed', 'AI, not reviewed']);
             const box = () => query<HTMLInputElement>('#exe-kit-questions-a-reviewed');
             box().click();
-            expect([marks(items), notes()]).toEqual([['reviewed', undefined, 'pending'], 1]);
+            expect(marks(items)).toEqual(['reviewed', undefined, 'pending']);
+            // The origin is still seen, and screen readers also say that it has been reviewed.
+            expect(notes()).toEqual(['AI', 'AI, not reviewed']);
+            expect(query('.exe-kit-item-toggle').getAttribute('aria-label')).toBe('Question 1: A (AI, reviewed)');
             expect(box().checked).toBe(true);
             box().click();
             expect(marks(items)).toEqual(['pending', undefined, 'pending']);

@@ -627,6 +627,9 @@ Chosen and implemented on 2026-12-29.
   question does not mark it: correcting a comma is not reviewing. Saving never waits for the review.
 - The origin is kept once reviewed, in copies and when the type changes. Without it the mark could not be taken back,
   nor "Always" be possible.
+- In the list, the line of each question says it without unfolding it: "AI, not reviewed", which stands out, or only
+  "AI" once reviewed. Screen readers hear "AI, reviewed". Without "AI", "Reviewed" would not say what was reviewed, and
+  the questions written by hand would seem to be waiting for a review.
 - The learner reads "Generated with AI" next to the question until it is reviewed. The setting "Show the notice of
   content generated with AI" can also show it always; then it says which questions have been reviewed.
 - An icon and its text, in the language of the content. Not a tooltip: it is not seen on a touch screen nor on paper.

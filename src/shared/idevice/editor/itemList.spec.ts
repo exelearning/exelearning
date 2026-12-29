@@ -32,7 +32,10 @@ describe('list of items', () => {
                         create: () => ({ id: `new${++created}`, text: '' }),
                         duplicate: item => ({ id: `${item.id}-copy`, text: item.text }),
                         summary: item => item.text,
-                        aiNote: item => (item.text === 'AI' ? 'Look' : ''),
+                        aiNote: item =>
+                            ({ AI: { text: 'Look', pending: true }, Seen: { text: 'By AI', spoken: 'By AI, seen' } })[
+                                item.text
+                            ],
                         tools: [button({ label: 'Tool', onClick: () => {} })],
                         renderItem: (item, path) => [
                             textField(form, { target: item, key: 'text', path: `${path}.text`, label: 'Text' }),
@@ -75,11 +78,13 @@ describe('list of items', () => {
         expect(toggles()[0].getAttribute('aria-label')).toBe('Item 1');
     });
 
-    it('says which items need a look because an assistant wrote them, also to screen readers', () => {
-        open('A', 'AI', '');
-        const notes = toggles().map(toggle => toggle.querySelector('.exe-kit-item-note')?.textContent);
-        expect(notes).toEqual([undefined, 'Look', undefined]);
+    it('says which items an assistant wrote, and makes those that need a look stand out, also to screen readers', () => {
+        open('A', 'AI', 'Seen');
+        const notes = toggles().map(toggle => toggle.querySelector('.exe-kit-item-note'));
+        expect(notes.map(note => note?.textContent)).toEqual([undefined, 'Look', 'By AI']);
+        expect(notes.map(note => note?.classList.contains('is-pending'))).toEqual([undefined, true, false]);
         expect(toggles()[1].getAttribute('aria-label')).toBe('Item 2: AI (Look)');
+        expect(toggles()[2].getAttribute('aria-label')).toBe('Item 3: Seen (By AI, seen)');
         expect(buttonNamed('Tool').nextElementSibling).toBe(buttonNamed('Expand all'));
     });
 

@@ -8,6 +8,15 @@ import { type EditionForm, REVEAL_EVENT } from './form';
 import { type IconName, icon } from './icons';
 import { showWithMath } from './math';
 
+/** What the line of an item says about its origin. */
+export interface ItemNote {
+    text: string;
+    /** What screen readers say, if it is more than what is seen. It has to include `text`. */
+    spoken?: string;
+    /** Whether the author still has something to do about it: it stands out. */
+    pending?: boolean;
+}
+
 export interface ItemListOptions<T, I extends { id: string }> {
     items: I[];
     /** Path of the list. The path of each item is `path.id`. */
@@ -24,7 +33,7 @@ export interface ItemListOptions<T, I extends { id: string }> {
     /** One line that tells the item apart when it is folded, e.g. the start of the statement. */
     summary(item: I): string;
     /** Said at the end of that line about an item written by an AI assistant, e.g. that it has not been reviewed. */
-    aiNote?(item: I): string;
+    aiNote?(item: I): ItemNote | undefined;
     /** Buttons for the whole list, over it, when it has several items. */
     tools?: Node[];
     renderItem(item: I, path: string): Node[];
@@ -198,14 +207,15 @@ export function itemList<T, I extends { id: string }>(form: EditionForm<T>, opti
             icon('chevron'),
             h('span', { class: 'exe-kit-item-name' }, nameOf(position)),
             summary,
-            note && h('span', { class: 'exe-kit-item-note' }, icon('ai'), note),
+            note &&
+                h('span', { class: `exe-kit-item-note${note.pending ? ' is-pending' : ''}` }, icon('ai'), note.text),
         );
         // Heard as one sentence, "Question 1: statement", in the order and punctuation of each language.
         const showSummary = (wait?: number) => {
             const text = options.summary(item).trim();
             showWithMath(summary, text, wait);
             const name = text ? format(_('%1: %2'), nameOf(position), text) : nameOf(position);
-            toggle.setAttribute('aria-label', note ? format(_('%1 (%2)'), name, note) : name);
+            toggle.setAttribute('aria-label', note ? format(_('%1 (%2)'), name, note.spoken ?? note.text) : name);
         };
         showSummary();
         const body = h(

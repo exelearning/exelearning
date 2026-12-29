@@ -6,7 +6,7 @@ import { button, h } from '../editor/dom';
 import { checkboxField, selectField } from '../editor/fields';
 import type { EditionForm } from '../editor/form';
 import { icon } from '../editor/icons';
-import { itemList } from '../editor/itemList';
+import { type ItemNote, itemList } from '../editor/itemList';
 import { format } from '../format';
 import { plainTextOf } from '../richText';
 import type { Question, QuestionData } from './data';
@@ -85,6 +85,14 @@ function reviewField<T>(form: EditionForm<T>, question: Question, path: string):
             },
         }),
     );
+}
+
+/** The origin is always seen in the list. What is still to be reviewed says more, and stands out. */
+function aiNote({ ai }: Question): ItemNote | undefined {
+    if (!ai) return undefined;
+    return ai === 'pending'
+        ? { text: _('AI, not reviewed'), pending: true }
+        : { text: _('AI'), spoken: _('AI, reviewed') };
 }
 
 /** The same for all of them at once: it marks those still to be reviewed or, if there are none, takes the marks away. */
@@ -202,7 +210,7 @@ export const questionList = <T>(
             ...aiOriginOf(question),
         }),
         summary: question => plainTextOf(question.text),
-        aiNote: question => (question.ai === 'pending' ? _('AI, not reviewed') : ''),
+        aiNote,
         tools: reviewAll(form, items, path),
         renderItem: (question, itemPath) => [
             ...(question.ai ? [reviewField(form, question, itemPath)] : []),

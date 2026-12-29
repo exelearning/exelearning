@@ -345,13 +345,13 @@ test.describe('form-builder iDevice', () => {
         await items.nth(1).locator('.exe-kit-item-toggle').click();
         await items.nth(1).locator('.exe-kit-option input[type="checkbox"]').first().check();
         // Both are still to be reviewed: the author checks one of them.
-        await expect(form.locator('.exe-kit-item-note')).toHaveCount(2);
+        await expect(form.locator('.exe-kit-item-note')).toHaveText(['AI, not reviewed', 'AI, not reviewed']);
         await expect(form.getByRole('button', { name: 'Mark all as reviewed (2)' })).toBeVisible();
         await items
             .nth(1)
             .getByLabel(/^Reviewed:/)
             .check();
-        await expect(form.locator('.exe-kit-item-note')).toHaveCount(1);
+        await expect(form.locator('.exe-kit-item-note')).toHaveText(['AI, not reviewed', 'AI']);
         await saveIdevice(page, id);
         const view = page.locator(NODE).first();
         await expect(view.locator('legend')).toHaveCount(2);
