@@ -4747,6 +4747,68 @@ describe('convertContextPathToAssetRefs', () => {
     expect(console.warn).toHaveBeenCalled();
   });
 
+  it.each([
+    ['an attribute', '<img src="{{context_path}}/content/resources/l\'ete.png" alt="it\'s">', '<img src="asset://uuid-1.png" alt="it\'s">'],
+    ['a value of JSON data', '{"url":"{{context_path}}/content/resources/l\'ete.png","n":1}', '{"url":"asset://uuid-1.png","n":1}'],
+    ['a whole property value', "{{context_path}}/content/resources/l'ete.png", 'asset://uuid-1.png'],
+    ['a name with several', '<a href="{{context_path}}/content/resources/it\'s l\'x.pdf">', '<a href="asset://uuid-2.pdf">'],
+    ['a legacy attribute', '<img src="resources/l\'ete.png">', '<img src="asset://uuid-1.png">'],
+  ])('keeps the apostrophes of the file name in %s', (_place, html, expected) => {
+    const assetMap = new Map([
+      ["content/resources/l'ete.png", 'uuid-1'],
+      ["content/resources/it's l'x.pdf", 'uuid-2'],
+    ]);
+    expect(assetManager.convertContextPathToAssetRefs(html, assetMap)).toBe(expected);
+  });
+
+  it.each([
+    ['attributes', `<img src='{{context_path}}/a.png' alt='x'><img src='{{context_path}}/b.png'>`, `<img src='asset://uuid-a.png' alt='x'><img src='asset://uuid-b.png'>`],
+    ['CSS urls', `<p style="background:url('{{context_path}}/a.png'),url('{{context_path}}/b.png')">`, `<p style="background:url('asset://uuid-a.png'),url('asset://uuid-b.png')">`],
+    ['legacy attributes', `<img src='resources/a.png' alt='x'>`, `<img src='asset://uuid-a.png' alt='x'>`],
+  ])('ends the path at the apostrophe that closes it in %s', (_place, html, expected) => {
+    const assetMap = new Map([
+      ['a.png', 'uuid-a'],
+      ['b.png', 'uuid-b'],
+    ]);
+    expect(assetManager.convertContextPathToAssetRefs(html, assetMap)).toBe(expected);
+  });
+
+  // The quotes of an attribute are escaped in JSON (\"). The path used to take the backslash of the
+  // closing one with it, and the data could not be read any more: an interactive video lost its slides.
+  it.each([
+    ['an ordinary name', 'photo.png', 1],
+    ['an apostrophe', "it's.png", 1],
+    ['data inside other data', "it's.png", 2],
+  ])('keeps the JSON around an image readable with %s', (_name, fileName, depth) => {
+    const wrap = (value) => Array(depth).fill().reduce((data) => JSON.stringify({ slides: [data, '<p>2</p>'] }), value);
+    const assetMap = new Map([[`content/resources/${fileName}`, 'uuid-1']]);
+    const json = wrap(`<img src="{{context_path}}/content/resources/${fileName}" alt="it's">`);
+
+    expect(assetManager.convertContextPathToAssetRefs(json, assetMap)).toBe(
+      wrap('<img src="asset://uuid-1.png" alt="it\'s">')
+    );
+  });
+
+  it.each([
+    ['at the start of the value', "{{context_path}}/a.png','{{context_path}}/b.png", "asset://uuid-a.png','asset://uuid-b.png"],
+    ['after a double quote', `<i data-x="{{context_path}}/a.png','{{context_path}}/b.png">`, `<i data-x="asset://uuid-a.png','asset://uuid-b.png">`],
+    ['followed by other text', "{{context_path}}/a.png' alt='x'", "asset://uuid-a.png' alt='x'"],
+  ])('keeps every image of a list between apostrophes %s', (_place, html, expected) => {
+    const assetMap = new Map([
+      ['a.png', 'uuid-a'],
+      ['b.png', 'uuid-b'],
+    ]);
+    expect(assetManager.convertContextPathToAssetRefs(html, assetMap)).toBe(expected);
+  });
+
+  it('names the missing file without what follows its closing apostrophe', () => {
+    spyOn(console, 'warn').mockImplementation(() => {});
+    const html = `<p style="background:url('{{context_path}}/missing.png') no-repeat">`;
+
+    expect(assetManager.convertContextPathToAssetRefs(html, new Map())).toBe(html);
+    expect(console.warn).toHaveBeenCalledWith('[AssetManager] Asset not found for path: missing.png');
+  });
+
   it('handles multiple replacements', () => {
     const assetMap = new Map([
       ['img1.png', 'uuid-1'],

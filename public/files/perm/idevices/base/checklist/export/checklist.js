@@ -100,6 +100,7 @@ var $eXeListaCotejo = {
 
             const ctj = $eXeListaCotejo.createInterfaceListaCotejo(i);
             dl.before(ctj).remove();
+            $eXeListaCotejo.showImages(i);
 
             $eXeListaCotejo.addEvents(i);
 
@@ -247,15 +248,6 @@ var $eXeListaCotejo = {
 
     createInterfaceListaCotejo: function (instance) {
         const mOptions = $eXeListaCotejo.options[instance],
-            urll =
-                mOptions.urlLogo ||
-                `${$eXeListaCotejo.idevicePath}cotejologo.png`,
-            urlc =
-                mOptions.urlCommunity ||
-                `${$eXeListaCotejo.idevicePath}cotejologocomunidad.png`,
-            urld =
-                mOptions.urlDecorative ||
-                `${$eXeListaCotejo.idevicePath}cotejoicon.png`,
             isMobile =
                 /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
                     navigator.userAgent
@@ -272,8 +264,8 @@ var $eXeListaCotejo = {
                 <div class="CTJP-GameContainer" id="ctjGameContainer-${instance}">
                     <div id="ctjList-${instance}" class="CTJP-List">
                         <div class="CTJP-Header">
-                            <div class="CTJP-Images" style="background-image:url(${urlc}); display:${dc};"></div>
-                            <div class="CTJP-Images" style="background-image:url(${urll}); display:${dl};"></div>
+                            <div class="CTJP-Images CTJP-ImgCommunity" style="display:${dc};"></div>
+                            <div class="CTJP-Images CTJP-ImgLogo" style="display:${dl};"></div>
                         </div>
                         <div id="ctjTitle-${instance}" class="CTJP-Title">${mOptions.title}</div>
                         <div id="ctjSubTitle-${instance}" class="CTJP-SubTitle">${mOptions.subtitle}</div>
@@ -294,7 +286,7 @@ var $eXeListaCotejo = {
                         </div>
                         <div class="CTJP-Data">
                             <div id="ctjItems-${instance}" class="CTJP-Items">${$eXeListaCotejo.createItems(instance)}</div>
-                            <div class="CTJP-ImgDecorative" style="background-image:url(${urld}); display:${dd};"></div>
+                            <div class="CTJP-ImgDecorative" style="display:${dd};"></div>
                         </div>
                         <div class="CTJP-Footer" style="display:${df}">${footer}</div>
                     </div>
@@ -305,6 +297,28 @@ var $eXeListaCotejo = {
                 </div>
             </div>`;
         return html;
+    },
+
+    /**
+     * Shows the community, logo and decorative images. They are set here, and not in the interface's
+     * markup, because the quotes their addresses need would close its style attribute.
+     *
+     * @param {number} instance - The checklist's position on the page
+     */
+    showImages: function (instance) {
+        const mOptions = $eXeListaCotejo.options[instance],
+            $list = $(`#ctjList-${instance}`),
+            show = (selector, url, defaultImage) =>
+                $list.find(selector).css(
+                    'background-image',
+                    $exeDevices.iDevice.gamification.helpers.toCssUrl(
+                        url || `${$eXeListaCotejo.idevicePath}${defaultImage}`
+                    )
+                );
+
+        show('.CTJP-ImgCommunity', mOptions.urlCommunity, 'cotejologocomunidad.png');
+        show('.CTJP-ImgLogo', mOptions.urlLogo, 'cotejologo.png');
+        show('.CTJP-ImgDecorative', mOptions.urlDecorative, 'cotejoicon.png');
     },
 
     addEvents: function (instance) {

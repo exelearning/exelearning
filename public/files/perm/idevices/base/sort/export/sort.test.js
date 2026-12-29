@@ -12,6 +12,7 @@ import '../../../../../../../public/vitest.setup.js';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
+import { recordBackgroundImages } from '../../../../../../app/test-helpers/background-images.test-util.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -1176,6 +1177,29 @@ describe('sort iDevice export', () => {
             expect($eXeOrdena.gameOver).not.toHaveBeenCalled();
             expect($eXeOrdena.options[instance].counter).toBe(240);
         });
+    });
+});
+
+describe('sort card image', () => {
+    const image = "../content/resources/Live Well (1) it's.jpg";
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        document.body.innerHTML = '';
+    });
+
+    it('is shown on every card, whatever characters its file name has', () => {
+        const $eXeOrdena = loadExportIdevice(readFileSync(join(__dirname, 'sort.js'), 'utf-8'));
+        vi.spyOn($eXeOrdena, 'createCard').mockReturnValue(
+            '<div class="ODNP-CardContainer"><div class="ODNP-CardFront"></div></div>'
+        );
+        $eXeOrdena.options = [{ imgCard: image }];
+        document.body.innerHTML = '<div id="ordenaMultimedia-0"></div>';
+        const images = recordBackgroundImages();
+
+        $eXeOrdena.addCards([{}, {}], 0);
+
+        expect(images('.ODNP-CardFront')).toEqual([`url("${image}")`, `url("${image}")`]);
     });
 });
 

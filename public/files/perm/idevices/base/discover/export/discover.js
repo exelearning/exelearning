@@ -829,7 +829,10 @@ var $eXeDescubre = {
                     $(this)
                         .find('.DescubreQP-CardFront')
                         .css({
-                            'background-image': 'url(' + mOptions.imgCard + ')',
+                            'background-image':
+                                $exeDevices.iDevice.gamification.helpers.toCssUrl(
+                                    mOptions.imgCard
+                                ),
                             'background-size': 'cover',
                         });
                 });

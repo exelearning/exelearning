@@ -1366,6 +1366,8 @@ const mockGamificationHelpers = {
   // empty array, and a full selection is returned untouched. The percentage /
   // random subsetting is not reproduced; tests that need it should stub this.
   getQuestions: vi.fn((questions) => (Array.isArray(questions) ? questions : [])),
+  // Mirrors toCssUrl in public/app/common/common.js.
+  toCssUrl: vi.fn((url) => `url("${String(url || '').replace(/[\n\r\f]/g, '').replace(/["\\]/g, '\\$&')}")`),
 };
 
 /**

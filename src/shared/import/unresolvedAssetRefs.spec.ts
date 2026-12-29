@@ -45,6 +45,22 @@ describe('collectUnresolvedAssetRefs', () => {
         ]);
     });
 
+    it('keeps the apostrophes of a name that is between double quotes', () => {
+        const path = "content/resources/Live Well it's l'x.png";
+
+        expect(collectUnresolvedAssetRefs(`<img src="{{context_path}}/${path}" alt="it's">`)).toEqual([path]);
+        expect(collectUnresolvedAssetRefs(JSON.stringify({ url: `{{context_path}}/${path}` }))).toEqual([path]);
+        expect(collectUnresolvedAssetRefs(JSON.stringify({ html: `<img src="{{context_path}}/${path}">` }))).toEqual([
+            path,
+        ]);
+    });
+
+    it('ends the path at the apostrophe that opened it', () => {
+        const html = "<img src='{{context_path}}/my rabbit.svg' alt='x'><img src='{{context_path}}/leon.svg'>";
+
+        expect(collectUnresolvedAssetRefs(html)).toEqual(['my rabbit.svg', 'leon.svg']);
+    });
+
     it('still ends the path at whitespace when the reference is loose in text', () => {
         expect(collectUnresolvedAssetRefs('missing {{context_path}}/rabbit.svg in this activity')).toEqual([
             'rabbit.svg',

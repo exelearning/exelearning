@@ -120,13 +120,17 @@ test.describe('Admin project cleanup settings', () => {
         page.on('request', req => {
             if (req.url().includes('/api/admin/settings') && req.method() === 'PUT') puts++;
         });
-        const dialogShown = page.waitForEvent('dialog');
+        // Dismiss it as soon as it opens: an open dialog freezes the page, and the
+        // click that opened it may still be waiting for the page to finish.
+        const dialogDismissed = page.waitForEvent('dialog').then(async dialog => {
+            await dialog.dismiss();
+            return dialog;
+        });
         await section.locator('#cleanupEnabledToggle').check();
         await section.locator('#cleanupSaveBtn').click();
-        const dialog = await dialogShown;
+        const dialog = await dialogDismissed;
         expect(dialog.type()).toBe('confirm');
         expect(dialog.message()).toMatch(/deletes \d+ projects right now/);
-        await dialog.dismiss();
 
         await expect(section.locator('#cleanupSaveBtn')).toBeEnabled();
         expect(puts).toBe(0);

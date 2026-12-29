@@ -571,7 +571,6 @@ var $eXePuzzle = {
                 <div id="pzlTile${instance}-${z}" class="${classPiece}" data-index="${z}" data-x="${j}" data-y="${i}" data-x1="${j}" data-y1="${i}" style="
                   left: ${x}px; 
                   top: ${y}px; 
-                  background-image: url('${q.url}');
                   background-size: ${width}px ${height}px;
                   width: ${q.tileSizeX}px; 
                   height: ${q.tileSizeY}px;
@@ -582,6 +581,7 @@ var $eXePuzzle = {
                 z++;
             }
         }
+        $eXePuzzle.showPiecesImage(instance, q.url);
 
         $eXePuzzle.shuffle(instance, cols);
 
@@ -703,6 +703,22 @@ var $eXePuzzle = {
         // screen.
     },
 
+    /**
+     * Draws the puzzle's image on its pieces. It is set here, and not in the markup of each piece,
+     * because the quotes the address needs would close its style attribute.
+     *
+     * @param {number} instance - The puzzle's position on the page
+     * @param {string} url - The address of the image
+     */
+    showPiecesImage: function (instance, url) {
+        $('#pzlImagePuzzle-' + instance)
+            .find('.PZLP-Tile, .PZLP-TileChange')
+            .css(
+                'background-image',
+                $exeDevices.iDevice.gamification.helpers.toCssUrl(url)
+            );
+    },
+
     resizePuzzlePieces: function (instance) {
         const mOptions = $eXePuzzle.options[instance],
             q = mOptions.puzzlesGame[mOptions.active];
@@ -760,7 +776,8 @@ var $eXePuzzle = {
                 $piece.css({
                     left: x + 'px',
                     top: y + 'px',
-                    'background-image': `url("${q.url}")`,
+                    'background-image':
+                        $exeDevices.iDevice.gamification.helpers.toCssUrl(q.url),
                     'background-position':
                         backgroundPositionX + ' ' + backgroundPositionY,
                     'background-size': `${width}px ${height}px`,
@@ -838,7 +855,6 @@ var $eXePuzzle = {
                 <div id="pzlTile${instance}-${z}" class="${pieceClass}" data-index="${z}" data-x="${j}" data-y="${i}" data-x1="${j}" data-y1="${i}" style="
                   left: ${x}px; 
                   top: ${y}px; 
-                  background-image: url('${url}');
                   background-size: ${width}px ${height}px;
                   width: ${tileSizeX}px; 
                   height: ${tileSizeY}px;
@@ -851,6 +867,7 @@ var $eXePuzzle = {
                 z++;
             }
         }
+        $eXePuzzle.showPiecesImage(instance, url);
 
         const ns = $eXePuzzle.generateRandomArray(z);
         let counter = 0;

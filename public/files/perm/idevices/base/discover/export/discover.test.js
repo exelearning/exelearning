@@ -11,6 +11,7 @@
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
+import { recordBackgroundImages } from '../../../../../../app/test-helpers/background-images.test-util.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -997,6 +998,31 @@ describe('discover iDevice export', () => {
       expect($eXeDescubre.gameOver).not.toHaveBeenCalled();
       expect($eXeDescubre.options[instance].counter).toBe(240);
     });
+  });
+});
+
+describe('discover card image', () => {
+  const image = "../content/resources/Live Well (1) it's.jpg";
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  it('is shown on every card, whatever characters its file name has', () => {
+    $exeDevices.iDevice.gamification.helpers.shuffleAds = vi.fn((items) => items);
+    const $eXeDescubre = loadExportIdevice(readFileSync(join(__dirname, 'discover.js'), 'utf-8'));
+    vi.spyOn($eXeDescubre, 'createCard').mockReturnValue(
+      '<div class="DescubreQP-CardContainer"><div class="DescubreQP-CardFront"></div></div>'
+    );
+    vi.spyOn($eXeDescubre, 'refreshGame').mockImplementation(() => {});
+    $eXeDescubre.options = [{ imgCard: image }];
+    document.body.innerHTML = '<div id="descubreMultimedia-0"></div>';
+    const images = recordBackgroundImages();
+
+    $eXeDescubre.addCards(0, [{ number: 0 }, { number: 1 }]);
+
+    expect(images('.DescubreQP-CardFront')).toEqual([`url("${image}")`, `url("${image}")`]);
   });
 });
 

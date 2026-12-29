@@ -837,6 +837,28 @@ describe('complete iDevice export', () => {
 
       expect($eXeCompleta.startGame).not.toHaveBeenCalled();
     });
+
+    it('shows the background image whatever characters its file name has', () => {
+      const urlBack = "../content/resources/Live Well (1) it's.jpg";
+      setupStart({
+        time: 0,
+        gameOver: false,
+        author: '',
+        text: 'uno @@dos@@ tres',
+        itinerary: { showCodeAccess: false, showClue: false },
+        hasBack: true,
+        urlBack,
+        authorBackImage: '',
+      });
+      $exeDevices.iDevice.gamification.scorm.registerActivity = vi.fn();
+      vi.spyOn($eXeCompleta, 'startGame').mockImplementation(() => {});
+
+      $eXeCompleta.addEvents(instance);
+
+      const style = document.head.lastElementChild;
+      expect(style.textContent).toContain(`background-image: url("${urlBack}");`);
+      style.remove();
+    });
   });
 
   describe('completion signal on the automatic report', () => {

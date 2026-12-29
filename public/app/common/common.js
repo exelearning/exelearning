@@ -3557,6 +3557,15 @@ var $exeDevices = {
                     return arr;
                 },
 
+                // A CSS url() for an image the author named. Without quotes, a space, a
+                // bracket or an apostrophe in the name makes the browser drop the declaration.
+                toCssUrl: function (url) {
+                    const escaped = String(url || '')
+                        .replace(/[\n\r\f]/g, '')
+                        .replace(/["\\]/g, '\\$&');
+                    return `url("${escaped}")`;
+                },
+
                 decrypt: function (str) {
                     str = str || "";
                     str = (str === "undefined" || str === "null") ? "" : str;

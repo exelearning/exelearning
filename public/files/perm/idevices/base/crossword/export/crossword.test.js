@@ -9,6 +9,7 @@
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
+import { recordBackgroundImages } from '../../../../../../app/test-helpers/background-images.test-util.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -830,6 +831,43 @@ describe('crossword iDevice export', () => {
       expect($eXeCrucigrama.verifyCrossword).not.toHaveBeenCalled();
       expect($eXeCrucigrama.options[instance].counter).toBe(240);
     });
+  });
+});
+
+describe('crossword background image', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  it.each([
+    ["the author's, whatever characters its file name has", "../content/resources/Live Well (1) it's.jpg"],
+    ['its own when the author gives none', ''],
+  ])('is %s', (_name, urlBack) => {
+    const $eXeCrucigrama = loadExportIdevice(readFileSync(join(__dirname, 'crossword.js'), 'utf-8'));
+    for (const method of ['applyBoardLayout', 'generateLayout', 'setupEventDelegation', 'createDefinitionsList']) {
+      vi.spyOn($eXeCrucigrama, method).mockImplementation(() => {});
+    }
+    $eXeCrucigrama.idevicePath = 'idevices/crossword/';
+    $eXeCrucigrama.options = [
+      {
+        boardSize: 0,
+        wordsGame: [],
+        occupiedRows: new Set(),
+        occupiedColumns: new Set(),
+        hasBack: true,
+        urlBack,
+        msgs: { msgShowBack: 'Show background' },
+      },
+    ];
+    document.body.innerHTML = '<div id="ccgmCrossword-0"></div>';
+    const images = recordBackgroundImages();
+
+    $eXeCrucigrama.generateCrossword(0);
+
+    expect(images('#ccgmCrossword-0')).toEqual([
+      `url("${urlBack || 'idevices/crossword/ccgmbackground.jpg'}")`,
+    ]);
   });
 });
 

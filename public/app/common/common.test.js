@@ -2250,6 +2250,19 @@ describe('common.js $exeDevices', () => {
       expect(helpers.decrypt(encrypted)).toBe(special);
     });
 
+    it.each([
+      ['a space', 'content/resources/Live Well.jpg', 'url("content/resources/Live Well.jpg")'],
+      ['brackets', 'photo (1).jpg', 'url("photo (1).jpg")'],
+      ['an apostrophe', "it's.jpg", 'url("it\'s.jpg")'],
+      ['a double quote', 'a"b.jpg', 'url("a\\"b.jpg")'],
+      ['a backslash', 'a\\b.jpg', 'url("a\\\\b.jpg")'],
+      ['a line break', 'a\r\nb.jpg', 'url("ab.jpg")'],
+      ['an address already encoded', 'https://example.com/a%20b.jpg', 'url("https://example.com/a%20b.jpg")'],
+      ['no address', undefined, 'url("")'],
+    ])('toCssUrl quotes and escapes %s', (_name, url, expected) => {
+      expect(getHelpers().toCssUrl(url)).toBe(expected);
+    });
+
     it('isJsonString returns parsed object for object starting with brace', () => {
       const helpers = getHelpers();
       const result = helpers.isJsonString('{"a":1,"b":"text"}');

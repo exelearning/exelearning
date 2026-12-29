@@ -1,7 +1,9 @@
 import { test, expect } from '../../fixtures/auth.fixture';
 import { openPage, storedIdevice } from '../../helpers/idevice-clock-helpers';
 import {
+    downloadProject,
     waitForAppReady,
+    openElpFile,
     reloadPage,
     gotoWorkarea,
     expandIdeviceCategory,
@@ -898,6 +900,59 @@ test.describe('Interactive Video iDevice', () => {
             }),
             "the first page's video is still being tracked",
         ).toEqual({ reads: readsWhenLeft, timer: null });
+    });
+
+    // The slides are stored as JSON. Resolving an image inside the text of one used to take the
+    // backslash of a quote with it: the JSON could not be read and the video opened without slides.
+    test('keeps the slides that have images when the project is reopened', async ({
+        authenticatedPage: page,
+        createProject,
+    }, testInfo) => {
+        test.setTimeout(120000);
+        await fakeYouTubeApi(page);
+        await gotoWorkarea(page, await createProject(page, 'Slides with images'));
+        await waitForAppReady(page);
+        await page.evaluate(
+            async names => {
+                const bridge = (window as any).eXeLearning.app.project._yjsBridge;
+                const slides = [];
+                for (const [index, name] of names.entries()) {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = canvas.height = 40 + index;
+                    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'));
+                    const url = await bridge.assetManager.insertImage(new File([blob!], name, { type: 'image/png' }));
+                    const text = `<p><img src="${url}" alt="${name}"></p>`;
+                    slides.push({ type: 'text', text, startTime: 5 * (index + 1), current: false });
+                }
+                const data = JSON.stringify({ slides, i18n: {} });
+                const parent = bridge.structureBinding.createPage('Clip');
+                const block = bridge.structureBinding.createBlock(parent.id);
+                bridge.structureBinding.createComponent(parent.id, block, 'interactive-video', {
+                    htmlContent: `<div class="exe-interactive-video">
+                        <p id="exe-interactive-video-file" class="js-hidden"><a href="https://www.youtube.com/watch?v=v_rGjOBtvhI">video</a></p>
+                        <script id="exe-interactive-video-contents" type="application/json">${data}</script>
+                    </div>`,
+                });
+            },
+            ['photo.png', "it's.png"],
+        );
+        const projectFile = testInfo.outputPath('slides.elpx');
+        await (await downloadProject(page)).saveAs(projectFile);
+
+        await gotoWorkarea(page, await createProject(page, 'Slides reopened'));
+        await waitForAppReady(page);
+        await openElpFile(page, projectFile, 2);
+        await openPage(page, 'Clip', '#start-link');
+        await page.locator('#start-link').click();
+
+        for (const [index, name] of ['photo.png', "it's.png"].entries()) {
+            await page.evaluate(second => (window as any).$interactivevideo.track(second), 5 * (index + 1));
+            const image = page.locator(`#activity-slide img[alt="${name}"]`);
+            await expect(image, `the slide with ${name} is lost`).toBeVisible();
+            await expect
+                .poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth))
+                .toBe(40 + index);
+        }
     });
 
     test.describe('Configuration API', () => {
