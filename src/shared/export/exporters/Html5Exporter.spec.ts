@@ -2438,6 +2438,72 @@ describe('Html5Exporter', () => {
             expect(files.has('content/resources/Captura desde 2026-09-29 10-13-04.png')).toBe(true);
         });
 
+        it('should include an asset only referenced from HTML inside the iDevice properties', async () => {
+            // An imported form keeps the feedback image only in its questions:
+            // stringified, the attribute ends in \" right after the asset URL.
+            const feedbackAssetId = 'a1b2c3d4-0000-4000-8000-000000000002';
+            document = new MockDocument({}, [
+                {
+                    id: 'page-1',
+                    title: 'Introduction',
+                    parentId: null,
+                    order: 0,
+                    blocks: [
+                        {
+                            id: 'block-1',
+                            name: 'Content',
+                            order: 0,
+                            iconName: 'asset://custom-asset-id.jpg',
+                            icon: { source: 'asset', value: 'asset://custom-asset-id.jpg' },
+                            components: [
+                                {
+                                    id: 'comp-1',
+                                    type: 'form',
+                                    order: 0,
+                                    content: '',
+                                    properties: {
+                                        questionsData: [
+                                            { feedbackRight: `<p><img src="asset://${feedbackAssetId}.png" /></p>` },
+                                        ],
+                                    },
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ]);
+
+            const assetsWithFiles = new (class extends MockAssetProvider {
+                async getAllAssets() {
+                    return [
+                        {
+                            id: 'custom-asset-id',
+                            filename: 'black-dog.jpg',
+                            originalPath: 'custom-asset-id/black-dog.jpg',
+                            folderPath: '',
+                            mime: 'image/jpeg',
+                            mimeType: 'image/jpeg',
+                            data: Buffer.from('JPG data'),
+                        },
+                        {
+                            id: feedbackAssetId,
+                            filename: 'feedback.png',
+                            originalPath: `${feedbackAssetId}/feedback.png`,
+                            folderPath: '',
+                            mime: 'image/png',
+                            mimeType: 'image/png',
+                            data: Buffer.from('PNG data'),
+                        },
+                    ];
+                }
+            })();
+
+            exporter = new Html5Exporter(document, resources, assetsWithFiles, zip);
+            const files = await exporter.generateForPreview();
+
+            expect(files.has('content/resources/feedback.png')).toBe(true);
+        });
+
         it('should handle asset fetch failure gracefully', async () => {
             // Create asset provider that throws
             const failingAssets = new (class extends MockAssetProvider {

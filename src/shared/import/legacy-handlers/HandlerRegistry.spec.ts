@@ -12,6 +12,7 @@ import { DefaultHandler } from './DefaultHandler';
 import { FreeTextHandler } from './FreeTextHandler';
 import { MultichoiceHandler } from './MultichoiceHandler';
 import { TrueFalseHandler } from './TrueFalseHandler';
+import { FillHandler } from './FillHandler';
 import { GalleryHandler } from './GalleryHandler';
 import { CaseStudyHandler } from './CaseStudyHandler';
 import { GameHandler } from './GameHandler';
@@ -71,6 +72,11 @@ describe('HandlerRegistry', () => {
             expect(LEGACY_TYPE_MAP.FreeTextfpdIdevice).toBe('text');
             expect(LEGACY_TYPE_MAP.ReflectionfpdIdevice).toBe('text');
             expect(LEGACY_TYPE_MAP.VerdaderoFalsoFPDIdevice).toBe('trueorfalse');
+            expect(LEGACY_TYPE_MAP.VerdaderofalsofpdIdevice).toBe('trueorfalse');
+            expect(LEGACY_TYPE_MAP.EleccionmultiplefpdIdevice).toBe('form');
+            expect(LEGACY_TYPE_MAP.SeleccionmultiplefpdIdevice).toBe('form');
+            expect(LEGACY_TYPE_MAP.ClozefpdIdevice).toBe('form');
+            expect(LEGACY_TYPE_MAP.ClozelangfpdIdevice).toBe('form');
         });
 
         it('should map file attachment iDevices to file-attachment (not text)', () => {
@@ -166,6 +172,16 @@ describe('HandlerRegistry', () => {
         it('should handle Spanish variant classes', () => {
             const handler = LegacyHandlerRegistry.getHandler('exe.engine.verdaderofalso.VerdaderoFalsoFPDIdevice');
             expect(handler).toBeInstanceOf(TrueFalseHandler);
+        });
+
+        it.each([
+            ['exe.engine.eleccionmultiplefpdidevice.EleccionmultiplefpdIdevice', MultichoiceHandler],
+            ['exe.engine.seleccionmultiplefpdidevice.SeleccionmultiplefpdIdevice', MultichoiceHandler],
+            ['exe.engine.verdaderofalsofpdidevice.VerdaderofalsofpdIdevice', TrueFalseHandler],
+            ['exe.engine.clozefpdidevice.ClozefpdIdevice', FillHandler],
+            ['exe.engine.clozelangfpdidevice.ClozelangfpdIdevice', FillHandler],
+        ])('should route the FPD assessment class %s to its question handler (issue #2930)', (className, expected) => {
+            expect(LegacyHandlerRegistry.getHandler(className)).toBeInstanceOf(expected);
         });
 
         it('should return FreeTextHandler for ReflectionIdevice', () => {

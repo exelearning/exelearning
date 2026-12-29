@@ -1,12 +1,15 @@
 /**
  * MultichoiceHandler
  *
- * Handles legacy MultichoiceIdevice and MultiSelectIdevice.
+ * Handles legacy MultichoiceIdevice and MultiSelectIdevice, and their FPD
+ * variants, which store the same question fields (issue #2930).
  * Converts to modern 'form' iDevice with questionsData.
  *
  * Legacy XML structure:
  * - exe.engine.multichoiceidevice.MultichoiceIdevice (single choice)
+ * - exe.engine.eleccionmultiplefpdidevice.EleccionmultiplefpdIdevice (single choice)
  * - exe.engine.multiselectidevice.MultiSelectIdevice (multiple choice)
+ * - exe.engine.seleccionmultiplefpdidevice.SeleccionmultiplefpdIdevice (multiple choice)
  *
  * Uses QuizQuestionField with QuizOptionField for options.
  */
@@ -14,10 +17,22 @@
 import { BaseLegacyHandler } from './BaseLegacyHandler';
 import type { IdeviceHandlerContext, FeedbackResult } from './IdeviceHandler';
 
-/**
- * Question answer format: [isCorrect, text, feedback?]
- */
-type QuestionAnswer = [boolean, string] | [boolean, string, string];
+// The first two entries are the native form answer. Keep the optional
+// feedback in its historical third slot and images with the same option.
+type QuestionAnswer = [boolean, string, string?, OptionImage[]?];
+interface OptionImage {
+    src: string;
+    alt: string;
+    width?: string;
+    height?: string;
+}
+
+/** One `<img>` tag. Quoted values are consumed whole, so a ">" inside one does not end the tag. */
+const IMG_TAG = /<img\b((?:"[^"]*"|'[^']*'|[^"'>])*)>/gi;
+/** One attribute of a tag, with a double-quoted, single-quoted or bare value. */
+const TAG_ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+/** eXe 2.9 kept other characters as typed and escaped only these. */
+const NAMED_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
 
 /**
  * Question data structure for form iDevice
@@ -27,7 +42,9 @@ interface QuestionData {
     selectionType: string;
     baseText: string;
     answers: QuestionAnswer[];
-    hint?: string;
+    suggestion?: string;
+    feedbackRight?: string;
+    feedbackWrong?: string;
 }
 
 export class MultichoiceHandler extends BaseLegacyHandler {
@@ -39,12 +56,17 @@ export class MultichoiceHandler extends BaseLegacyHandler {
      * Also stores whether this is a MultiSelect iDevice for later use
      */
     canHandle(className: string, _ideviceType?: string): boolean {
-        const canHandleThis = className.includes('MultichoiceIdevice') || className.includes('MultiSelectIdevice');
+        const isMultiSelect =
+            className.includes('MultiSelectIdevice') || className.includes('SeleccionmultiplefpdIdevice');
+        const canHandleThis =
+            isMultiSelect ||
+            className.includes('MultichoiceIdevice') ||
+            className.includes('EleccionmultiplefpdIdevice');
         if (canHandleThis) {
             // Store whether this is a multi-select iDevice
             // MultiSelectIdevice allows multiple answers (checkboxes)
             // MultichoiceIdevice allows only one answer (radio buttons)
-            this._isMultiSelect = className.includes('MultiSelectIdevice');
+            this._isMultiSelect = isMultiSelect;
         }
         return canHandleThis;
     }
@@ -127,13 +149,17 @@ export class MultichoiceHandler extends BaseLegacyHandler {
      * Extract questions from legacy MultichoiceIdevice format
      *
      * Structure:
-     * - questions -> list of QuizQuestionField
-     * - QuizQuestionField.questionTextArea -> question text
+     * - questions -> list of QuizQuestionField (single choice) or SelectQuestionField (multiple choice)
+     * - questionTextArea -> question text
      * - QuizQuestionField.hintTextArea -> hint for the question
-     * - QuizQuestionField.options -> list of QuizOptionField
-     * - QuizOptionField.answerTextArea -> option text
-     * - QuizOptionField.isCorrect -> boolean
+     * - SelectQuestionField.feedbackTextArea -> feedback for the whole question
+     * - options -> list of QuizOptionField / SelectOptionField
+     * - answerTextArea -> option text
+     * - isCorrect -> boolean
      * - QuizOptionField.feedbackTextArea -> feedback for this option
+     *
+     * Single choice feedback belongs to the selected option. Multi-select
+     * feedback belongs to the question, independently of the learner's answer.
      *
      * @param dict - Dictionary element of the MultichoiceIdevice
      * @returns Array of question objects in form iDevice format
@@ -159,6 +185,10 @@ export class MultichoiceHandler extends BaseLegacyHandler {
             const hintTextArea = this.findDictInstance(qDict, 'hintTextArea');
             const hint = hintTextArea ? this.extractTextAreaFieldContent(hintTextArea) : '';
 
+            // Feedback for the whole question (multiple choice)
+            const questionFeedbackArea = this.findDictInstance(qDict, 'feedbackTextArea');
+            const questionFeedback = questionFeedbackArea ? this.extractTextAreaFieldContent(questionFeedbackArea) : '';
+
             // Extract options from options list
             const optionsList = this.findDictList(qDict, 'options');
             const answers: QuestionAnswer[] = [];
@@ -177,7 +207,9 @@ export class MultichoiceHandler extends BaseLegacyHandler {
                     // truncated to "A".
                     const answerTextArea = this.findDictInstance(optDict, 'answerTextArea');
                     const optionRaw = answerTextArea ? this.extractTextAreaFieldRawContent(answerTextArea) : '';
-                    const optionText = this.stripHtmlTags(optionRaw);
+                    // Images go first, read as whole tags: stripHtmlTags would end one
+                    // at a ">" inside its alt and leave the rest of the tag as text.
+                    const optionText = this.stripHtmlTags(optionRaw.replace(IMG_TAG, ''));
 
                     // Get isCorrect flag
                     const isCorrect = this.findDictBoolValue(optDict, 'isCorrect');
@@ -186,12 +218,11 @@ export class MultichoiceHandler extends BaseLegacyHandler {
                     const feedbackTextArea = this.findDictInstance(optDict, 'feedbackTextArea');
                     const optionFeedback = feedbackTextArea ? this.extractTextAreaFieldContent(feedbackTextArea) : '';
 
-                    // Include feedback if present (as third element)
-                    if (optionFeedback?.trim()) {
-                        answers.push([isCorrect, optionText, optionFeedback]);
-                    } else {
-                        answers.push([isCorrect, optionText]);
-                    }
+                    const answer: QuestionAnswer = [isCorrect, optionText];
+                    const images = this.optionImages(optionRaw);
+                    if (optionFeedback.trim() || images.length) answer.push(optionFeedback);
+                    if (images.length) answer.push(images);
+                    answers.push(answer);
                 }
             }
 
@@ -209,7 +240,12 @@ export class MultichoiceHandler extends BaseLegacyHandler {
 
                 // Add hint if present
                 if (hint?.trim()) {
-                    questionData.hint = hint;
+                    questionData.suggestion = hint;
+                }
+
+                if (questionFeedback.trim()) {
+                    questionData.feedbackRight = questionFeedback;
+                    questionData.feedbackWrong = questionFeedback;
                 }
 
                 questionsData.push(questionData);
@@ -217,5 +253,43 @@ export class MultichoiceHandler extends BaseLegacyHandler {
         }
 
         return questionsData;
+    }
+
+    /**
+     * Keep image data without treating plain option text as executable markup.
+     *
+     * Read with regular expressions, like the rest of the legacy handlers, so the
+     * importers bundle carries no HTML parser. A tag they misread can at worst
+     * lose an image: the form renders only these values, escaped, never the
+     * option's HTML.
+     */
+    private optionImages(html: string): OptionImage[] {
+        const images: OptionImage[] = [];
+        for (const [, tag] of html.replace(/<!--[\s\S]*?-->/g, '').matchAll(IMG_TAG)) {
+            const attrs = new Map<string, string>();
+            for (const [, name, double, single, bare] of tag.matchAll(TAG_ATTRIBUTE)) {
+                const key = name.toLowerCase();
+                // As in HTML, the first of two equal attributes wins.
+                if (!attrs.has(key)) attrs.set(key, this.decodeAttribute(double ?? single ?? bare ?? ''));
+            }
+            const src = attrs.get('src');
+            if (!src) continue;
+            const image: OptionImage = { src, alt: attrs.get('alt') ?? '' };
+            const width = attrs.get('width') ?? '';
+            const height = attrs.get('height') ?? '';
+            if (/^\d+$/.test(width)) image.width = width;
+            if (/^\d+$/.test(height)) image.height = height;
+            images.push(image);
+        }
+        return images;
+    }
+
+    /** Decode the character references of an attribute value in one pass. */
+    private decodeAttribute(value: string): string {
+        return value.replace(/&(?:#(\d+)|#x([\da-f]+)|([a-z]+));/gi, (entity, decimal, hex, name) => {
+            if (name) return NAMED_ENTITIES[name] ?? entity;
+            const code = decimal ? Number(decimal) : Number.parseInt(hex, 16);
+            return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+        });
     }
 }

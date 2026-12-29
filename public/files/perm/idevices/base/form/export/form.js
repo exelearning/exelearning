@@ -224,6 +224,7 @@ var $form = {
         const questionsHtml = $form.getHtmlFormView(ldata.questionsData, ldata);
         $('#form-questions-' + ldata.id).empty();
         $('#form-questions-' + ldata.id).append(questionsHtml);
+        $form.bindInstantMarking(ldata);
         // The instructions are inside the main container, so the notice goes
         // before what follows them: below the instructions, above the form.
         $exeDevices.iDevice.gamification.report.showPassScoreNotice(
@@ -441,12 +442,13 @@ var $form = {
             // Extract from baseText (all question types have this)
             extractFromHTML(question.baseText);
             // Extract from answers (for selection type questions)
-            // answers is array of [isCorrect:boolean, text:string]
+            // Legacy choices may also have feedback and images per option.
             if (question.answers && Array.isArray(question.answers)) {
                 question.answers.forEach((answer) => {
                     if (Array.isArray(answer) && answer.length > 1) {
-                        // answer[1] is the text
                         extractFromHTML(answer[1]);
+                        extractFromHTML(answer[2]);
+                        extractFromHTML(this.optionImages(answer[3]));
                     }
                 });
             }
@@ -454,6 +456,7 @@ var $form = {
             // Extract from feedbackRight and feedbackWrong (all question types can have these)
             extractFromHTML(question.feedbackRight);
             extractFromHTML(question.feedbackWrong);
+            extractFromHTML(question.suggestion);
             // Note: Other fields like wrongAnswersValue (dropdown), answer (true-false),
             // capitalization/strict (fill) don't contain HTML, so we don't need to process them
         }
@@ -461,7 +464,7 @@ var $form = {
         let hiddenLinks = '';
         const urlsArray = Array.from(mediaUrls).map((json) => JSON.parse(json));
         urlsArray.forEach((media, index) => {
-            hiddenLinks += `<a href="${media.url}" class="js-hidden form-media-${media.type}">${index}</a>`;
+            hiddenLinks += `<a href="${this.escapeHtmlAttr(media.url)}" class="js-hidden form-media-${media.type}">${index}</a>`;
         });
         // Combine full elements and hidden links
         const mediaHtml = `<div class="questionsMedia" style="display:none">${[...fullElements].join('')}${hiddenLinks}</div>`;
@@ -828,7 +831,7 @@ var $form = {
         toggle($checkButton, true);
         toggle($resetButton, false);
         toggle($showAnswers, false);
-        $formPreview.find('input.fillInput').css('border-color', '').val('');
+        $formPreview.find('input.fillInput').css('border-color', '').removeAttr('aria-invalid').val('');
         $formPreview
             .find(
                 '[id^=TrueFalseQuestion] input, [id^=SelectionQuestion] input'
@@ -1402,6 +1405,7 @@ var $form = {
             htmlSelection += `<input type="${optionType}" name="${id}_SelectionQuestion" id="${id}_option_${index + 1}" value="${this.escapeHtmlAttr(option[1])}">`;
             htmlSelection += `<label for="${id}_option_${index + 1}">`;
             htmlSelection += this.escapeHtmlButKeepRenderedMath(option[1]);
+            htmlSelection += this.optionImages(option[3]);
             htmlSelection += `</label>`;
             htmlSelection += `</div>`;
             if (option[0]) {
@@ -1443,6 +1447,19 @@ var $form = {
         htmlTrueFalse += `<span id="TrueFalseAnswer_${id}" class="trueFalseAnswer" style="display:none;">${answer}</span>`;
         htmlTrueFalse += `</div>`;
         return htmlTrueFalse;
+    },
+
+    // Render only the image attributes kept by the importer. Option text
+    // remains plain text, including literal angle brackets.
+    optionImages(images) {
+        if (!Array.isArray(images)) return '';
+        return images.map(image => {
+            if (!image?.src) return '';
+            const { src, alt, width, height } = image;
+            const w = /^\d+$/.test(width) ? ` width="${width}"` : '';
+            const h = /^\d+$/.test(height) ? ` height="${height}"` : '';
+            return `<img src="${this.escapeHtmlAttr(src)}" alt="${this.escapeHtmlAttr(alt)}"${w}${h}>`;
+        }).join('');
     },
 
     shuffle(a) {
@@ -1488,6 +1505,10 @@ var $form = {
      * @param {Object} data The activity options.
      */
     showScore: function (passRate, data) {
+        if (data.questionsData?.length === 1 && data.questionsData[0].legacyCloze?.showScore === false) {
+            this.hideScore(data.id);
+            return;
+        }
         const $resultTest = $('#form-result-test-' + data.id);
         const $scoreTest = $('#form-score-' + data.id);
         const $resultsContainer = $('#resultsContainer-' + data.id);
@@ -1606,7 +1627,10 @@ var $form = {
         if (!$btn.length) return;
         const $formPreview = $(`#form-questions-${data.id}`);
         const showFillInput = ($input) => {
-            $input.css('border-color', '').val($input.next().text());
+            const index = $input.closest('.FormView_fill').attr('data-question-index');
+            const answer = $input.next().text();
+            const solution = data.questionsData?.[index]?.legacyCloze ? this.legacyClozeSolution(answer) : answer;
+            $input.css('border-color', '').removeAttr('aria-invalid').val(solution);
         };
         const showTrueFalse = ($container) => {
             const answer = parseInt($container.data('answer'), 10);
@@ -1736,34 +1760,40 @@ var $form = {
             .find('[id^=SelectionQuestion_]')
             .data('id');
         const answersValues = [];
-        let somethingChecked = false;
+        let selectedFeedback = '';
         $question
             .find(`input[name="${questionId}_SelectionQuestion"]`)
-            .each((_, answer) => {
+            .each((index, answer) => {
                 const $answer = $(answer);
-                if ($answer.is(':checked')) {
-                    answersValues.push(true);
-                    somethingChecked = true;
-                } else {
-                    answersValues.push(false);
+                const checked = $answer.is(':checked');
+                answersValues.push(checked);
+                if (checked && questionData?.selectionType === 'single') {
+                    const feedback = questionData.answers?.[index]?.[2];
+                    if (typeof feedback === 'string') selectedFeedback = feedback;
                 }
             });
-        const answerElement = $(`#SelectionAnswer_${questionId}`, $question)
-            .text()
-            .split(',');
+        const rightAnswers = $(`#SelectionAnswer_${questionId}`, $question).text();
+        const answerElement = rightAnswers.split(',');
         const results = answersValues.map((value, index) =>
             answerElement.includes(index.toString()) ? value : !value
         );
-        const isCorrect = results.every((result) => result);
+        // A question with no options, or a single-choice one saved with no
+        // right option, as an old package may hold, cannot be answered right:
+        // a blank answer must not score. A multiple-choice question with
+        // options may ask for no box ticked.
+        const unanswerable =
+            answersValues.length === 0 ||
+            (rightAnswers.trim() === '' &&
+                $question.find(`input[name="${questionId}_SelectionQuestion"][type="radio"]`).length > 0);
+        const isCorrect = !unanswerable && results.every((result) => result);
         if (isCorrect) {
             data.rightQuestions++;
         } else {
             data.wrongQuestions++;
         }
 
-        // Show feedback
         if (questionData) {
-            $form.showFeedback($question, isCorrect, questionData, data);
+            $form.showFeedback($question, isCorrect, questionData, data, selectedFeedback);
         }
     },
     /**
@@ -1802,96 +1832,128 @@ var $form = {
             $form.showFeedback($question, isCorrect, questionData, data);
         }
     },
-    checkQuestionFill: function ($question, data, questionData) {
-        data.totalQuestions++;
-        const checkCapitalization =
-            $question.find('[id^="fillCapitalization"]').text() === 'true';
-        const strictQualification =
-            $question.find('[id^="fillStrictQualification"]').text() === 'true';
-        let correctWords = 0;
-        function levenshtein(a, b) {
-            const m = a.length;
-            const n = b.length;
-            const dp = Array.from({ length: m + 1 }, () => new Array(n + 1));
-            for (let i = 0; i <= m; i++) {
-                dp[i][0] = i;
-            }
-
-            for (let j = 0; j <= n; j++) {
-                dp[0][j] = j;
-            }
-
-            for (let i = 1; i <= m; i++) {
-                for (let j = 1; j <= n; j++) {
-                    const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-                    dp[i][j] = Math.min(
-                        dp[i - 1][j] + 1,
-                        dp[i][j - 1] + 1,
-                        dp[i - 1][j - 1] + cost
-                    );
-                }
-            }
-            return dp[m][n];
+    fillAlternatives(text, question) {
+        // eXe 2.9 only treated wrapped lists such as |red|rouge| as
+        // alternatives. Native forms also accept red|rouge.
+        const answer = text.trim();
+        if (question?.legacyCloze && !(answer.startsWith('|') && answer.endsWith('|'))) {
+            return answer ? [answer] : [];
         }
+        return answer.split('|').map(word => word.trim()).filter(Boolean);
+    },
 
-        $question.find('.fillInput').each((_, input) => {
-            const $input = $(input);
-            const questionId = $input.data('id');
-            const answerValues = $(`#fillAnswer_${questionId}`, $question)
-                .text()
-                .split('|');
-            const userValueRaw = $input.val().trim();
-            let isCorrect = false;
-            for (let answerRaw of answerValues) {
-                let answer = answerRaw;
-                let userValue = userValueRaw;
-                if (!checkCapitalization) {
-                    answer = answer.toLowerCase();
-                    userValue = userValue.toLowerCase();
+    // What eXe 2.9 showed as the solution of a gap: every alternative of a
+    // wrapped list such as |Sun|sun|, joined by em dashes ("Sun — sun"), or
+    // the stored text when the list has a single or an empty alternative.
+    legacyClozeSolution(text) {
+        const answer = text.trim();
+        if (answer.length < 2 || !answer.startsWith('|') || !answer.endsWith('|')) return answer;
+        const alternatives = answer.slice(1, -1).split('|');
+        return alternatives.length > 1 && !alternatives.includes('') ? alternatives.join(' \u2014 ') : answer;
+    },
+
+    // eXe 2.9 compared both alignments, allowing a length-dependent
+    // number of mismatches. Short answers always require an exact match.
+    matchesLegacyCloze(answer, guess) {
+        if (answer.length <= 4) return false;
+        const budget = Math.floor(answer.length / 6) + 1;
+        const difference = Math.abs(answer.length - guess.length);
+        if (guess.length <= budget || difference > 2 * budget + 1) return false;
+        for (const [first, second] of [[answer, guess], [guess, answer]]) {
+            // Beyond this offset the length penalty alone exceeds the budget.
+            for (let offset = 0; offset < first.length && offset <= 2 * budget + 1; offset++) {
+                const remaining = first.length - offset;
+                let misses = Math.floor((Math.abs(remaining - second.length) + difference) / 2);
+                const length = Math.min(remaining, second.length);
+                for (let i = 0; i < length && misses <= budget; i++) {
+                    if (first[offset + i] !== second[i]) misses++;
                 }
-
-                if (strictQualification) {
-                    if (answer === userValue) {
-                        isCorrect = true;
-                        break;
-                    }
-                } else {
-                    if (levenshtein(answer, userValue) <= 1) {
-                        isCorrect = true;
-                        break;
-                    }
-                }
+                if (misses <= budget) return true;
             }
+        }
+        return false;
+    },
 
-            if (isCorrect) {
-                correctWords++;
-            }
+    // Native forms accept a single substitution, insertion or deletion.
+    withinOneEdit(a, b) {
+        if (a.length === b.length) return this.compare2Words(a, b);
+        if (Math.abs(a.length - b.length) !== 1) return false;
+        const [shorter, longer] = a.length < b.length ? [a, b] : [b, a];
+        let i = 0;
+        while (i < shorter.length && shorter[i] === longer[i]) i++;
+        return shorter.slice(i) === longer.slice(i + 1);
+    },
+
+    markFillInput(input, question) {
+        // eXe 2.9 compared what the learner typed, spaces included, so a
+        // strict legacy gap rejects " sun ". Native forms ignore them.
+        const guess = question.legacyCloze ? input.value : input.value.trim();
+        const normalize = word => question.capitalization ? word : word.toLowerCase();
+        const value = normalize(guess);
+        const alternatives = this.fillAlternatives(input.nextElementSibling.textContent, question);
+        const match = guess && alternatives.find(word => {
+            const answer = normalize(word);
+            if (answer === value) return true;
+            if (question.strict) return false;
+            return question.legacyCloze
+                ? this.matchesLegacyCloze(answer, value)
+                : this.withinOneEdit(answer, value);
         });
-        const isAllCorrect =
-            correctWords === $question.find('.fillInput').length;
-        if (isAllCorrect) {
-            data.rightQuestions++;
-        } else {
-            data.wrongQuestions++;
+        if (question.legacyCloze) {
+            if (match) input.value = match;
+            if (guess) input.setAttribute('aria-invalid', String(!match));
+            else input.removeAttribute('aria-invalid');
         }
+        return !!match;
+    },
 
-        if (questionData) {
-            $form.showFeedback($question, isAllCorrect, questionData, data);
-        }
+    bindInstantMarking(data) {
+        const root = document.getElementById('form-questions-' + data.id);
+        if (!root) return;
+        root.querySelectorAll('.FormView_fill').forEach(element => {
+            const question = data.questionsData[element.dataset.questionIndex];
+            if (!question?.legacyCloze?.instantMarking) return;
+            element.querySelectorAll('.fillInput').forEach(input => {
+                input.addEventListener('input', event => {
+                    if (!event.isComposing && !data.gameOver) this.markFillInput(input, question);
+                });
+            });
+        });
+    },
+
+    checkQuestionFill: function ($question, data, questionData) {
+        const inputs = $question.find('.fillInput');
+        let correctWords = 0;
+        inputs.each((_, input) => {
+            if (this.markFillInput(input, questionData)) correctWords++;
+        });
+        const isAllCorrect = inputs.length > 0 && correctWords === inputs.length;
+        // A legacy cloze scores each gap. Native forms score one question.
+        const perGap = questionData.legacyCloze && inputs.length > 0;
+        const total = perGap ? inputs.length : 1;
+        const right = perGap ? correctWords : Number(isAllCorrect);
+        data.totalQuestions += total;
+        data.rightQuestions += right;
+        data.wrongQuestions += total - right;
+        this.showFeedback($question, isAllCorrect, questionData, data);
     },
     compare2Words: function (word1, word2) {
         if (word1.length !== word2.length) return false;
-        const differences = [...word1].filter(
-            (letter, index) => letter !== word2[index]
-        ).length;
-        return differences <= 1;
+        let differences = 0;
+        for (let i = 0; i < word1.length; i++) {
+            if (word1[i] !== word2[i] && ++differences > 1) return false;
+        }
+        return true;
     },
 
-    showFeedback: function ($question, isCorrect, questionData, data) {
+    showFeedback: function ($question, isCorrect, questionData, data, selectedFeedback = '') {
         $question.find('.form-feedback-message').remove();
         let feedbackText = isCorrect
             ? questionData.feedbackRight
             : questionData.feedbackWrong;
+        if (selectedFeedback.trim()) {
+            feedbackText = (feedbackText || '') + selectedFeedback;
+        }
         if (!feedbackText || feedbackText.trim() === '') {
             feedbackText = isCorrect ? data.msgs.msgOk : data.msgs.msgKO;
         }

@@ -6,7 +6,7 @@
  *
  * Legacy XML structure:
  * - exe.engine.truefalseidevice.TrueFalseIdevice
- * - exe.engine.verdaderofalsofpdidevice.VerdaderoFalsoFPDIdevice (Spanish variant)
+ * - exe.engine.verdaderofalsofpdidevice.VerdaderofalsofpdIdevice (FPD variant)
  *
  * Uses TrueFalseQuestion with isCorrect, hint, feedback fields.
  */
@@ -22,6 +22,7 @@ interface TrueFalseQuestionGame {
     question: string;
     feedback: string;
     suggestion: string;
+    legacyEmptyStatement?: boolean;
     solution: number; // 1 for true, 0 for false
 }
 
@@ -30,7 +31,9 @@ export class TrueFalseHandler extends BaseLegacyHandler {
      * Check if this handler can process the given legacy class
      */
     canHandle(className: string, _ideviceType?: string): boolean {
-        return className.includes('TrueFalseIdevice') || className.includes('VerdaderoFalsoFPDIdevice');
+        // The FPD class is VerdaderofalsofpdIdevice; compare it case-insensitively
+        // so a differently cased name cannot slip through again (issue #2930).
+        return className.includes('TrueFalseIdevice') || className.toLowerCase().includes('verdaderofalsofpdidevice');
     }
 
     /**
@@ -152,10 +155,13 @@ export class TrueFalseHandler extends BaseLegacyHandler {
             const feedbackTextArea = this.findDictInstance(qDict, 'feedbackTextArea');
             const feedback = feedbackTextArea ? this.extractTextAreaFieldContent(feedbackTextArea) : '';
 
-            // Only add if we have question text
-            if (questionText) {
+            // eXe 2.9 shows a statement left empty all the same, so keep the
+            // question whenever the author wrote any of its fields: dropping it
+            // would lose the feedback, the hint and the answer (issue #2930).
+            if (questionText || feedback || suggestion) {
                 questionsGame.push({
                     question: questionText,
+                    ...(!questionText && { legacyEmptyStatement: true }),
                     feedback: feedback,
                     suggestion: suggestion,
                     solution: isCorrect ? 1 : 0,

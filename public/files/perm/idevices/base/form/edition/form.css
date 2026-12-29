@@ -396,6 +396,16 @@ ul#formPreview .FormView_question .QuestionLabel_actionButton[disabled="true"] {
     width: calc(100% - var(--margin-m));
 }
 
+#formIdeviceForm .form-option-details label {
+    display: block;
+    margin-bottom: 1em;
+}
+
+#formIdeviceForm .form-option-details img {
+    max-width: 100%;
+    height: auto;
+}
+
 #formIdeviceForm .question-button {
     min-width: 70px;
 }

@@ -856,7 +856,8 @@ var $exeDevice = {
         // no-editor case means here.
         const editor = tinyMCE.get('tofEQuestionEditor');
         const question = editor ? editor.getContent() : '';
-        if (question.length === 0 && $exeDevice.questionsGame.length > 1) {
+        if (question.length === 0 && $exeDevice.questionsGame.length > 1 &&
+            !$exeDevice.isLegacyEmptyStatement($exeDevice.questionsGame[$exeDevice.active])) {
             $exeDevice.removeQuestion();
         }
     },
@@ -944,6 +945,13 @@ var $exeDevice = {
         };
     },
 
+    // In eXe 2.9 the instructions could supply the entire prompt. Only
+    // imported empty statements with their own hint or feedback may stay empty.
+    isLegacyEmptyStatement: function (question) {
+        return question?.legacyEmptyStatement === true && !question.question &&
+            !!(question.feedback?.trim() || question.suggestion?.trim());
+    },
+
     validateQuestion: function () {
         let message = '';
         const msgs = $exeDevice.msgs,
@@ -966,7 +974,10 @@ var $exeDevice = {
             p.suggestion = $('#tofESuggestionEditor').val();
         }
 
-        if (p.question.length === 0) {
+        if (!p.question && $exeDevice.questionsGame[$exeDevice.active]?.legacyEmptyStatement) {
+            p.legacyEmptyStatement = true;
+        }
+        if (!p.question && !$exeDevice.isLegacyEmptyStatement(p)) {
             message = msgs.msgWriteQuestion;
         }
 
@@ -1047,7 +1058,7 @@ var $exeDevice = {
         for (let i = 0; i < questionsGame.length; i++) {
             const mQuestion = questionsGame[i];
 
-            if (mQuestion.question.length === 0) {
+            if (!mQuestion.question && !this.isLegacyEmptyStatement(mQuestion)) {
                 $exeDevice.showMessage($exeDevice.msgs.msgWriteQuestion);
                 return false;
             }

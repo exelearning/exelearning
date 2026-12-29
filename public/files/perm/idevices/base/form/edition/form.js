@@ -356,7 +356,7 @@ var $exeDevice = {
     },
 
     save: function () {
-        $exeDevice.saveInEditionQuestion();
+        if (!$exeDevice.saveInEditionQuestion()) return false;
         let scorm = $exeDevicesEdition.iDevice.gamification.scorm.getValues();
         this.isScorm = scorm.isScorm;
         this.textButtonScorm = scorm.textButtonScorm;
@@ -1243,7 +1243,7 @@ var $exeDevice = {
         $exeDevice.ideviceBody
             .querySelector(`#${selectorId}`)
             .addEventListener('click', function () {
-                $exeDevice.saveInEditionQuestion();
+                if (!$exeDevice.saveInEditionQuestion()) return;
                 const trueFalseQuestion = $exeDevice.createTrueFalseQuestion();
                 const formPreview = $exeDevice.ideviceBody.querySelector(
                     `#${$exeDevice.formPreviewId}`
@@ -1298,7 +1298,7 @@ var $exeDevice = {
         $exeDevice.ideviceBody
             .querySelector(`#${selectorId}`)
             .addEventListener('click', function () {
-                $exeDevice.saveInEditionQuestion();
+                if (!$exeDevice.saveInEditionQuestion()) return;
                 const selectionQuestion = $exeDevice.createSelectionQuestion();
                 const formPreview = $exeDevice.ideviceBody.querySelector(
                     `#${$exeDevice.formPreviewId}`
@@ -1318,6 +1318,7 @@ var $exeDevice = {
                 $exeDevice.behaviourButtonAddOption(
                     `${$exeDevice.formPreviewId}_buttonAddOption`
                 );
+                $exeDevice.behaviourButtonRemoveOption('remove_option_1');
                 $exeDevice.behaviourButtonSaveQuestion('selection');
                 $exeDevice.behaviourButtonRemoveQuestion();
                 const questionTitleContainer =
@@ -1441,6 +1442,13 @@ var $exeDevice = {
                 </div>
                 ${$exeDevice.createTextArea(`${$exeDevice.formPreviewId}Textarea_${randomId}`, 'small-textarea')}`;
                 this.insertAdjacentHTML('beforebegin', newOptionHTML);
+                // A question whose options carry their own feedback gives the
+                // new option an empty one to fill in.
+                if (this.dataset.optionFeedback) {
+                    this.previousElementSibling.after(
+                        $exeDevice.createOptionDetails(undefined, '')
+                    );
+                }
                 $exeTinyMCE.init('multiple-visible', '.exe-html-editor', {
                     forced_root_block: '',
                     forced_br_newlines: true,
@@ -1456,7 +1464,10 @@ var $exeDevice = {
         $exeDevice.ideviceBody
             .querySelector(`#${selectorId}`)
             .addEventListener('click', function () {
-                this.parentElement.nextElementSibling.remove();
+                const text = this.parentElement.nextElementSibling;
+                const details = text.nextElementSibling;
+                if (details?.classList.contains('form-option-details')) details.remove();
+                text.remove();
                 this.parentElement.remove();
                 $exeDevice.updateOptionNumbers();
             });
@@ -1469,6 +1480,7 @@ var $exeDevice = {
             options.forEach((option, index) => {
                 option.id = `option_${index + 1}`;
                 if (option.nextElementSibling) {
+                    option.nextElementSibling.htmlFor = option.id;
                     option.nextElementSibling.innerHTML = `${_('Option')} ${index + 1}`;
                     if (option.nextElementSibling.nextElementSibling) {
                         option.nextElementSibling.nextElementSibling.id = `remove_option_${index + 1}`;
@@ -1480,7 +1492,7 @@ var $exeDevice = {
     behaviourButtonAddFillQuestion(selectorId, relativePosition) {
         const button = $exeDevice.ideviceBody.querySelector(`#${selectorId}`);
         button.addEventListener('click', function () {
-            $exeDevice.saveInEditionQuestion();
+            if (!$exeDevice.saveInEditionQuestion()) return;
             const fillQuestion = $exeDevice.createFillQuestion();
             const formPreview = $exeDevice.ideviceBody.querySelector(
                 `#${$exeDevice.formPreviewId}`
@@ -1572,7 +1584,7 @@ var $exeDevice = {
         $exeDevice.ideviceBody
             .querySelector(`#${selectorId}`)
             .addEventListener('click', function () {
-                $exeDevice.saveInEditionQuestion();
+                if (!$exeDevice.saveInEditionQuestion()) return;
                 let dropdownQuestion = $exeDevice.createDropdownQuestion();
                 let formPreview = $exeDevice.ideviceBody.querySelector(
                     `#${$exeDevice.formPreviewId}`
@@ -1747,6 +1759,10 @@ var $exeDevice = {
         $exeDevice.ideviceBody
             .querySelector('#saveQuestionContainer')
             .addEventListener('click', () => {
+                if ($exeDevice.missingRightAnswer()) {
+                    eXe.app.alert(_('Please choose the right answer.'));
+                    return;
+                }
                 const isEditing = $exeDevice.dataIdQuestionBeforeEdit !== '';
                 if (isEditing) {
                     const questionId = $exeDevice.dataIdQuestionBeforeEdit;
@@ -1799,15 +1815,36 @@ var $exeDevice = {
         });
     },
 
+    /**
+     * Saves the question open in the editor, if there is one.
+     *
+     * @returns {boolean} false when that question cannot be saved yet, so the
+     *   caller must neither close it nor open another one.
+     */
     saveInEditionQuestion() {
         const inEditionTextarea = $exeDevice.ideviceBody.querySelector(
             '#formPreview textarea'
         );
-        if (inEditionTextarea) {
-            inEditionTextarea.parentElement
-                .querySelector('#saveQuestion')
-                .click();
-        }
+        if (!inEditionTextarea) return true;
+        // The save button refuses it and tells the author why.
+        const canSave = !$exeDevice.missingRightAnswer();
+        inEditionTextarea.parentElement.querySelector('#saveQuestion').click();
+        return canSave;
+    },
+
+    /**
+     * A single-choice question with no option marked right would give full
+     * marks to a learner who leaves it blank. A multiple-choice question may
+     * have none: leaving every box blank is then its answer.
+     */
+    missingRightAnswer() {
+        const toggle = $exeDevice.ideviceBody.querySelector(
+            '#buttonRadioCheckboxToggle'
+        );
+        return (
+            toggle?.getAttribute('selection-type') === 'single' &&
+            !$exeDevice.ideviceBody.querySelector('INPUT[id^=option_]:checked')
+        );
     },
     manageHideQuestion(action = 'show') {
         const hideQuestion = $exeDevice.getQuestionElementById(
@@ -1848,6 +1885,7 @@ var $exeDevice = {
 
     createQuestionObject(containerId, questionType) {
         const question = $exeDevice.getCuestionDefault();
+        const previous = this.questionsForm[this.getQuestionIndexById(this.dataIdQuestionBeforeEdit)];
         question.activityType = questionType;
         const container = $exeDevice.ideviceBody.querySelector(
             `#${containerId}`
@@ -1902,7 +1940,13 @@ var $exeDevice = {
                         }
                     }
 
-                    question.answers.push([option.checked, optionText]);
+                    const answer = [option.checked, optionText];
+                    // Track the original option, not its new position after a deletion.
+                    const images = previous?.answers?.[option.dataset.sourceIndex]?.[3];
+                    const feedback = textareaElement?.nextElementSibling?.querySelector('[name="optionFeedback"]')?.value;
+                    if (feedback || images) answer.push(feedback || '');
+                    if (images) answer.push(images);
+                    question.answers.push(answer);
                 });
                 question.selectionType = $exeDevice.ideviceBody
                     .querySelector('#buttonRadioCheckboxToggle')
@@ -1923,6 +1967,12 @@ var $exeDevice = {
                 question.strict = container.querySelector(
                     `#${$exeDevice.checkStrictQualificationId}_${tinyTextareaId}`
                 ).checked;
+                if (previous?.legacyCloze) {
+                    question.legacyCloze = previous.legacyCloze;
+                    const template = document.createElement('template');
+                    template.innerHTML = question.baseText;
+                    question.answers = Array.from(template.content.querySelectorAll('u'), gap => gap.textContent.trim());
+                }
                 break;
         }
 
@@ -2403,7 +2453,10 @@ var $exeDevice = {
             }
 
             newElement.classList.add('editing-in-progress');
-            $exeDevice.saveInEditionQuestion();
+            if (!$exeDevice.saveInEditionQuestion()) {
+                newElement.classList.remove('editing-in-progress');
+                return;
+            }
             let question = newElement.closest('LI');
             if (!question) {
                 newElement.classList.remove('editing-in-progress');
@@ -2747,9 +2800,9 @@ var $exeDevice = {
         }
 
         let questionTextarea = $exeDevice.ideviceBody.querySelector(
-            `TEXTAREA[id^=${$exeDevice.formPreviewId}`
+            `TEXTAREA[id^="${$exeDevice.formPreviewId}"]`
         );
-        questionTextarea.innerHTML = questionData.baseText.replace(
+        questionTextarea.value = questionData.baseText.replace(
             /<p>\s*(<br\s*\/?>)?\s*<\/p>/gi,
             ''
         );
@@ -2760,56 +2813,66 @@ var $exeDevice = {
             buttonAddOption.click();
         }
 
-        // Owned by the edition: the deferred fill must not write into the form
-        // of the iDevice that replaced this one.
-        this.$lifecycle.setTimeout(() => {
-            let optionTextareas = $exeDevice.ideviceBody.querySelectorAll(
-                'TEXTAREA.small-textarea'
-            );
-            if (
-                $exeDevice.ideviceBody.querySelector(`#option_1_container`) !==
-                null
-            ) {
-                $exeDevice.ideviceBody
-                    .querySelector(`#option_1_container`)
-                    .querySelector('INPUT').checked = false;
-            }
+        // Adding an option inserts its plain textarea synchronously. Populate
+        // it before a quick save or cancel can switch to a different question.
+        let optionTextareas = $exeDevice.ideviceBody.querySelectorAll(
+            'TEXTAREA.small-textarea'
+        );
+        if (
+            $exeDevice.ideviceBody.querySelector(`#option_1_container`) !==
+            null
+        ) {
+            $exeDevice.ideviceBody
+                .querySelector(`#option_1_container`)
+                .querySelector('INPUT').checked = false;
+        }
 
-            questionData.answers.forEach((answer, index) => {
-                const [isCorrect, text] = answer;
+        const hasFeedback = questionData.answers.some(answer => answer[2]);
+        // Marked on the button, not read from the fields, so it outlives the
+        // removal of every original option.
+        if (hasFeedback && buttonAddOption) {
+            buttonAddOption.dataset.optionFeedback = 'true';
+        }
+        questionData.answers.forEach((answer, index) => {
+            const [isCorrect, text, feedback, images] = answer;
 
-                if (optionTextareas[index]) {
-                    optionTextareas[index].value = text;
+            if (optionTextareas[index]) {
+                optionTextareas[index].value = text;
+                if (hasFeedback || images) {
+                    optionTextareas[index].after(
+                        this.createOptionDetails(images, hasFeedback ? feedback || '' : undefined)
+                    );
                 }
-
-                const optionInput = $exeDevice.ideviceBody.querySelector(
-                    `#option_${index + 1}_container INPUT`
-                );
-                if (optionInput) {
-                    optionInput.checked = isCorrect;
-                }
-            });
-            const suggestionInput = $exeDevice.ideviceBody.querySelector(
-                '[name="questionSuggestion"]'
-            );
-            if (suggestionInput && questionData.suggestion) {
-                suggestionInput.value = questionData.suggestion;
             }
 
-            const feedbackRightInput = $exeDevice.ideviceBody.querySelector(
-                '[name="questionFeedbackRight"]'
+            const optionInput = $exeDevice.ideviceBody.querySelector(
+                `#option_${index + 1}_container INPUT`
             );
-            if (feedbackRightInput && questionData.feedbackRight) {
-                feedbackRightInput.value = questionData.feedbackRight;
+            if (optionInput) {
+                optionInput.checked = isCorrect;
+                optionInput.dataset.sourceIndex = index;
             }
+        });
+        const suggestionInput = $exeDevice.ideviceBody.querySelector(
+            '[name="questionSuggestion"]'
+        );
+        if (suggestionInput && questionData.suggestion) {
+            suggestionInput.value = questionData.suggestion;
+        }
 
-            const feedbackWrongInput = $exeDevice.ideviceBody.querySelector(
-                '[name="questionFeedbackWrong"]'
-            );
-            if (feedbackWrongInput && questionData.feedbackWrong) {
-                feedbackWrongInput.value = questionData.feedbackWrong;
-            }
-        }, 100);
+        const feedbackRightInput = $exeDevice.ideviceBody.querySelector(
+            '[name="questionFeedbackRight"]'
+        );
+        if (feedbackRightInput && questionData.feedbackRight) {
+            feedbackRightInput.value = questionData.feedbackRight;
+        }
+
+        const feedbackWrongInput = $exeDevice.ideviceBody.querySelector(
+            '[name="questionFeedbackWrong"]'
+        );
+        if (feedbackWrongInput && questionData.feedbackWrong) {
+            feedbackWrongInput.value = questionData.feedbackWrong;
+        }
     },
 
     setDataFromFillQuestion(question) {
@@ -3053,6 +3116,40 @@ var $exeDevice = {
         return this.escapeHtmlText(text).replace(/"/g, '&quot;');
     },
 
+    /**
+     * What an option keeps besides its text: its images and, when `feedback`
+     * is a string, a field to edit the feedback shown for that option.
+     */
+    createOptionDetails(images, feedback) {
+        const details = document.createElement('div');
+        details.className = 'form-option-details';
+        details.innerHTML = this.optionImages(images);
+        if (typeof feedback === 'string') {
+            const label = document.createElement('label');
+            label.textContent = _('Feedback');
+            const field = document.createElement('textarea');
+            field.name = 'optionFeedback';
+            field.className = 'form-control';
+            field.value = feedback;
+            label.append(field);
+            details.append(label);
+        }
+        return details;
+    },
+
+    // Render only the image attributes kept by the importer. Option text
+    // remains plain text, including literal angle brackets.
+    optionImages(images) {
+        if (!Array.isArray(images)) return '';
+        return images.map(image => {
+            if (!image?.src) return '';
+            const { src, alt, width, height } = image;
+            const w = /^\d+$/.test(width) ? ` width="${width}"` : '';
+            const h = /^\d+$/.test(height) ? ` height="${height}"` : '';
+            return `<img src="${this.escapeHtmlAttr(src)}" alt="${this.escapeHtmlAttr(alt)}"${w}${h}>`;
+        }).join('');
+    },
+
     getProcessTextSelectionQuestion(baseText, optionType, answer) {
         let id = this.generateRandomId();
         let htmlSelection = baseText.replace(
@@ -3066,6 +3163,7 @@ var $exeDevice = {
             htmlSelection += `<input type="${optionType}" name="${id}_SelectionQuestion" id="${id}_option_${index + 1}" value="${this.escapeHtmlAttr(option[1])}">`;
             htmlSelection += `<label for="${id}_option_${index + 1}">`;
             htmlSelection += this.escapeHtmlText(option[1]);
+            htmlSelection += this.optionImages(option[3]);
             htmlSelection += `</label>`;
             htmlSelection += `</div>`;
             if (option[0]) {

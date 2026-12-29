@@ -189,6 +189,18 @@
     max-width: 120px !important;
 }
 
+.form-IDevice .FormViewContainer input.fillInput[aria-invalid="true"] {
+    background-color: #ff9999;
+    color: #111;
+    border-bottom: 3px dashed #812121;
+}
+
+.form-IDevice .FormViewContainer input.fillInput[aria-invalid="false"] {
+    background-color: #ccff99;
+    color: #111;
+    border-bottom: 3px solid #23630c;
+}
+
 .form-IDevice .FormViewContainer select.dropdownSelect {
     margin: 6px 0 !important;
 }

@@ -90,6 +90,212 @@ describe('form iDevice export', () => {
     });
   });
 
+  describe('legacy question behavior', () => {
+    function render(...questionsData) {
+      $form.replaceResourceDirectoryPaths = (_data, text) => text;
+      const data = { id: 'legacy', questionsData, msgs: $form.msgs };
+      document.body.innerHTML = `
+        <div id="frmMainContainer-legacy">
+          <div id="form-questions-legacy">${$form.generatePage(questionsData, data)}</div>
+          <button id="form-button-show-answers-legacy">Show</button>
+        </div>`;
+      $form.bindInstantMarking(data);
+      return data;
+    }
+
+    afterEach(() => {
+      document.body.replaceChildren();
+    });
+
+    it('replaces feedback after each check and keeps only the selected explanation', () => {
+      const data = render({
+        activityType: 'selection', selectionType: 'single', baseText: 'Question',
+        answers: [[false, 'A', '<p>First</p>'], [true, 'B', '<b>Second</b>'], [false, 'C']],
+      });
+      const radios = document.querySelectorAll('input');
+      const feedback = () => document.querySelector('.form-feedback-message').textContent.trim();
+      $form.checkAllQuestions(data);
+      expect(feedback()).toBe(data.msgs.msgKO);
+      radios[0].checked = true;
+      $form.checkAllQuestions(data);
+      expect(feedback()).toBe('First');
+      radios[1].checked = true;
+      $form.checkAllQuestions(data);
+      expect(feedback()).toBe('Second');
+      expect(data.rightQuestions).toBe(1);
+      radios[2].checked = true;
+      $form.checkAllQuestions(data);
+      expect(feedback()).toBe(data.msgs.msgKO);
+      expect(document.querySelectorAll('.form-feedback-message')).toHaveLength(1);
+    });
+
+    it.each(['single', 'multiple'])('counts a %s selection question with no options as wrong', (selectionType) => {
+      const data = render({ activityType: 'selection', selectionType, baseText: 'Question', answers: [] });
+      $form.checkAllQuestions(data);
+      expect(data).toMatchObject({ rightQuestions: 0, wrongQuestions: 1, totalQuestions: 1 });
+      expect(document.querySelector('.form-feedback-wrong')).not.toBeNull();
+    });
+
+    it('never scores a single-choice question saved with no right answer', () => {
+      const data = render({
+        activityType: 'selection', selectionType: 'single', baseText: 'Question',
+        answers: [[false, 'A'], [false, 'B']],
+      });
+      $form.checkAllQuestions(data);
+      expect(data.rightQuestions).toBe(0);
+      document.querySelector('input').checked = true;
+      $form.checkAllQuestions(data);
+      expect(data.rightQuestions).toBe(0);
+    });
+
+    it('still scores a blank answer to a multiple-choice question with no right answer', () => {
+      const data = render({
+        activityType: 'selection', selectionType: 'multiple', baseText: 'Question',
+        answers: [[false, 'A'], [false, 'B']],
+      });
+      $form.checkAllQuestions(data);
+      expect(data.rightQuestions).toBe(1);
+    });
+
+    it('keeps the common feedback for checkboxes and safely renders option images', () => {
+      const image = { src: 'one.png', alt: 'A "quote" < 3', width: '80', height: 'bad' };
+      const question = {
+        activityType: 'selection', selectionType: 'multiple', baseText: 'Select both',
+        answers: [[true, '', '', [image]], [true, 'B', '<img src="two.png">']],
+        suggestion: '<img src="three.png">', feedbackRight: 'Both',
+      };
+      const data = render(question);
+      const img = document.querySelector('label img');
+      expect(img.getAttribute('alt')).toBe(image.alt);
+      expect(img.getAttribute('width')).toBe('80');
+      expect(img.hasAttribute('height')).toBe(false);
+      document.querySelectorAll('input').forEach(input => { input.checked = true; });
+      $form.checkAllQuestions(data);
+      expect(document.querySelector('.form-feedback-message').textContent.trim()).toBe('Both');
+      const media = document.createElement('div');
+      media.innerHTML = $form.extractMediaElements([question]);
+      expect([...media.querySelectorAll('a')].map(a => a.getAttribute('href')))
+        .toEqual(['one.png', 'two.png', 'three.png']);
+    });
+
+    it('preserves literal pipes in legacy answers and native alternative lists', () => {
+      expect($form.fillAlternatives('A|B', { legacyCloze: {} })).toEqual(['A|B']);
+      expect($form.fillAlternatives('A|B', {})).toEqual(['A', 'B']);
+      expect($form.fillAlternatives('|A||B|', { legacyCloze: {} })).toEqual(['A', 'B']);
+    });
+
+    it('marks instant gaps, rejects empty alternatives and resets their state', () => {
+      const data = render({
+        activityType: 'fill', baseText: '<u>|Red|Rouge|</u> <u>live</u> <u>a</u>',
+        legacyCloze: { instantMarking: true, showScore: false },
+      });
+      const [color, verb, letter] = document.querySelectorAll('.fillInput');
+      const type = (input, value) => {
+        input.value = value;
+        input.dispatchEvent(new Event('input'));
+      };
+      type(color, ' rouge ');
+      expect(color.value).toBe('Rouge');
+      expect(color.getAttribute('aria-invalid')).toBe('false');
+      type(verb, 'liv');
+      expect(verb.getAttribute('aria-invalid')).toBe('true');
+      type(letter, 'a');
+      type(letter, '');
+      expect(letter.hasAttribute('aria-invalid')).toBe(false);
+      $form.checkAllQuestions(data);
+      expect(data).toMatchObject({ rightQuestions: 1, totalQuestions: 3, wrongQuestions: 2 });
+      const hide = vi.spyOn($form, 'hideScore');
+      $form.showScore(50, data);
+      expect(hide).toHaveBeenCalledWith(data.id);
+      $form.setBehaviourButtonShowAnswers(data);
+      document.getElementById('form-button-show-answers-legacy').click();
+      expect(color.value).toBe('Red — Rouge');
+      expect(verb.value).toBe('live');
+      expect(verb.hasAttribute('aria-invalid')).toBe(false);
+      $form.saveScormScore = vi.fn();
+      $form.rebootGame(data);
+      expect(color.value).toBe('');
+      expect(color.hasAttribute('aria-invalid')).toBe(false);
+      expect(data.totalQuestions).toBe(0);
+    });
+
+    it.each([
+      ['|Sol|sol|', 'Sol — sol'],
+      [' |a|b|c| ', 'a — b — c'],
+      ['|Sol|', '|Sol|'],
+      ['|a||b|', '|a||b|'],
+      ['|', '|'],
+      ['Sol|sol', 'Sol|sol'],
+    ])('shows the eXe 2.9 solution of the legacy gap %s', (stored, shown) => {
+      expect($form.legacyClozeSolution(stored)).toBe(shown);
+    });
+
+    it('shows every alternative of a gap, as each format stores them', () => {
+      const data = render(
+        { activityType: 'fill', baseText: '<u>|Sol|sol|</u>', legacyCloze: { instantMarking: false } },
+        { activityType: 'fill', baseText: '<u>red|rouge</u>' },
+      );
+      $form.setBehaviourButtonShowAnswers(data);
+      document.getElementById('form-button-show-answers-legacy').click();
+
+      expect([...document.querySelectorAll('.fillInput')].map(input => input.value)).toEqual(['Sol — sol', 'red|rouge']);
+    });
+
+    it('checks strict and case-sensitive gaps only on submit, alongside a native form', () => {
+      const data = render(
+        { activityType: 'fill', baseText: '<u>Energy</u> <u>East</u> <u>|a|b|</u>',
+          legacyCloze: { instantMarking: false }, strict: true, capitalization: true },
+        { activityType: 'fill', baseText: '<u>live</u> <u>town</u>' },
+      );
+      const inputs = document.querySelectorAll('.fillInput');
+      ['Enerxy', 'east', '', 'liv', 'TOWN'].forEach((value, i) => {
+        inputs[i].value = value;
+        inputs[i].dispatchEvent(new Event('input'));
+      });
+      expect(document.querySelector('[aria-invalid]')).toBeNull();
+      $form.checkAllQuestions(data);
+      expect(data).toMatchObject({ rightQuestions: 1, totalQuestions: 4, wrongQuestions: 3 });
+      expect(inputs[0].getAttribute('aria-invalid')).toBe('true');
+      expect(inputs[3].value).toBe('liv');
+      inputs[1].value = 'East';
+      inputs[2].value = 'b';
+      inputs[4].value = 'xx';
+      $form.checkAllQuestions(data);
+      expect(data).toMatchObject({ rightQuestions: 2, totalQuestions: 4, wrongQuestions: 2 });
+    });
+
+    it('rejects spaces around a strict legacy answer, as eXe 2.9 did, and ignores them in native forms', () => {
+      const data = render(
+        { activityType: 'fill', baseText: '<u>Energy</u>', legacyCloze: { instantMarking: false }, strict: true },
+        { activityType: 'fill', baseText: '<u>town</u>', strict: true },
+      );
+      const [legacy, native] = document.querySelectorAll('.fillInput');
+      legacy.value = ' Energy ';
+      native.value = ' town ';
+      $form.checkAllQuestions(data);
+      expect(legacy.getAttribute('aria-invalid')).toBe('true');
+      expect(data).toMatchObject({ rightQuestions: 1, totalQuestions: 2, wrongQuestions: 1 });
+      legacy.value = 'Energy';
+      $form.checkAllQuestions(data);
+      expect(data).toMatchObject({ rightQuestions: 2, totalQuestions: 2, wrongQuestions: 0 });
+    });
+
+    it.each([
+      ['live', 'liv', false], ['word', 'wore', false], ['energy', 'enexxy', true],
+      ['energy', 'xenergy', true], ['energy', 'nergy', true], ['energy', 'en', false],
+      ['energy', 'computer', false], ['energy', 'abcdefghijkl', false],
+    ])('compares 2.9 answers %s and %s using the legacy tolerance', (answer, guess, expected) => {
+      expect($form.matchesLegacyCloze(answer, guess)).toBe(expected);
+    });
+
+    it.each([
+      ['book', 'bok', true], ['book', 'books', true], ['book', 'bock', true],
+      ['book', 'cok', false], ['book', 'books!', false], ['😀ab', '😀ac', true],
+    ])('preserves one-edit tolerance for native answers %s and %s', (answer, guess, expected) => {
+      expect($form.withinOneEdit(answer, guess)).toBe(expected);
+    });
+  });
+
   describe('formatTime', () => {
     it('formats seconds to mm:ss format', () => {
       expect($form.formatTime(0)).toBe('00:00');

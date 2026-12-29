@@ -50,7 +50,9 @@ export class Html5Exporter extends BaseExporter {
 
     private getReferencedAssetIds(pages: ExportPage[]): Set<string> {
         const assetIds = new Set<string>();
-        const assetPattern = /asset:\/\/([^"')\s>]+)/gi;
+        // The backslash stops the match too: in the stringified properties an
+        // HTML attribute ends in \", and keeping that \ hid the asset.
+        const assetPattern = /asset:\/\/([^"'\\)\s>]+)/gi;
 
         for (const page of pages) {
             for (const block of page.blocks || []) {

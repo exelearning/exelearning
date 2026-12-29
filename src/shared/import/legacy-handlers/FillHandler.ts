@@ -8,11 +8,12 @@
  * - exe.engine.clozeidevice.ClozeIdevice
  * - exe.engine.clozeactivityidevice.ClozeActivityIdevice
  * - exe.engine.clozelang.ClozeLanguageIdevice (FPD variant)
+ * - exe.engine.clozefpdidevice.ClozefpdIdevice (FPD variant, issue #2930)
  *
  * Extracts:
- * - clozeText with gaps marked as {{answer}}
- * - autoCapitalize, strictMarking settings
- * - instantMarking setting
+ * - clozeText with gaps marked as <u>answer</u>
+ * - the grading, instant marking and score options of the ClozeField
+ * - the feedback, shown once the learner checks the answers
  */
 
 import { BaseLegacyHandler } from './BaseLegacyHandler';
@@ -25,6 +26,11 @@ interface FillQuestion {
     activityType: 'fill';
     baseText: string;
     answers: string[];
+    capitalization: boolean;
+    strict: boolean;
+    legacyCloze: { instantMarking: boolean; showScore: boolean };
+    feedbackRight?: string;
+    feedbackWrong?: string;
 }
 
 /**
@@ -45,6 +51,7 @@ export class FillHandler extends BaseLegacyHandler {
             className.includes('ClozeActivityIdevice') ||
             className.includes('ClozeLanguageIdevice') ||
             className.includes('ClozeLangIdevice') ||
+            className.includes('ClozefpdIdevice') ||
             className.includes('ClozelangfpdIdevice')
         );
     }
@@ -73,7 +80,7 @@ export class FillHandler extends BaseLegacyHandler {
 
     /**
      * Extract feedback content from legacy format
-     * Maps to eXeIdeviceTextAfter in modern form iDevice
+     * Maps to the question feedback in modern form iDevice
      */
     extractFeedback(dict: Element, _context?: IdeviceHandlerContext): FeedbackResult {
         if (!dict) return { content: '', buttonCaption: '' };
@@ -96,18 +103,35 @@ export class FillHandler extends BaseLegacyHandler {
      * Extract properties including questionsData and eXeFormInstructions
      */
     extractProperties(dict: Element, _ideviceId?: string): Record<string, unknown> {
-        const questionsData = this.extractClozeQuestions(dict);
+        const { field, text } = this.readClozeField(dict);
         const instructions = this.extractHtmlView(dict);
-
-        // Extract settings
-        const autoCapitalize = !this.findDictBoolValue(dict, 'autoCapitalize');
-        const strictMarking = this.findDictBoolValue(dict, 'strictMarking');
-        const instantMarking = this.findDictBoolValue(dict, 'instantMarking');
+        const feedback = this.extractFeedback(dict).content;
 
         const props: Record<string, unknown> = {};
 
-        if (questionsData.length > 0) {
-            props.questionsData = questionsData;
+        if (text) {
+            const flag = (key: string, fallback = false) =>
+                field ? this.findDictBoolValue(field, key, fallback) : fallback;
+            const question: FillQuestion = {
+                activityType: 'fill',
+                ...this.parseClozeText(text),
+                capitalization: flag('checkCaps'),
+                strict: flag('strictMarking'),
+                legacyCloze: {
+                    instantMarking: flag('instantMarking'),
+                    // Only Clozelang had a toggle. Standard clozes always showed the score.
+                    showScore: flag('showScore', true),
+                },
+            };
+            // Legacy feedback often lists the answers. Keep it hidden until "Check".
+            if (feedback?.trim()) {
+                question.feedbackRight = feedback;
+                question.feedbackWrong = feedback;
+            }
+            props.questionsData = [question];
+        } else if (feedback?.trim()) {
+            // Without a question there is nowhere to attach it: keep it visible
+            props.eXeIdeviceTextAfter = feedback;
         }
 
         // Add instructions if present
@@ -115,143 +139,37 @@ export class FillHandler extends BaseLegacyHandler {
             props.eXeFormInstructions = instructions;
         }
 
-        // Add settings if present
-        if (autoCapitalize !== undefined) {
-            props.ignoreCaps = autoCapitalize;
-        }
-        if (strictMarking !== undefined) {
-            props.strictMarking = strictMarking;
-        }
-        if (instantMarking !== undefined) {
-            props.instantMarking = instantMarking;
-        }
-
-        // Extract feedback -> eXeIdeviceTextAfter
-        const feedback = this.extractFeedback(dict);
-        if (feedback.content) {
-            props.eXeIdeviceTextAfter = feedback.content;
-        }
-
         return props;
     }
 
-    /**
-     * Extract cloze questions from the legacy format
-     *
-     * Structure (Symfony OdeOldXmlFillIdevice.php):
-     * - _content -> exe.engine.field.ClozeField
-     * - ClozeField contains _encodedContent with the cloze text
-     * - Gaps are marked with <u> tags
-     *
-     * @param dict - Dictionary element of the ClozeIdevice
-     * @returns Array of question objects in form iDevice format
-     */
-    private extractClozeQuestions(dict: Element): FillQuestion[] {
-        const questionsData: FillQuestion[] = [];
-
-        // Try ClozeField via _content key first (Symfony approach)
-        const contentInst = this.findDictInstance(dict, '_content');
-        if (contentInst) {
-            const clozeDict = this.getDirectChildByTagName(contentInst, 'dictionary');
-            if (clozeDict) {
-                // Symfony extracts from _encodedContent
-                // Prefer content_w_resourcePaths (resources/-prefixed image src,
-                // resolvable to asset://) over _encodedContent (bare image src).
-                const encodedContent =
-                    this.findDictStringValue(clozeDict, 'content_w_resourcePaths') ||
-                    this.findDictStringValue(clozeDict, '_encodedContent');
-                if (encodedContent) {
-                    const parsedText = this.parseClozeText(encodedContent);
-                    if (parsedText.baseText) {
-                        questionsData.push({
-                            activityType: 'fill',
-                            baseText: parsedText.baseText,
-                            answers: parsedText.answers || [],
-                        });
-                        return questionsData;
-                    }
-                }
-            }
+    /** Read the text and marking options from the same field. */
+    private readClozeField(dict: Element): { field: Element | null; text: string } {
+        const candidates = [
+            this.findDictInstance(dict, '_content'),
+            this.findDictInstance(dict, '_cloze'),
+            ...this.getDirectChildrenByTagName(dict, 'instance').filter(inst =>
+                /Cloze(?:lang)?Field/i.test(inst.getAttribute('class') || ''),
+            ),
+        ];
+        for (const instance of new Set(candidates)) {
+            if (!instance) continue;
+            const field = this.getDirectChildByTagName(instance, 'dictionary');
+            if (!field) continue;
+            const text = this.clozeText(field);
+            if (text) return { field, text };
         }
-
-        // Try _cloze key
-        const clozeInst = this.findDictInstance(dict, '_cloze');
-        if (clozeInst) {
-            const clozeDict = this.getDirectChildByTagName(clozeInst, 'dictionary');
-            if (clozeDict) {
-                const clozeText =
-                    this.findDictStringValue(clozeDict, 'content_w_resourcePaths') ||
-                    this.findDictStringValue(clozeDict, '_encodedContent') ||
-                    this.findDictStringValue(clozeDict, '_clozeText') ||
-                    this.findDictStringValue(clozeDict, 'clozeText');
-
-                if (clozeText) {
-                    const parsedText = this.parseClozeText(clozeText);
-                    if (parsedText.baseText) {
-                        questionsData.push({
-                            activityType: 'fill',
-                            baseText: parsedText.baseText,
-                            answers: parsedText.answers || [],
-                        });
-                        return questionsData;
-                    }
-                }
-            }
-        }
-
-        // Try ClozeField by class directly
-        const clozeFieldByClass = this.getDirectChildrenByTagName(dict, 'instance').find(inst =>
-            (inst.getAttribute('class') || '').includes('ClozeField'),
-        );
-        if (clozeFieldByClass) {
-            const clozeDict = this.getDirectChildByTagName(clozeFieldByClass, 'dictionary');
-            if (clozeDict) {
-                // Prefer content_w_resourcePaths (resources/-prefixed image src,
-                // resolvable to asset://) over _encodedContent (bare image src).
-                const encodedContent =
-                    this.findDictStringValue(clozeDict, 'content_w_resourcePaths') ||
-                    this.findDictStringValue(clozeDict, '_encodedContent');
-                if (encodedContent) {
-                    const parsedText = this.parseClozeText(encodedContent);
-                    if (parsedText.baseText) {
-                        questionsData.push({
-                            activityType: 'fill',
-                            baseText: parsedText.baseText,
-                            answers: parsedText.answers || [],
-                        });
-                        return questionsData;
-                    }
-                }
-            }
-        }
-
-        // Fallback to alternative structure
-        return this.extractClozeFromFields(dict);
+        return { field: null, text: this.extractTextAreaFieldContent(this.findDictInstance(dict, 'clozeTextArea')) };
     }
 
-    /**
-     * Alternative extraction from fields list
-     */
-    private extractClozeFromFields(dict: Element): FillQuestion[] {
-        const questionsData: FillQuestion[] = [];
-
-        // Look for clozeTextArea
-        const clozeTextArea = this.findDictInstance(dict, 'clozeTextArea');
-        if (clozeTextArea) {
-            const content = this.extractTextAreaFieldContent(clozeTextArea);
-            if (content) {
-                const parsedText = this.parseClozeText(content);
-                if (parsedText.baseText) {
-                    questionsData.push({
-                        activityType: 'fill',
-                        baseText: parsedText.baseText,
-                        answers: parsedText.answers || [],
-                    });
-                }
-            }
-        }
-
-        return questionsData;
+    private clozeText(field: Element): string {
+        // Prefer resources/ paths over bare filenames so the importer resolves images.
+        return (
+            this.findDictStringValue(field, 'content_w_resourcePaths') ||
+            this.findDictStringValue(field, '_encodedContent') ||
+            this.findDictStringValue(field, '_clozeText') ||
+            this.findDictStringValue(field, 'clozeText') ||
+            ''
+        );
     }
 
     /**

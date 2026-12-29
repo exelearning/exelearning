@@ -48,13 +48,18 @@ export const LEGACY_TYPE_MAP: Record<string, string> = {
 
     // Quiz/Form iDevices -> form
     MultichoiceIdevice: 'form',
+    EleccionmultiplefpdIdevice: 'form',
     MultiSelectIdevice: 'form',
+    SeleccionmultiplefpdIdevice: 'form',
     ListaIdevice: 'form',
 
     // TrueFalse -> trueorfalse (dedicated iDevice type)
     TrueFalseIdevice: 'trueorfalse',
+    VerdaderofalsofpdIdevice: 'trueorfalse',
     VerdaderoFalsoFPDIdevice: 'trueorfalse',
     ClozeIdevice: 'form',
+    ClozefpdIdevice: 'form',
+    ClozelangfpdIdevice: 'form',
     ClozeActivityIdevice: 'form',
     ClozeLanguageIdevice: 'form',
     ClozeLangIdevice: 'form',
@@ -123,9 +128,9 @@ class LegacyHandlerRegistryClass {
         if (this.handlers) return;
 
         this.handlers = [
-            new MultichoiceHandler(), // MultichoiceIdevice, MultiSelectIdevice -> form
-            new TrueFalseHandler(), // TrueFalseIdevice -> trueorfalse
-            new FillHandler(), // ClozeIdevice, ClozeLanguageIdevice -> form (fill-in-blanks)
+            new MultichoiceHandler(), // MultichoiceIdevice, MultiSelectIdevice and their FPD variants -> form
+            new TrueFalseHandler(), // TrueFalseIdevice, VerdaderofalsofpdIdevice -> trueorfalse
+            new FillHandler(), // ClozeIdevice, ClozeLanguageIdevice, FPD cloze -> form (fill-in-blanks)
             new DropdownHandler(), // ListaIdevice -> form (dropdown questions)
             new ScormTestHandler(), // ScormTestIdevice, QuizTestIdevice -> form (SCORM quiz)
             new CaseStudyHandler(), // CaseStudyIdevice -> casestudy

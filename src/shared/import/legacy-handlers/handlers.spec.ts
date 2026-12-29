@@ -793,6 +793,11 @@ describe('MultichoiceHandler', () => {
             expect(handler.canHandle('MultiSelectIdevice')).toBe(true);
         });
 
+        it('should handle the FPD multi-choice and multi-select activities (issue #2930)', () => {
+            expect(handler.canHandle('exe.engine.eleccionmultiplefpdidevice.EleccionmultiplefpdIdevice')).toBe(true);
+            expect(handler.canHandle('exe.engine.seleccionmultiplefpdidevice.SeleccionmultiplefpdIdevice')).toBe(true);
+        });
+
         it('should not handle TrueFalseIdevice', () => {
             expect(handler.canHandle('TrueFalseIdevice')).toBe(false);
         });
@@ -924,6 +929,58 @@ describe('MultichoiceHandler', () => {
             expect(questions[0].selectionType).toBe('single');
         });
 
+        it.each([
+            ['exe.engine.eleccionmultiplefpdidevice.EleccionmultiplefpdIdevice', 'single'],
+            ['exe.engine.seleccionmultiplefpdidevice.SeleccionmultiplefpdIdevice', 'multiple'],
+        ])('should extract the questions of %s as %s selection (issue #2930)', (className, selectionType) => {
+            handler.canHandle(className);
+            const dict = createDomElement(`
+                <dictionary>
+                    <string role="key" value="questions"/>
+                    <list>
+                        <instance class="exe.engine.field.QuizQuestionField">
+                            <dictionary>
+                                <string role="key" value="questionTextArea"/>
+                                <instance class="exe.engine.field.TextAreaField">
+                                    <dictionary>
+                                        <string role="key" value="content_w_resourcePaths"/>
+                                        <unicode value="Pick the renewable source"/>
+                                    </dictionary>
+                                </instance>
+                                <string role="key" value="options"/>
+                                <list>
+                                    <instance class="exe.engine.field.QuizOptionField">
+                                        <dictionary>
+                                            <string role="key" value="answerTextArea"/>
+                                            <instance class="exe.engine.field.TextAreaField">
+                                                <dictionary>
+                                                    <string role="key" value="content_w_resourcePaths"/>
+                                                    <unicode value="Wind"/>
+                                                </dictionary>
+                                            </instance>
+                                            <string role="key" value="isCorrect"/>
+                                            <bool value="1"/>
+                                        </dictionary>
+                                    </instance>
+                                </list>
+                            </dictionary>
+                        </instance>
+                    </list>
+                </dictionary>
+            `);
+
+            const questions = handler.extractProperties(dict).questionsData as {
+                baseText: string;
+                answers: unknown[];
+                selectionType: string;
+            }[];
+
+            expect(questions).toHaveLength(1);
+            expect(questions[0].baseText).toBe('Pick the renewable source');
+            expect(questions[0].answers).toEqual([[true, 'Wind']]);
+            expect(questions[0].selectionType).toBe(selectionType);
+        });
+
         it('should preserve literal comparison and ampersand characters in options', () => {
             handler.canHandle('MultichoiceIdevice');
             const dict = createDomElement(`
@@ -1010,7 +1067,7 @@ describe('MultichoiceHandler', () => {
             expect(questions[0].selectionType).toBe('multiple');
         });
 
-        it('should extract hint from hintTextArea', () => {
+        it('should extract the hint from hintTextArea as the form suggestion', () => {
             handler.canHandle('MultichoiceIdevice');
             const dict = createDomElement(`
                 <dictionary>
@@ -1040,11 +1097,13 @@ describe('MultichoiceHandler', () => {
                 </dictionary>
             `);
             const props = handler.extractProperties(dict);
-            const questions = props.questionsData as { hint?: string }[];
-            expect(questions[0].hint).toBe('This is a hint');
+            // The form iDevice reads the hint from `suggestion`
+            const questions = props.questionsData as { hint?: string; suggestion?: string }[];
+            expect(questions[0].suggestion).toBe('This is a hint');
+            expect(questions[0].hint).toBeUndefined();
         });
 
-        it('should include per-option feedback', () => {
+        it('should show the feedback of the only right option when the answer is right', () => {
             handler.canHandle('MultichoiceIdevice');
             const dict = createDomElement(`
                 <dictionary>
@@ -1088,8 +1147,199 @@ describe('MultichoiceHandler', () => {
                 </dictionary>
             `);
             const props = handler.extractProperties(dict);
-            const questions = props.questionsData as { answers: [boolean, string, string?][] }[];
+            const questions = props.questionsData as {
+                answers: unknown[][];
+                feedbackRight?: string;
+                feedbackWrong?: string;
+            }[];
             expect(questions[0].answers[0]).toEqual([true, 'A', 'Correct!']);
+            expect(questions[0].feedbackRight).toBeUndefined();
+            expect(questions[0].feedbackWrong).toBeUndefined();
+        });
+
+        describe('feedback (issue #2930)', () => {
+            const textArea = (key: string, content: string) => `
+                <string role="key" value="${key}"/>
+                <instance class="exe.engine.field.TextAreaField">
+                    <dictionary>
+                        <string role="key" value="content_w_resourcePaths"/>
+                        <unicode value="${content}"/>
+                    </dictionary>
+                </instance>`;
+            const option = (text: string, isCorrect: boolean, feedback = '') => `
+                <instance class="exe.engine.field.QuizOptionField">
+                    <dictionary>
+                        ${textArea('answerTextArea', text)}
+                        <string role="key" value="isCorrect"/>
+                        <bool value="${isCorrect ? 1 : 0}"/>
+                        ${feedback ? textArea('feedbackTextArea', feedback) : ''}
+                    </dictionary>
+                </instance>`;
+            const question = (fields: string, options: string[]) =>
+                createDomElement(`
+                    <dictionary>
+                        <string role="key" value="questions"/>
+                        <list>
+                            <instance class="exe.engine.field.QuizQuestionField">
+                                <dictionary>
+                                    ${textArea('questionTextArea', 'Pick one')}
+                                    ${fields}
+                                    <string role="key" value="options"/>
+                                    <list>${options.join('')}</list>
+                                </dictionary>
+                            </instance>
+                        </list>
+                    </dictionary>
+                `);
+            const firstQuestion = (dict: Element) =>
+                (handler.extractProperties(dict).questionsData as Record<string, unknown>[])[0];
+
+            it('keeps individual feedback with each option, including an option with none', () => {
+                handler.canHandle('exe.engine.eleccionmultiplefpdidevice.EleccionmultiplefpdIdevice');
+                const dict = question('', [
+                    option('Coal', false, '&lt;p&gt;Coal runs out&lt;/p&gt;'),
+                    option('Wind', true, '&lt;p&gt;Yes, it never runs out&lt;/p&gt;'),
+                    option('Gas', false, '&lt;p&gt;Gas runs out too&lt;/p&gt;'),
+                    option('Oil', false),
+                ]);
+
+                expect(firstQuestion(dict)).toMatchObject({
+                    answers: [
+                        [false, 'Coal', '<p>Coal runs out</p>'],
+                        [true, 'Wind', '<p>Yes, it never runs out</p>'],
+                        [false, 'Gas', '<p>Gas runs out too</p>'],
+                        [false, 'Oil'],
+                    ],
+                });
+                expect(firstQuestion(dict)).not.toHaveProperty('feedbackWrong');
+            });
+
+            it('keeps feedback separate even when several options have the same text', () => {
+                handler.canHandle('MultichoiceIdevice');
+                const dict = question('', [option('Wind', true, 'Renewable'), option('Wind', false, 'Wrong')]);
+
+                expect(firstQuestion(dict).answers).toEqual([
+                    [true, 'Wind', 'Renewable'],
+                    [false, 'Wind', 'Wrong'],
+                ]);
+            });
+
+            it('preserves the option text as literal text alongside feedback', () => {
+                handler.canHandle('MultichoiceIdevice');
+                const dict = question('', [option('a &amp;lt; b', false, 'No')]);
+
+                expect(firstQuestion(dict).answers).toEqual([[false, 'a < b', 'No']]);
+            });
+
+            it('preserves feedback even on a textless option', () => {
+                handler.canHandle('MultichoiceIdevice');
+                const dict = question('', [option('&lt;p&gt;&lt;/p&gt;', false, 'No')]);
+
+                expect(firstQuestion(dict).answers).toEqual([[false, '', 'No']]);
+            });
+
+            it('keeps the image source, alt and dimensions even when the image is the entire option', () => {
+                const image =
+                    '&lt;p&gt;&lt;img src=&quot;resources/a.png&quot; alt=&quot;Red&quot; width=&quot;45&quot; height=&quot;30&quot; class=&quot;decorative&quot;&gt;&lt;/p&gt;';
+                const dict = question('', [option(image, true), option('Text' + image, false, 'No')]);
+                const images = [{ src: 'resources/a.png', alt: 'Red', width: '45', height: '30' }];
+                expect(firstQuestion(dict).answers).toEqual([
+                    [true, '', '', images],
+                    [false, 'Text', 'No', images],
+                ]);
+            });
+
+            // Written as the HTML stored in the option, then escaped into the XML attribute.
+            const asXmlValue = (html: string) =>
+                html
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;')
+                    .replace(/\n/g, '&#10;');
+
+            it.each([
+                ['upper case tags', '<P><IMG SRC="UP.PNG" ALT="Up"></P>', [{ src: 'UP.PNG', alt: 'Up' }]],
+                ['unquoted values', '<img src=bare.png alt=bare>', [{ src: 'bare.png', alt: 'bare' }]],
+                ['a ">" inside a value', '<img alt="a > b" src="gt.png">', [{ src: 'gt.png', alt: 'a > b' }]],
+                [
+                    'single quotes and character references',
+                    "<img src='q.png' alt='it&#39;s &amp; &#xE1;&nbsp;b &copy;'>",
+                    [{ src: 'q.png', alt: "it's & á\u00a0b &copy;" }],
+                ],
+                [
+                    'a repeated attribute',
+                    '<img data-src="lazy.png" src="first.png" src="second.png">',
+                    [{ src: 'first.png', alt: '' }],
+                ],
+                [
+                    'a commented out image',
+                    '<!-- <img src="old.png"> --><img src="new.png">',
+                    [{ src: 'new.png', alt: '' }],
+                ],
+                [
+                    'line breaks and a relative width',
+                    '<img\nsrc="n.png"\nwidth="50%"\nheight="20">',
+                    [{ src: 'n.png', alt: '', height: '20' }],
+                ],
+                ['an unclosed value', '<img src="cut.png" alt="u"<p>next</p>', [{ src: 'cut.png', alt: 'u' }]],
+                ['an image written as text', 'a &lt;img src="fake.png"&gt;', undefined],
+                ['an image without source', '<img alt="none"><imgx src="x.png">', undefined],
+            ])('reads option images with %s', (_case, html, images) => {
+                handler.canHandle('MultichoiceIdevice');
+                const [answer] = firstQuestion(question('', [option(asXmlValue(html), true)])).answers as unknown[][];
+                expect(answer[3]).toEqual(images);
+            });
+
+            it.each([
+                ['a ">" inside an alt', '<p>Before <img alt="a > b" src="gt.png"> after</p>', 'Before after'],
+                ['a ">" inside a quoted value of an image alone', '<p><img src="x.png" alt=\'1 > 0\'></p>', ''],
+                ['an image written as text', '<p>a &lt;img alt="x"&gt;</p>', 'a <img alt="x">'],
+            ])('keeps no part of an image tag in the option text with %s', (_case, html, text) => {
+                handler.canHandle('MultichoiceIdevice');
+                const [answer] = firstQuestion(question('', [option(asXmlValue(html), true)])).answers as unknown[][];
+                expect(answer[1]).toBe(text);
+            });
+
+            it('should leave both feedbacks out when no option has one', () => {
+                handler.canHandle('MultichoiceIdevice');
+                const result = firstQuestion(question('', [option('Wind', true), option('Coal', false)]));
+
+                expect(result).not.toHaveProperty('feedbackRight');
+                expect(result).not.toHaveProperty('feedbackWrong');
+            });
+
+            it('should show the question feedback of a multiple choice whatever the answer', () => {
+                handler.canHandle('exe.engine.seleccionmultiplefpdidevice.SeleccionmultiplefpdIdevice');
+                const dict = question(textArea('feedbackTextArea', '&lt;p&gt;Wind and Sun&lt;/p&gt;'), [
+                    option('Wind', true),
+                    option('Sun', true),
+                    option('Coal', false),
+                ]);
+
+                expect(firstQuestion(dict)).toMatchObject({
+                    selectionType: 'multiple',
+                    feedbackRight: '<p>Wind and Sun</p>',
+                    feedbackWrong: '<p>Wind and Sun</p>',
+                });
+            });
+
+            it('separates shared question feedback from the feedback of each option', () => {
+                handler.canHandle('MultichoiceIdevice');
+                const dict = question(textArea('feedbackTextArea', 'General'), [
+                    option('Wind', true, 'Right'),
+                    option('Coal', false, 'Wrong'),
+                ]);
+
+                expect(firstQuestion(dict)).toMatchObject({
+                    feedbackRight: 'General',
+                    feedbackWrong: 'General',
+                    answers: [
+                        [true, 'Wind', 'Right'],
+                        [false, 'Coal', 'Wrong'],
+                    ],
+                });
+            });
         });
 
         it('should include eXeFormInstructions when present', () => {
@@ -1141,6 +1391,10 @@ describe('TrueFalseHandler', () => {
 
         it('should handle VerdaderoFalsoFPDIdevice', () => {
             expect(handler.canHandle('VerdaderoFalsoFPDIdevice')).toBe(true);
+        });
+
+        it('should handle the FPD class as eXe 2.9 stores it (issue #2930)', () => {
+            expect(handler.canHandle('exe.engine.verdaderofalsofpdidevice.VerdaderofalsofpdIdevice')).toBe(true);
         });
 
         it('should not handle MultichoiceIdevice', () => {
@@ -1263,6 +1517,55 @@ describe('TrueFalseHandler', () => {
             const questions = props.questionsGame as { question: string; solution: number }[];
             expect(questions[0].question).toBe('Water boils at 100C');
             expect(questions[0].solution).toBe(1); // true = 1
+        });
+
+        describe('questions with an empty statement (issue #2930)', () => {
+            /** One FPD question whose statement is empty; `fields` adds its other text areas. */
+            const emptyStatement = (fields: string) =>
+                createDomElement(`
+                <dictionary>
+                    <string role="key" value="questions"/>
+                    <list>
+                        <instance class="exe.engine.verdaderofalsofpdidevice.TrueFalseQuestion">
+                            <dictionary>
+                                <string role="key" value="questionTextArea"/>
+                                <instance class="exe.engine.field.TextAreaField">
+                                    <dictionary>
+                                        <string role="key" value="content_w_resourcePaths"/>
+                                        <unicode value=""/>
+                                    </dictionary>
+                                </instance>
+                                ${fields}
+                                <string role="key" value="isCorrect"/>
+                                <bool value="0"/>
+                            </dictionary>
+                        </instance>
+                    </list>
+                </dictionary>
+            `);
+            const textArea = (key: string, content: string) => `
+                <string role="key" value="${key}"/>
+                <instance class="exe.engine.field.TextAreaField">
+                    <dictionary>
+                        <string role="key" value="content_w_resourcePaths"/>
+                        <unicode value="${content}"/>
+                    </dictionary>
+                </instance>`;
+
+            it.each([
+                ['feedback', textArea('feedbackTextArea', 'It melts at 0C'), 'It melts at 0C', ''],
+                ['hint', textArea('hintTextArea', 'Think of ice'), '', 'Think of ice'],
+            ])('should keep it when the author wrote its %s', (_field, fields, feedback, suggestion) => {
+                const questions = handler.extractProperties(emptyStatement(fields)).questionsGame;
+
+                expect(questions).toEqual([
+                    { question: '', legacyEmptyStatement: true, feedback, suggestion, solution: 0 },
+                ]);
+            });
+
+            it('should drop it when every field is empty', () => {
+                expect(handler.extractProperties(emptyStatement(textArea('feedbackTextArea', '')))).toEqual({});
+            });
         });
 
         it('should extract hint as suggestion', () => {
@@ -1448,6 +1751,10 @@ describe('FillHandler', () => {
 
         it('should handle ClozelangfpdIdevice', () => {
             expect(handler.canHandle('ClozelangfpdIdevice')).toBe(true);
+        });
+
+        it('should handle ClozefpdIdevice (issue #2930)', () => {
+            expect(handler.canHandle('exe.engine.clozefpdidevice.ClozefpdIdevice')).toBe(true);
         });
 
         it('should not handle TrueFalseIdevice', () => {
@@ -1657,7 +1964,7 @@ describe('FillHandler', () => {
             expect(props.eXeFormInstructions).toBe('Instructions here');
         });
 
-        it('should include eXeIdeviceTextAfter from feedback', () => {
+        it('should keep the feedback as eXeIdeviceTextAfter when there is no question', () => {
             const dict = createDomElement(`
                 <dictionary>
                     <string role="key" value="feedback"/>
@@ -1671,6 +1978,120 @@ describe('FillHandler', () => {
             `);
             const props = handler.extractProperties(dict);
             expect(props.eXeIdeviceTextAfter).toBe('Completed!');
+        });
+
+        describe('marking options and feedback (issue #2930)', () => {
+            const cloze = (flags: string, extra = '', fieldClass = 'exe.engine.field.ClozeField') =>
+                createDomElement(`
+                    <dictionary>
+                        <string role="key" value="_content"/>
+                        <instance class="${fieldClass}">
+                            <dictionary>
+                                <string role="key" value="_encodedContent"/>
+                                <unicode value="The &lt;u&gt;Sun&lt;/u&gt; is a star"/>
+                                ${flags}
+                            </dictionary>
+                        </instance>
+                        ${extra}
+                    </dictionary>
+                `);
+            const flag = (key: string, value: boolean) =>
+                `<string role="key" value="${key}"/><bool value="${value ? 1 : 0}"/>`;
+            const feedback = `
+                <string role="key" value="feedback"/>
+                <instance class="exe.engine.field.TextAreaField">
+                    <dictionary>
+                        <string role="key" value="content_w_resourcePaths"/>
+                        <unicode value="&lt;p&gt;The word was: Sun&lt;/p&gt;"/>
+                    </dictionary>
+                </instance>`;
+
+            it.each([
+                [true, true],
+                [true, false],
+                [false, true],
+                [false, false],
+            ])('should read checkCaps=%s and strictMarking=%s from the ClozeField', (checkCaps, strictMarking) => {
+                const dict = cloze(flag('checkCaps', checkCaps) + flag('strictMarking', strictMarking));
+                const props = handler.extractProperties(dict);
+
+                expect(props.questionsData).toEqual([
+                    expect.objectContaining({ capitalization: checkCaps, strict: strictMarking }),
+                ]);
+            });
+
+            it('should read the options of the FPD Clozelang field', () => {
+                const dict = cloze(
+                    flag('strictMarking', true) + flag('checkCaps', true) + flag('instantMarking', true),
+                    '',
+                    'exe.engine.clozelangfpdidevice.ClozelangField',
+                );
+                const questions = handler.extractProperties(dict).questionsData as Record<string, unknown>[];
+
+                expect(questions[0]).toMatchObject({ capitalization: true, strict: true });
+            });
+
+            it('should not check case nor mark strictly when the ClozeField has no options', () => {
+                const questions = handler.extractProperties(cloze('')).questionsData as Record<string, unknown>[];
+
+                expect(questions[0]).toMatchObject({ capitalization: false, strict: false });
+            });
+
+            it('preserves instant marking and the score toggle per legacy question', () => {
+                const props = handler.extractProperties(cloze(flag('instantMarking', true) + flag('showScore', false)));
+                expect(props.questionsData).toMatchObject([
+                    { legacyCloze: { instantMarking: true, showScore: false } },
+                ]);
+
+                expect(props).not.toHaveProperty('ignoreCaps');
+                expect(props).not.toHaveProperty('strictMarking');
+                expect(props).not.toHaveProperty('instantMarking');
+            });
+
+            it('reads the options of the field that supplied the text', () => {
+                const dict = createDomElement(`<dictionary>
+                    <string role="key" value="_content"/><instance class="unused"><dictionary/></instance>
+                    <string role="key" value="_cloze"/><instance class="exe.engine.field.ClozeField"><dictionary>
+                    <string role="key" value="clozeText"/><unicode value="&lt;u&gt;|red|rouge|&lt;/u&gt;"/>
+                    ${flag('checkCaps', true)}
+                    </dictionary></instance></dictionary>`);
+                expect(handler.extractProperties(dict).questionsData).toMatchObject([
+                    {
+                        answers: ['|red|rouge|'],
+                        capitalization: true,
+                        legacyCloze: { instantMarking: false, showScore: true },
+                    },
+                ]);
+            });
+
+            it('should show the feedback only once the learner checks the answers', () => {
+                const props = handler.extractProperties(cloze('', feedback));
+
+                expect(props).not.toHaveProperty('eXeIdeviceTextAfter');
+                expect(props.questionsData).toEqual([
+                    expect.objectContaining({
+                        feedbackRight: '<p>The word was: Sun</p>',
+                        feedbackWrong: '<p>The word was: Sun</p>',
+                    }),
+                ]);
+            });
+
+            it('should read the options of a cloze field found by its class', () => {
+                const dict = createDomElement(`
+                    <dictionary>
+                        <instance class="exe.engine.field.ClozeField">
+                            <dictionary>
+                                <string role="key" value="_encodedContent"/>
+                                <unicode value="Test &lt;u&gt;answer&lt;/u&gt;"/>
+                                ${flag('checkCaps', true)}
+                            </dictionary>
+                        </instance>
+                    </dictionary>
+                `);
+                const questions = handler.extractProperties(dict).questionsData as Record<string, unknown>[];
+
+                expect(questions[0]).toMatchObject({ capitalization: true, strict: false });
+            });
         });
 
         it('should normalize variant cloze formats', () => {
