@@ -347,9 +347,16 @@ function generateComponentPropertyEntry(key: string, value: string): string {
 /**
  * Escape XML special characters
  */
+// XML 1.0 forbids the C0 control characters except tab (\x09), line feed (\x0A) and carriage
+// return (\x0D). Leaving them in the text produces an .ode file that is not well-formed XML, so
+// the project can no longer be reopened. They carry no visible content, so we drop them.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: these control characters are exactly the ones XML 1.0 forbids, matched on purpose to strip them.
+const INVALID_XML_CHARS = /[\x00-\x08\x0B\x0C\x0E-\x1F]/g;
+
 export function escapeXml(str: string | null | undefined): string {
     if (!str) return '';
     return String(str)
+        .replace(INVALID_XML_CHARS, '')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
@@ -364,6 +371,11 @@ export function escapeXml(str: string | null | undefined): string {
  */
 export function escapeCdata(str: string | null | undefined): string {
     if (!str) return '';
-    // Replace ]]> with ]]]]><![CDATA[> to split the CDATA section
-    return String(str).replace(/\]\]>/g, ']]]]><![CDATA[>');
+    return (
+        String(str)
+            // CDATA cannot contain XML-forbidden control characters either (see escapeXml).
+            .replace(INVALID_XML_CHARS, '')
+            // Replace ]]> with ]]]]><![CDATA[> to split the CDATA section
+            .replace(/\]\]>/g, ']]]]><![CDATA[>')
+    );
 }
