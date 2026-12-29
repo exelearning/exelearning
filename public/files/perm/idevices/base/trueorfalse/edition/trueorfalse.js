@@ -462,29 +462,49 @@ var $exeDevice = {
 
     enable() {
         $exeDevice.loadPreviousValues();
-        $exeDevice.toggleProgressReport($('#tofEIsTest').is(':checked'));
+        $exeDevice.toggleGrading($('#tofEIsTest').is(':checked'));
         $exeDevice.addEvents();
         $exeDevice.showQuestion(0);
     },
 
     /**
-     * Offer the progress report only in quiz mode.
+     * Offer the grading controls only in quiz mode.
      *
      * Outside it the activity is a self-check: every answer is marked as it is
      * given, there is no final score, `gameStarted` never rises and the shared
-     * gamification layer refuses every report. The control used to sit in a
-     * container this iDevice showed and hid with the mode; moving it to the
-     * Grading tab left it permanently on screen, so the author could switch it
-     * on, save, and have validateData drop it without a word.
+     * gamification layer refuses every report. SCORM, the progress report and
+     * the minimum score have nothing to act on, so a notice takes their place
+     * and says how to get them (#2929).
      *
-     * Hidden rather than merely ignored, and validateData still reads it only
-     * in quiz mode: a box ticked before the mode was turned off is stale, and
-     * saving it would promise a report that can never be written.
+     * The tab is composed by the shared library for every iDevice. Its contents
+     * are wrapped here, inside this iDevice's own form, so hiding them needs no
+     * change there and leaves the inner state of each control alone.
+     *
+     * The SCORM choice goes back to "do not save" when the controls are hidden:
+     * validateData rejects a SCORM score without quiz mode, and the author
+     * could not reach the option that blocks the save.
      *
      * @param {boolean} show Whether quiz mode is on.
      */
-    toggleProgressReport(show) {
-        $('.exe-progress-report-wrapper').toggleClass('d-none', !show);
+    toggleGrading(show) {
+        const $form = $('#trueorfalseIdeviceForm');
+        if (!$form.find('#tofEGradingControls').length) {
+            const $tab = $form
+                .find('#eXeGameSCORMNoSave')
+                .closest('.exe-form-tab');
+            $tab.wrapInner('<div id="tofEGradingControls"></div>');
+            $('<div id="tofEGradingNotice" class="alert alert-info"></div>')
+                .text(_('Enable the Test option in the iDevice settings.'))
+                .prependTo($tab);
+        }
+        $form.find('#tofEGradingControls').toggleClass('d-none', !show);
+        $form.find('#tofEGradingNotice').toggleClass('d-none', show);
+        if (!show) {
+            $form
+                .find('#eXeGameSCORMNoSave')
+                .prop('checked', true)
+                .trigger('change');
+        }
     },
 
     showEditor($activeEditor, $link) {
@@ -625,7 +645,7 @@ var $exeDevice = {
 
             $timeDiv.toggleClass('d-none', !show).toggleClass('d-flex', show);
             $attemptsDiv.toggleClass('d-none', !show).toggleClass('d-flex', show);
-            $exeDevice.toggleProgressReport(show);
+            $exeDevice.toggleGrading(show);
         });
 
         $('#tofEPercentageQuestions')
@@ -910,7 +930,6 @@ var $exeDevice = {
                 .removeClass('d-flex')
                 .addClass('d-none');
         }
-        $exeDevice.toggleProgressReport(!!game.isTest);
 
         $exeDevice.updateQuestionsNumber();
         game.weighted =
@@ -923,6 +942,8 @@ var $exeDevice = {
             game.repeatActivity,
             game.weighted
         );
+        // Last: it clears a SCORM choice that quiz mode does not back.
+        $exeDevice.toggleGrading(!!game.isTest);
     },
 
     save: function () {
