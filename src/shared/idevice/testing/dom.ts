@@ -38,6 +38,16 @@ export function installDom(): () => void {
     };
 }
 
+/** Replace a global that may not be there: other specs delete `navigator`. Returns the function that puts it back. */
+export function replaceGlobal(name: string, value: unknown): () => void {
+    const before = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+    return () => {
+        if (before) Object.defineProperty(globalThis, name, before);
+        else delete (globalThis as Record<string, unknown>)[name];
+    };
+}
+
 export const query = <T extends HTMLElement = HTMLElement>(selector: string, root: ParentNode = document): T => {
     const element = root.querySelector<T>(selector);
     if (!element) throw new Error(`Not found: ${selector}`);

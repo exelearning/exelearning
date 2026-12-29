@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { installDom } from '../testing/dom';
+import { installDom, replaceGlobal } from '../testing/dom';
 import { aiAvailable, assistants, contentLanguage, copyText, openAssistant, preferredAssistant } from './aiAssistants';
 
 const ONE = 'https://one.example/?q=';
@@ -7,17 +7,17 @@ const TWO = 'https://two.example/new?q=';
 
 describe('assistants, language and clipboard', () => {
     let restore: () => void;
-    let navigatorBefore: PropertyDescriptor | undefined;
+    let putBack: () => void;
     const setApp = (app: unknown) => Object.assign(window, { eXeLearning: { app } });
     const setClipboard = (clipboard: unknown) =>
         Object.defineProperty(globalThis, 'navigator', { value: { clipboard }, configurable: true });
 
     beforeEach(() => {
         restore = installDom();
-        navigatorBefore = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+        putBack = replaceGlobal('navigator', {});
     });
     afterEach(() => {
-        if (navigatorBefore) Object.defineProperty(globalThis, 'navigator', navigatorBefore);
+        putBack();
         restore();
     });
 

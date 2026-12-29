@@ -270,8 +270,14 @@ test.describe('form-builder iDevice', () => {
         await expect(item.locator('.IFPP-ComponentScore')).toHaveText('10');
     });
 
-    test('creates questions with the answer of an AI assistant', async ({ authenticatedPage: page, createProject }) => {
-        await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    test('creates questions with the answer of an AI assistant', async ({
+        authenticatedPage: page,
+        createProject,
+        browserName,
+    }) => {
+        // Firefox has no such permission: there, only what the panel shows can be checked.
+        const canRead = browserName === 'chromium';
+        if (canRead) await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
         const projectUuid = await createProject(page, 'Form builder AI');
         await openWorkarea(page, projectUuid);
         await addIdevice(page, 'form-builder');
@@ -294,7 +300,8 @@ test.describe('form-builder iDevice', () => {
         await expect(answer).toBeFocused();
         await expect(panel).toContainText('Copied. Paste it');
         await expect(topic).toBeHidden();
-        const copied = await page.evaluate(() => navigator.clipboard.readText());
+        const request = await panel.locator('textarea[readonly]').inputValue();
+        const copied = canRead ? await page.evaluate(() => navigator.clipboard.readText()) : request;
         expect(copied).toContain('Write 10 questions about this topic: Fractions');
         expect(copied).toContain('"type":"multiple-choice"');
         expect(copied).not.toContain('hint');

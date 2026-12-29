@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { buttonNamed, installDom, query, type } from './dom';
+import { buttonNamed, installDom, query, replaceGlobal, type } from './dom';
 
 describe('document for the specs', () => {
     it('installs a document and puts back what there was', () => {
@@ -10,6 +10,17 @@ describe('document for the specs', () => {
         expect([_('One'), c_('Two'), window.confirm('Sure?')]).toEqual(['One', 'Two', true]);
         restore();
         expect(names.map(name => Object.getOwnPropertyDescriptor(globalThis, name))).toEqual(before);
+    });
+
+    it('replaces a global and puts it back, also when it was not there', () => {
+        const globals = globalThis as Record<string, unknown>;
+        const putBack = replaceGlobal('kitProbe', 1);
+        const putBackFirst = replaceGlobal('kitProbe', 2);
+        expect(globals.kitProbe).toBe(2);
+        putBackFirst();
+        expect(globals.kitProbe).toBe(1);
+        putBack();
+        expect('kitProbe' in globals).toBe(false);
     });
 
     it('finds elements or says which one is missing, and types as an author', () => {

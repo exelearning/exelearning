@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { Issue } from '../contract.types';
 import { asId, asString, newId } from '../data';
-import { buttonNamed, installDom, query, type } from '../testing/dom';
+import { buttonNamed, installDom, query, replaceGlobal, type } from '../testing/dom';
 import { type AiSource, pendingAnswer } from './aiPanel';
 import { h } from './dom';
 import { EditionForm } from './form';
@@ -173,11 +173,10 @@ describe('panel to create with AI', () => {
         type(field('count'), 'x');
         const request = query<HTMLTextAreaElement>('#exe-kit-words-ai-request').value;
         expect(request).toContain('Write 10 words about the sea\nEasy ones.');
-        const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator')!;
-        Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true });
+        const putBack = replaceGlobal('navigator', {});
         buttonNamed('Copy the request').click();
         await settle();
-        Object.defineProperty(globalThis, 'navigator', before);
+        putBack();
         expect(document.body.textContent).toContain('It could not be copied.');
     });
 
@@ -349,11 +348,10 @@ describe('panel to create with AI', () => {
         expect(opened()).toEqual([true, false]);
         type(field('topic'), 'the sea');
         document.execCommand = () => false;
-        const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator')!;
-        Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true });
+        const putBack = replaceGlobal('navigator', {});
         buttonNamed('Copy the request').click();
         await settle();
-        Object.defineProperty(globalThis, 'navigator', before);
+        putBack();
         expect(opened()).toEqual([true, false]);
         document.execCommand = () => true;
         buttonNamed('Copy the request').click();
