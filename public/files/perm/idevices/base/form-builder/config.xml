@@ -1,0 +1,36 @@
+<?xml version="1.0"?>
+<idevice>
+    <name>form-builder</name>
+    <title>Form builder</title>
+    <css-class>form-builder</css-class>
+    <category>Assessment and tracking</category>
+    <icon>
+        <name>form-builder-icon</name>
+        <url>form-builder-icon.svg</url>
+        <type>img</type>
+    </icon>
+    <version>1.0</version>
+    <api-version>3.0</api-version>
+    <component-type>json</component-type>
+    <location>location</location>
+    <location-type>location type</location-type>
+    <edition-js>
+        <filename>form-builder.js</filename>
+    </edition-js>
+    <edition-css>
+        <filename>form-builder.css</filename>
+    </edition-css>
+    <export-js>
+        <filename>form-builder.js</filename>
+    </export-js>
+    <export-css>
+        <filename>form-builder.css</filename>
+    </export-css>
+    <export-template-filename>form-builder.html</export-template-filename>
+    <author>eXeLearning</author>
+    <author-url>https://exelearning.net</author-url>
+    <license>AGPL-3.0</license>
+    <license-url>https://www.gnu.org/licenses/agpl-3.0.html</license-url>
+    <description>Questions with one right answer. Reference iDevice of the shared kit in src/shared/idevice.</description>
+    <downloadable>0</downloadable>
+</idevice>

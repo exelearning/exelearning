@@ -2235,6 +2235,44 @@ describe('IdevicesEngine', () => {
             expect(style.getAttribute('status')).toBe('edition');
         });
 
+        describe('order with the styles of the theme', () => {
+            const idevice = { id: 'text', pathEdition: '/path/edition/', pathExport: '/path/export/' };
+            const addTheme = (name) => {
+                const theme = document.createElement('style');
+                theme.className = 'exe theme-style';
+                theme.id = name;
+                document.head.append(theme);
+                return theme;
+            };
+            const order = (...elements) =>
+                [...document.head.children].filter((element) => elements.includes(element));
+
+            afterEach(() => {
+                document.head.querySelectorAll('.theme-style, [idevice]').forEach((element) => element.remove());
+            });
+
+            it('puts the exported view before every style of the theme, in loading order', async () => {
+                const [first, second] = [addTheme('first'), addTheme('second')];
+                const one = await engine.loadStyleByInsertingIt('/one.css', idevice, 'export');
+                const two = await engine.loadStyleByInsertingIt('/two.css', idevice, 'export');
+
+                expect(order(first, second, one, two)).toEqual([one, two, first, second]);
+            });
+
+            it('keeps the edition form after the theme', async () => {
+                const theme = addTheme('theme');
+                const style = await engine.loadStyleByInsertingIt('/form.css', idevice, 'edition');
+
+                expect(order(theme, style)).toEqual([theme, style]);
+            });
+
+            it('goes last when there is no theme yet', async () => {
+                const style = await engine.loadStyleByInsertingIt('/one.css', idevice, 'export');
+
+                expect(document.head.lastElementChild).toBe(style);
+            });
+        });
+
         describe('CSS URL rewriting', () => {
             it('rewrites relative URLs without quotes', async () => {
                 const idevice = { id: 'text', pathEdition: '/path/edition/', pathExport: 'http://localhost/export/' };

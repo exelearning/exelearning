@@ -53,7 +53,7 @@
     // text inside <u> blanks (never by the surrounding stem). Other JSON iDevices
     // keep the top-level-only behaviour because their runtime escapes/transforms
     // text in ways incompatible with pre-rendered SVG (see audit: scrambled-list).
-    const RECURSIVE_JSON_LATEX_IDEVICES = new Set(['trueorfalse', 'adaptative-quiz', 'scrambled-list', 'form']);
+    const RECURSIVE_JSON_LATEX_IDEVICES = new Set(['trueorfalse', 'adaptative-quiz', 'scrambled-list', 'form', 'form-builder']);
 
     // JSON keys whose values are compared/used verbatim at runtime, or rendered in a
     // context that cannot show an SVG (access codes, identifiers, button labels placed

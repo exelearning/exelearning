@@ -31,6 +31,7 @@ import { GuessWorksheetAdapter } from './GuessWorksheetAdapter';
 import { QuickQuestionsWorksheetAdapter } from './QuickQuestionsWorksheetAdapter';
 import { PadlockWorksheetAdapter } from './PadlockWorksheetAdapter';
 import { PeriodicTableWorksheetAdapter } from './PeriodicTableWorksheetAdapter';
+import { FormBuilderWorksheetAdapter } from './FormBuilderWorksheetAdapter';
 import { FormWorksheetAdapter } from './FormWorksheetAdapter';
 import { RelateWorksheetAdapter } from './RelateWorksheetAdapter';
 import { RubricWorksheetAdapter } from './RubricWorksheetAdapter';
@@ -66,6 +67,7 @@ const ADAPTERS: readonly WorksheetAdapter[] = [
     ChecklistWorksheetAdapter,
     SelectMediaFilesWorksheetAdapter,
     PeriodicTableWorksheetAdapter,
+    FormBuilderWorksheetAdapter,
     FormWorksheetAdapter,
     ScrambledListWorksheetAdapter,
     TrueOrFalseWorksheetAdapter,

@@ -1769,6 +1769,18 @@ describe('LatexPreRenderer', () => {
             expect(newJsonData.options[2]).toBe('plain');
         });
 
+        test('recursively pre-renders nested LaTeX for form-builder questions', async () => {
+            const data = JSON.stringify({ questions: [{ text: '\\(x^2\\)' }] }).replace(/"/g, '&quot;');
+            const html = `<div class="idevice_node form-builder" data-idevice-type="form-builder" data-idevice-json-data="${data}"></div>`;
+
+            const result = await LatexPreRenderer.preRender(html);
+
+            const doc = new globalThis.DOMParser().parseFromString(result.html, 'text/html');
+            const element = doc.querySelector('[data-idevice-json-data]');
+            const { questions } = JSON.parse(element.getAttribute('data-idevice-json-data'));
+            expect(questions[0].text).toContain('exe-math-rendered');
+        });
+
         test('recursively pre-renders nested LaTeX for form questions', async () => {
             const jsonData = {
                 eXeFormInstructions: '<p>Intro \\(a\\)</p>',

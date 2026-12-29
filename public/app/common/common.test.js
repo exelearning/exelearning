@@ -1833,6 +1833,26 @@ describe('common.js $exe helpers', () => {
       loadMathJaxSpy.mockRestore();
     });
 
+    it('init tells rendered formulas in the data of a JSON iDevice from pending ones', () => {
+      const show = (text) => {
+        const rendered = '<span class="exe-math-rendered" data-latex="\\(x^2\\)"><svg></svg></span>';
+        document.body.innerHTML = `<div class="idevice_node">${rendered}</div>`;
+        const data = JSON.stringify({ questions: [{ text: rendered + text }] });
+        document.querySelector('.idevice_node').setAttribute('data-idevice-json-data', data);
+      };
+      const loadMathJaxSpy = vi.spyOn(global.$exe.math, 'loadMathJax').mockImplementation(() => {});
+
+      show('');
+      global.$exe.math.init();
+      expect(loadMathJaxSpy).not.toHaveBeenCalled();
+
+      show(' \\(y\\)');
+      global.$exe.math.init();
+      expect(loadMathJaxSpy).toHaveBeenCalled();
+
+      loadMathJaxSpy.mockRestore();
+    });
+
     it('init loads MathJax for mixed content (pre-rendered + pending raw LaTeX)', () => {
       document.body.innerHTML = `
         <span class="exe-math-rendered" data-latex="\\(x^2\\)">
@@ -5237,6 +5257,19 @@ describe('common.js $exeDevices', () => {
       expect(dateParts.length).toBe(3);
       const timeParts = parts[1].split(':');
       expect(timeParts.length).toBe(3);
+    });
+
+    // The pages of an ePub are XHTML: a tag left open there is an exception, and
+    // the learner gets no icon.
+    it('showEvaluationIcon writes markup that is valid XML', () => {
+      document.body.innerHTML = '<div class="game-IDevice"><div id="game-xml"></div></div>';
+      const prepend = vi.spyOn($.fn, 'prepend');
+      const msgs = { msgSuccessfulActivity: 'Passed: %s' };
+      getReport().showEvaluationIcon({ main: 'game-xml', idevice: 'game-IDevice', idevicePath: 'p/', msgs }, 2, 10);
+      const [markup] = prepend.mock.calls[0];
+      prepend.mockRestore();
+      expect(markup).toContain('p/exequexthits.svg');
+      expect(markup).toMatch(/<img [^>]*\/>/);
     });
 
     // showEvaluationIcon builds its image from the iDevice's own export folder:

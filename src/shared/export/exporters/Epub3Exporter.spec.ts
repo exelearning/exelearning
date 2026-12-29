@@ -781,6 +781,42 @@ describe('Epub3Exporter', () => {
             expect(indexXhtml).toContain('<!DOCTYPE html>');
         });
 
+        it('should keep pages valid XHTML when a pre-renderer returns them as HTML', async () => {
+            // What the browser pre-renderers do: parse the page and serialize it back as HTML.
+            const asHtml = (page: string) =>
+                `<!DOCTYPE html>\n${page.slice(page.indexOf('<html')).replace(/\s*\/>/g, '>')}`;
+            const latex = (page: string) =>
+                asHtml(page).replace(
+                    '</body>',
+                    '<p>A<br>B&nbsp;<svg xmlns="http://www.w3.org/2000/svg"></svg></p></body>',
+                );
+
+            for (const hook of ['preRenderLatex', 'preRenderMermaid']) {
+                zip.files.clear();
+                await exporter.export({
+                    [hook]: async (page: string) => ({
+                        html: latex(page),
+                        hasLatex: true,
+                        latexRendered: true,
+                        hasMermaid: true,
+                        mermaidRendered: true,
+                        count: 1,
+                    }),
+                });
+
+                const page = zip.files.get('EPUB/index.xhtml') as string;
+                expect(page).toContain('<p>A<br/>B');
+                expect(page).toMatch(/<meta charset="[^"]*"\/>/i);
+                expect(page.match(/<html[^>]*>/)?.[0].match(/ xmlns=/g)).toHaveLength(1);
+                const errors: string[] = [];
+                new XmldomDOMParser({ onError: (_level, message) => errors.push(message) }).parseFromString(
+                    page,
+                    'application/xhtml+xml',
+                );
+                expect(errors).toEqual([]);
+            }
+        });
+
         it('should use self-closing void elements in XHTML', async () => {
             // Create document with void elements
             const pagesWithVoid: ExportPage[] = [

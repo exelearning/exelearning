@@ -159,7 +159,7 @@ export class Epub3Exporter extends BaseExporter {
 
             for (let i = 0; i < pages.length; i++) {
                 const page = pages[i];
-                let xhtml = this.generatePageXhtml(
+                const pageXhtml = this.generatePageXhtml(
                     page,
                     pages,
                     meta,
@@ -171,6 +171,7 @@ export class Epub3Exporter extends BaseExporter {
                     materialIconDataUris,
                     internalPageTargets,
                 );
+                let xhtml = pageXhtml;
 
                 // Pre-render LaTeX ONLY if addMathJax is false
                 // When MathJax is included, let it process LaTeX at runtime for full UX
@@ -220,6 +221,12 @@ export class Epub3Exporter extends BaseExporter {
                     } catch (error) {
                         // Fail silently for optional pre-rendering
                     }
+                }
+
+                // The browser pre-renderers return the page serialized as HTML, with <meta>, <link> or <br>
+                // left open. A reader refuses that page whole, so make it XHTML again.
+                if (xhtml !== pageXhtml) {
+                    xhtml = this.htmlToXhtml(xhtml, meta.language || 'en', internalPageTargets);
                 }
 
                 // Use unique filename from the map (handles title collisions)
@@ -807,6 +814,7 @@ export class Epub3Exporter extends BaseExporter {
         }
         prepared = prepared.replace(/<html([^>]*)>/i, (_match, attrs) => {
             const cleanAttrs = attrs
+                .replace(/\s+xmlns=["'][^"']*["']/gi, '')
                 .replace(/\s+xml:lang=["'][^"']*["']/gi, '')
                 .replace(/\s+lang=["'][^"']*["']/gi, '');
             return `<html xmlns="${EPUB3_NAMESPACES.XHTML}" xml:lang="${lang}" lang="${lang}"${cleanAttrs}>`;

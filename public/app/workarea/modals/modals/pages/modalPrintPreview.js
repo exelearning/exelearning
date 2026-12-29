@@ -656,6 +656,7 @@ export default class ModalPrintPreview {
             'select-media-files': _('Select multimedia'),
             'periodic-table': _('Periodic table'),
             form: _('Form'),
+            'form-builder': _('Form builder'),
             'scrambled-list': _('Scrambled list'),
             trueorfalse: _('True or false'),
             'adaptative-quiz': _('Adaptative quiz'),

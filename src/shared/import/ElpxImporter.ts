@@ -62,6 +62,7 @@ import {
 import type { ZipDecompressionLimits, ArchiveInspection, ArchiveEntryInfo } from './importPolicy';
 
 import { LegacyXmlParser } from './LegacyXmlParser';
+import { importForm, loadTextsOfProject } from '../../idevices/form-builder/importForm';
 import { generateId } from '../ids';
 import type { LegacyParseResult, LegacyPage, LegacyBlock, LegacyIdevice, LegacyMetadata } from './LegacyXmlParser';
 import { generateOdeId } from '../export/utils/odeId';
@@ -691,6 +692,10 @@ export class ElpxImporter {
         // Phase 3: Importing structure (50-80%)
         this.reportProgress('structure', 50, 'Importing structure...');
 
+        // Added to a project whose language is not known, its texts could not be put back.
+        const openLanguage = metadata.get('language') as string | undefined;
+        if (clearExisting || openLanguage) await loadTextsOfProject(metadataValues.language);
+
         // Wrap all Yjs operations in a single transaction
         this.logger.log('[ElpxImporter] Starting Yjs transaction...');
         try {
@@ -741,6 +746,8 @@ export class ElpxImporter {
         } catch (transactionErr) {
             this.logger.error('[ElpxImporter] TRANSACTION ERROR:', transactionErr);
             throw transactionErr;
+        } finally {
+            if (!clearExisting) await loadTextsOfProject(openLanguage);
         }
 
         // Phase 4: Precaching assets (80-100%)
@@ -809,6 +816,10 @@ export class ElpxImporter {
         // Phase 3: Importing structure (50-80%)
         this.reportProgress('structure', 50, 'Importing structure...');
 
+        // Added to a project whose language is not known, its texts could not be put back.
+        const openLanguage = metadata.get('language') as string | undefined;
+        if (clearExisting || openLanguage) await loadTextsOfProject(parsedData.meta.language);
+
         // Wrap all Yjs operations in a single transaction
         this.logger.log('[ElpxImporter] Starting Yjs transaction for legacy import...');
         try {
@@ -859,6 +870,8 @@ export class ElpxImporter {
         } catch (transactionErr) {
             this.logger.error('[ElpxImporter] LEGACY TRANSACTION ERROR:', transactionErr);
             throw transactionErr;
+        } finally {
+            if (!clearExisting) await loadTextsOfProject(openLanguage);
         }
 
         // Phase 4: Precaching assets (80-100%)
@@ -1854,7 +1867,8 @@ export class ElpxImporter {
     /**
      * Create Y.Map from plain component data (called INSIDE transaction)
      */
-    private createComponentYMap(compData: ComponentData): Y.Map<unknown> {
+    private createComponentYMap(original: ComponentData): Y.Map<unknown> {
+        const compData = importForm(original);
         const compMap = new Y.Map();
 
         compMap.set('id', compData.id);

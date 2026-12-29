@@ -61,6 +61,7 @@ export function getIdeviceConfig(type: string): IdeviceConfigCache {
         // iDevices with <component-type>json</component-type> in config.xml
         'image-gallery',
         'form',
+        'form-builder',
         'casestudy',
         'case-study',
         'example',
