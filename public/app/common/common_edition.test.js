@@ -1784,6 +1784,32 @@ describe('common_edition.js', () => {
       });
     });
 
+    describe('electric circuits (gameId 11)', () => {
+      const promptText = () =>
+        globalThis.$exeDevicesEdition.iDevice.gamification.share.buildIAPromptText(11);
+
+      it('targets the CircuiTikZ version bundled with TikZJax', () => {
+        const text = promptText();
+        expect(text).toContain('CircuiTikZ version 1.0');
+        expect(text).not.toContain('0.9.6');
+        expect(text).not.toContain('1.0 or later');
+      });
+
+      it('lists the LED and the logic gates under their CircuiTikZ names', () => {
+        const text = promptText();
+        expect(text).toContain('leD (LED)');
+        expect(text).toContain('and port, or port, not port, nand port, nor port');
+        // CircuiTikZ defines neither `lD` nor any `... gate` shape (#2935).
+        expect(text).not.toMatch(/\blD\b/);
+        expect(text).not.toMatch(/\b(?:and|or|not|nand|nor) gate\b/);
+      });
+
+      it('asks for subscripts in math mode', () => {
+        // Outside math mode, l=R_1 aborts the compile with "Missing $ inserted".
+        expect(promptText()).toContain('Write subscripts in math mode (for example l=$R_1$ or v=$V_1$, not l=R_1)');
+      });
+    });
+
     it('cleanText removes extra spaces and trims', () => {
       const result = globalThis.$exeDevicesEdition.iDevice.gamification.share.cleanText('  line1  \n  line2  ');
       expect(result).toBe('line1\nline2');
