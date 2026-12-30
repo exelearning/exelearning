@@ -99,6 +99,9 @@ We will use Option 1.
   (`writeAssetPath()`): `a"b.png` becomes `%61%22%62%2E%70%6E%67`. They are the paths that the text around them
   could not hold (quotes, angle brackets, backslashes, control characters and line separators), and the ones
   that would be read as another file of the project together with the text that follows.
+- If another file has that exact encoded spelling, the encoded path starts with a current-directory segment
+  (`./%61%22%62%2E%70%6E%67`). The literal attachment keeps its original spelling. Readers remove the extra
+  segment only when decoding a path. ZIP names and the URLs in the pages stay the same.
 - Readers take the longest path of the package that starts the text after `{{context_path}}/`, first as it is and
   then percent-encoded, and keep whatever follows it, such as `#page=2`. In an attribute that holds a URL, and in
   the browser also in a JSON value, only a query or a fragment can follow it. Any other text belongs to the name of

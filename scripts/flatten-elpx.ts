@@ -19,10 +19,11 @@
  *      `content/resources/<folderPath>/<filename>`).
  *
  * This script flattens **only** the legacy UUID subfolders. User folders
- * are preserved verbatim. Inside the UUID-only group it also
- * deduplicates byte-identical files, resolves name conflicts with `_2`,
- * `_3` suffixes, and rewrites every reference inside the textual files
- * of the package (`content.xml`, `index.html`, `html/*.html`).
+ * are preserved verbatim. It also merges each of those files with the
+ * byte-identical ones that have the same name, resolves name conflicts
+ * with `_2`, `_3` suffixes, and rewrites every reference inside the
+ * textual files of the package (`content.xml`, `index.html`,
+ * `html/*.html` and the download manifest).
  *
  * Usage:
  *   bun run scripts/flatten-elpx.ts <input.elpx> [output.elpx]
@@ -39,11 +40,16 @@ import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { unzipSync, zipSync, type Unzipped } from 'fflate';
 import { escapeXml } from '../src/shared/export/generators/OdeXmlGenerator';
-import { encodeEveryByte, encodeUrlPath } from '../src/shared/export/utils/urlPath';
+import { AssetPathReader, encodeUrlPath, replaceReferences, writeAssetPath } from '../src/shared/export/utils/urlPath';
 
-interface RenameEntry {
-    oldPath: string;
-    newName: string;
+const RESOURCES = 'content/resources/';
+const MANIFEST = 'libs/elpx-manifest.js';
+
+/** A file of the package: the name that it will have, and how the text that names it escapes the name. */
+interface ResourceFile {
+    name: string;
+    moved: boolean;
+    escape?: (text: string) => string;
 }
 
 interface FlattenStats {
@@ -57,22 +63,6 @@ function sha256(data: Uint8Array): string {
     return createHash('sha256').update(data).digest('hex');
 }
 
-function getFileName(p: string): string {
-    return p.split('/').pop() ?? p;
-}
-
-function escapeRegex(s: string): string {
-    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-/**
- * Classify ZIP entries and build the rename map.
- *
- * Returns:
- *   - renameMap: original ZIP path → new filename (without folder)
- *   - filesToUpdate: paths whose textual content references the old paths
- *   - stats: counts for reporting
- */
 /**
  * The ODE identifier pattern used by legacy v3 exports as a per-asset
  * subfolder name. Matches exactly 14 digits followed by exactly 6
@@ -86,7 +76,7 @@ const ODE_ID_FOLDER = /^[0-9]{14}[A-Z0-9]{6}$/;
 
 function analyze(unzipped: Unzipped): {
     renameMap: Map<string, string>;
-    filesToUpdate: string[];
+    filesToUpdate: Set<string>;
     stats: FlattenStats;
 } {
     // Match `content/resources/<segment>/<rest>` where `<segment>` is the
@@ -101,7 +91,10 @@ function analyze(unzipped: Unzipped): {
     // copies of `<UUID-A>/photos/x.jpg` and `<UUID-B>/photos/x.jpg` collide
     // on the same target `photos/x.jpg`.
     const filesByTarget = new Map<string, { path: string; hash: string }[]>();
-    const filesToUpdate: string[] = [];
+    const filesToUpdate = new Set<string>();
+    // The file that has each name. Match case-insensitively as the exporter does for packages
+    // extracted on Windows.
+    const occupied = new Map<string, { name: string; hash: string }>();
     const renameMap = new Map<string, string>();
 
     let resourceFiles = 0;
@@ -111,37 +104,30 @@ function analyze(unzipped: Unzipped): {
     for (const [p, data] of Object.entries(unzipped)) {
         if (p.endsWith('/')) continue;
 
-        if (p === 'content.xml' || p === 'index.html') {
-            filesToUpdate.push(p);
-            continue;
-        }
-        if (p.startsWith('html/') && p.endsWith('.html')) {
-            filesToUpdate.push(p);
+        if (p === 'content.xml' || p === 'index.html' || (p.startsWith('html/') && p.endsWith('.html'))) {
+            filesToUpdate.add(p);
             continue;
         }
 
+        if (!p.startsWith(RESOURCES)) continue;
+        const hash = sha256(data);
         const m = p.match(firstLevelSubfolder);
-        if (!m) continue;
-
-        const firstSegment = m[1];
-        if (!ODE_ID_FOLDER.test(firstSegment)) {
-            // User-organised folder: leave it alone.
+        if (!m || !ODE_ID_FOLDER.test(m[1])) {
+            // Root files and user folders keep their names regardless of ZIP order.
+            const name = p.slice(RESOURCES.length);
+            occupied.set(name.toLowerCase(), { name, hash });
             continue;
         }
 
         const rest = m[2]; // everything after the UUID folder
         resourceFiles++;
-        const hash = sha256(data);
         if (!filesByTarget.has(rest)) filesByTarget.set(rest, []);
         filesByTarget.get(rest)!.push({ path: p, hash });
     }
 
+    // A generated suffix must never take another group's original target.
+    const reserved = new Set([...filesByTarget.keys()].map(name => name.toLowerCase()));
     for (const [target, files] of filesByTarget) {
-        if (files.length === 1) {
-            renameMap.set(files[0].path, target);
-            continue;
-        }
-
         // Group by hash to spot duplicates vs conflicts
         const byHash = new Map<string, string[]>();
         for (const f of files) {
@@ -149,32 +135,27 @@ function analyze(unzipped: Unzipped): {
             byHash.get(f.hash)!.push(f.path);
         }
 
-        if (byHash.size === 1) {
-            // All identical — pure duplicates
-            duplicates += files.length - 1;
-            for (const f of files) renameMap.set(f.path, target);
-        } else {
-            // Real conflict: same target path, different content. Suffix
-            // the basename portion only; preserve the directory parts.
-            conflicts++;
-            const slash = target.lastIndexOf('/');
-            const dir = slash >= 0 ? target.slice(0, slash + 1) : '';
-            const base = slash >= 0 ? target.slice(slash + 1) : target;
-            let suffix = 1;
-            for (const [, paths] of byHash) {
-                let newName: string;
-                if (suffix === 1) {
-                    newName = target;
-                } else {
-                    const dot = base.lastIndexOf('.');
-                    const newBase =
-                        dot > 0 ? `${base.slice(0, dot)}_${suffix}${base.slice(dot)}` : `${base}_${suffix}`;
-                    newName = `${dir}${newBase}`;
-                }
-                for (const p of paths) renameMap.set(p, newName);
-                suffix++;
+        duplicates += files.length - byHash.size;
+        const ext = path.posix.extname(target);
+        const stem = target.slice(0, target.length - ext.length);
+        let suffix = 2;
+        for (const [hash, paths] of byHash) {
+            let name = target;
+            let existing = occupied.get(name.toLowerCase());
+            while (existing ? existing.hash !== hash : name !== target && reserved.has(name.toLowerCase())) {
+                name = `${stem}_${suffix++}${ext}`;
+                existing = occupied.get(name.toLowerCase());
             }
+            if (existing) {
+                // The same file is already there: another copy would only take up space.
+                name = existing.name;
+                duplicates++;
+            } else {
+                occupied.set(name.toLowerCase(), { name, hash });
+            }
+            for (const p of paths) renameMap.set(p, name);
         }
+        if (suffix > 2) conflicts++;
     }
 
     return {
@@ -184,45 +165,104 @@ function analyze(unzipped: Unzipped): {
     };
 }
 
-/**
- * Apply renames to the textual content of `content.xml` / HTML files.
- *
- * Replaces `<UUID>/<rest>`, with or without a leading `resources/`, in every form it can take:
- * as it is, XML-escaped or with every byte encoded in `content.xml`, and as a URL in the pages.
- *
- * Longest-first ordering avoids partial overlap.
- */
-function updateReferences(
-    content: string,
-    renameMap: Map<string, string>,
-    isPage: boolean,
-): { content: string; replacements: number } {
-    const asIs = (assetPath: string) => assetPath;
-    // The same text can be the name of a file and the URL of another one: the usual form goes first.
-    const forms = isPage ? [encodeUrlPath, asIs] : [asIs, encodeUrlPath];
-    const replacements = new Map<string, string>();
+/** Rewrite paths once against the original text. A new name must never be treated as another source. */
+function makeReferenceUpdater(renameMap: Map<string, string>, entries: string[]) {
+    // A moved file can make an existing reference ambiguous. Read against the old
+    // names and check each XML reference against the complete destination package.
+    const sources = entries
+        .filter(key => key.startsWith(RESOURCES) && !key.endsWith('/'))
+        .map((key): [string, ResourceFile] => {
+            const path = key.slice(RESOURCES.length);
+            const target = renameMap.get(key);
+            return [path, { name: target ?? path, moved: target !== undefined }];
+        });
+    const paths = new AssetPathReader(sources);
+    // XML and HTML hold & as &amp;, and HTML inside escaped data holds it as &amp;amp;. Only our XML
+    // escapes the apostrophes too. If two names are written alike, the one escaped once goes first.
+    const escapeHtml = (text: string) => escapeXml(text).replaceAll('&apos;', "'");
+    const escapes = [escapeXml, escapeHtml, (text: string) => escapeHtml(escapeHtml(text))];
+    const escaped = new AssetPathReader(
+        escapes.flatMap(escape =>
+            sources.map(([key, file]): [string, ResourceFile] => [escape(key), { ...file, escape }]),
+        ),
+    );
+    const targets = new AssetPathReader(sources.map(([, file]) => [file.name, true] as const));
 
-    for (const write of [...forms, escapeXml, encodeEveryByte, encodeURIComponent]) {
-        for (const [oldPath, newTarget] of renameMap) {
-            // oldPath is like `content/resources/<UUID>/<rest>`
-            // newTarget is like `<rest>` (the post-UUID path)
-            const from = write(oldPath.replace(/^content\/resources\//, ''));
-            if (!replacements.has(from)) replacements.set(from, write(newTarget));
-        }
+    // A path starts anywhere except inside a longer one: another website, or a folder of the author.
+    // The "n" of a line break in JSON ("\n") is not part of a path.
+    const slash = '(?:/|%2F)';
+    const start = String.raw`(?:(?<![\w./-])|(?<=\\[nrt]))(?:\.\.?${slash})*`;
+    const root = String.raw`(?<=^|[\s"'(,=:;>|[{]|\\[nrt])${slash}`;
+    // It can omit the resources/ prefix or be a percent-encoded query parameter. Bare ODE paths
+    // start with a timestamp, or %3 followed by a digit when fully encoded.
+    const marker = new RegExp(
+        String.raw`\{\{context_path\}\}/(?:(?:content/)?resources/)?|` +
+            String.raw`(?:${root}|${start})(?:(?:content${slash})?resources${slash}|(?=\d{14}|%3\d))`,
+        'g',
+    );
+
+    return (content: string, isPage: boolean) => {
+        let replacements = 0;
+        const rewrite = (part: string, isEscaped: boolean) =>
+            replaceReferences(part, marker, (text, [prefix]) => {
+                const isParameter = prefix.endsWith('%2F');
+                const literal = isPage || isParameter ? paths.readUrl(text) : paths.read(text);
+                const entity = escaped.read(text);
+                // The same spelling can be a name with an entity and the literal name of another file.
+                const isEntity =
+                    entity?.path.includes('&') &&
+                    text.startsWith(entity.path) &&
+                    entity.length + (isEscaped ? 1 : 0) > (literal?.length ?? 0);
+                const file = isEntity ? entity : literal;
+                if (!file) return null;
+
+                const { name, moved, escape = isEscaped ? escapeXml : String } = file.value;
+                const found = text.slice(0, file.length);
+                let written = found;
+                if (isPage || isParameter) {
+                    if (moved) written = isParameter ? encodeURIComponent(name) : encodeUrlPath(name);
+                } else {
+                    const target = writeAssetPath(name, text.slice(file.length), targets);
+                    if (moved || target !== name) written = escape(target);
+                }
+                if (written !== found) replacements++;
+                // Go on after the whole path, also when it stays the same: a folder can look like the
+                // start of another reference.
+                return { value: prefix + written, length: file.length };
+            });
+
+        // An icon in an XML value is escaped, and so is the data of an activity in a page. HTML and
+        // JSON inside CDATA contain literal names: the same spelling can identify another file there.
+        const updated = isPage
+            ? rewrite(content, true)
+            : content
+                  .split(/(<!\[CDATA\[[\s\S]*?\]\]>)/g)
+                  .map((part, index) => rewrite(part, index % 2 === 0))
+                  .join('');
+        return { content: updated, replacements };
+    };
+}
+
+/** The download script fetches these literal ZIP paths. Parse the data without executing package scripts. */
+function updateManifest(source: string, renameMap: Map<string, string>) {
+    const match = /window\.__ELPX_MANIFEST__\s*=\s*(\{[\s\S]*\})(\s*;?\s*)$/.exec(source);
+    if (!match) throw new Error('Unrecognized ' + MANIFEST);
+    const manifest = JSON.parse(match[1]);
+    if (!Array.isArray(manifest.files) || !manifest.files.every((file: unknown) => typeof file === 'string')) {
+        throw new Error('Invalid file list in ' + MANIFEST);
     }
 
-    // Longest first to prevent partial overlap mistakes
-    const longestFirst = [...replacements].sort(([a], [b]) => b.length - a.length);
-
-    let updated = content;
-    let count = 0;
-    for (const [from, to] of longestFirst) {
-        const before = updated;
-        updated = updated.split(from).join(to);
-        if (updated !== before) count++;
+    let replacements = 0;
+    const files = new Set<string>();
+    for (const file of manifest.files) {
+        const name = renameMap.get(file);
+        if (name) replacements++;
+        files.add(name ? RESOURCES + name : file);
     }
-
-    return { content: updated, replacements: count };
+    if (!replacements) return { content: source, replacements };
+    manifest.files = [...files];
+    const start = source.length - match[1].length - match[2].length;
+    return { content: source.slice(0, start) + JSON.stringify(manifest, null, 2) + match[2], replacements };
 }
 
 export async function flattenFile(inputPath: string, outputPath: string): Promise<FlattenStats> {
@@ -243,6 +283,7 @@ export async function flattenFile(inputPath: string, outputPath: string): Promis
         return stats;
     }
 
+    const updateReferences = makeReferenceUpdater(renameMap, Object.keys(unzipped));
     const newZip: Record<string, Uint8Array> = {};
     const addedResources = new Set<string>();
     const decoder = new TextDecoder('utf-8');
@@ -262,9 +303,10 @@ export async function flattenFile(inputPath: string, outputPath: string): Promis
             continue;
         }
 
-        if (filesToUpdate.includes(p)) {
+        if (p === MANIFEST || filesToUpdate.has(p)) {
             const text = decoder.decode(data);
-            const { content: updated, replacements } = updateReferences(text, renameMap, p !== 'content.xml');
+            const { content: updated, replacements } =
+                p === MANIFEST ? updateManifest(text, renameMap) : updateReferences(text, p !== 'content.xml');
             referencesUpdated += replacements;
             newZip[p] = encoder.encode(updated);
             continue;

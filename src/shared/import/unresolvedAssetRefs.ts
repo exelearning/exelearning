@@ -56,7 +56,10 @@ export function collectUnresolvedAssetRefs(text: string): string[] {
 
 /** Give back the name of a file that content.xml holds with every byte encoded (ADR-2966-01). */
 function readableName(path: string): string {
-    return path.replace(/(^|\/)((?:%[0-9A-F]{2}|\/)+)$/, (_, start, encoded) => start + decodeUrlPath(encoded));
+    return path.replace(
+        /(^|\/)(?:\.\/)?((?:%[0-9A-F]{2}|\/)+)$/,
+        (_, start, encoded) => start + decodeUrlPath(encoded),
+    );
 }
 
 /**

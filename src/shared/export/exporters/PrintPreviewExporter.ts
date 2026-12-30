@@ -902,12 +902,18 @@ ${includeActivityStyles ? WORKSHEET_ACTIVITY_STYLES + APPENDIX_PRINT_STYLES : ''
         // Handle content/resources/ (assets) -> server path
         // This is crucial for previewing images/media in Blob/iframe
         const serverResourceBase = getPath('content/resources/');
-        // Replace src="content/resources/FILE" with src="SERVER_BASE/FILE"
-        // Also href="..."
-        // We use a regex to capture filenames to avoid double-slash issues if any
-
-        const resourcePattern = /(src|href)=["'](?:(?:https?:\/\/[^/]+)?\/)?content\/resources\/([^"']+)["']/g;
-        processed = processed.replace(resourcePattern, (match, attr, filename) => {
+        // Earlier projects can contain absolute localhost links from a different port.
+        // Keep links to resources of other websites on their original host.
+        const serverOrigin = (baseUrl || globalThis.location?.origin || '').replace(/\/$/, '');
+        const resourcePattern = /(src|href)=["'](?:(https?:\/\/[^/"']+)?\/)?content\/resources\/([^"']+)["']/g;
+        processed = processed.replace(resourcePattern, (match, attr, origin, filename) => {
+            if (
+                origin &&
+                origin !== serverOrigin &&
+                !/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(origin)
+            ) {
+                return match;
+            }
             return `${attr}="${serverResourceBase}${filename}"`;
         });
 

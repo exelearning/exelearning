@@ -218,6 +218,66 @@ describe('AssetUrlResolver', () => {
     });
 
     describe('percent-encoded filenames and fragments (#2966)', () => {
+        it('only loads project URLs, even when other sites use the same export layout', async () => {
+            const resolver = new AssetUrlResolver(providerOf([assetOf({ filename: 'cover 1.png' })]));
+            const path = 'content/resources/cover%201.png';
+            const external = [
+                '<img src="https://other.example/course/' + path + '">',
+                '<img src="//other.example/' + path + '">',
+                '<a href="https://other.example/view?file=' + path + '">external</a>',
+                'url(https://other.example/' + path + ')',
+                'other/' + path,
+            ].join(' ');
+            await resolver.build(external);
+            expect(resolver.resolve(path)).toBe(path);
+            await resolver.build('url(../' + path + ')');
+            expect(resolver.resolve(external)).toBe(external);
+            expect(resolver.resolve('&quot;' + path + '&quot;')).toBe('&quot;blob:http://localhost/1&quot;');
+            for (const prefix of ['', './', '../', '../../', '/', '{{context_path}}/']) {
+                expect(resolver.resolve('url(' + prefix + path + ')')).toBe('url(blob:http://localhost/1)');
+            }
+        });
+
+        it.each([
+            ['<img srcset="URL 1x,URL 2x">', true],
+            ['<img data-src=URL>', true],
+            ['<iframe src="libs/viewer.html?a=1&amp;file=URL#page=2"></iframe>', true],
+            ['<p style="background:url(&#39;URL&#39;)"></p>', true],
+            ['&lt;p style=\\&quot;background:url(&amp;quot;URL&amp;quot;)\\&quot;&gt;', true],
+            ['<iframe src="https://other.example/view?a=1&amp;file=URL"></iframe>', false],
+            ['<iframe src=//other.example/view?file=URL></iframe>', false],
+            ['<p style="background:url(&quot;//other.example/view?file=URL&quot;)"></p>', false],
+            ['<img srcset="https://other.example/URL 1x,https://other.example/URL 2x">', false],
+        ])('finds a project URL wherever it starts, and only there: %s', async (context, isLocal) => {
+            const resolver = new AssetUrlResolver(providerOf([assetOf({ filename: 'cover 1.png' })]));
+            const html = context.replaceAll('URL', 'content/resources/cover%201.png');
+            await resolver.build(html);
+            await resolver.build('url(content/resources/cover%201.png)');
+
+            expect(resolver.resolve(html)).toBe(isLocal ? context.replaceAll('URL', 'blob:http://localhost/1') : html);
+        });
+
+        it('tells the URLs of the project after a very long text, such as an embedded image', async () => {
+            const resolver = new AssetUrlResolver(providerOf([assetOf({ filename: 'a.pdf' })]));
+            const long = 'iVBORw0KGgo/'.repeat(100);
+            const image = `<img src="data:image/png;base64,${long}">`;
+            const external = `<a href="https://other.example/${long}?file=content/resources/a.pdf">`;
+            await resolver.build(`${image}<a href="content/resources/a.pdf">${external}`);
+
+            expect(resolver.resolve(`${image}<a href="content/resources/a.pdf">${external}`)).toBe(
+                `${image}<a href="blob:http://localhost/1">${external}`,
+            );
+        });
+
+        it('reads the scheme in capitals too', async () => {
+            const resolver = new AssetUrlResolver(providerOf([assetOf({ id: 'asset-1', filename: 'a.pdf' })]));
+            await resolver.build('ASSET://asset-1');
+
+            expect(resolver.resolve('<a href="ASSET://asset-1#page=2">')).toBe(
+                '<a href="blob:http://localhost/1#page=2">',
+            );
+        });
+
         it('loads the space variant even after a previous pass cached the literal percent sequence', async () => {
             const resolver = new AssetUrlResolver(
                 providerOf([

@@ -3860,6 +3860,9 @@ class AssetManager {
     // The same for the first of several readings of a path that finds a file
     const findLegacyAsset = (readings, isComplete) => {
       for (const reading of new Set(readings.map((path) => path.trimEnd()).filter(isComplete))) {
+        // An explicitly encoded path that did not resolve is missing. A basename
+        // lookup would silently substitute the literal attachment it disambiguates.
+        if (/^(?:content\/resources\/|resources\/)?\.\/(?:%[\dA-F]{2}\/?)+(?=[?#]|$)/.test(reading)) continue;
         for (const path of new Set([reading.trimStart(), this._decodePath(reading.trimStart())])) {
           const url = findByFilename(path);
           if (url) return { value: url, length: reading.length };
@@ -3965,7 +3968,7 @@ class AssetManager {
 
     // What can follow a path: the end, a space, punctuation, or the start of the rest of a URL
     const afterPath =
-      /$|[\s"'`<>\\#?!)\]}|,;:]|[^\p{ASCII}\p{L}\p{M}\p{N}]|\.+(?=$|[\s"'<\\])|&(?:(?:quot|apos|lt|gt|nbsp|#\w+);|(?:amp;)?[\w-]+=)/iuy;
+      /$|[\s"'`<>\\#?!)\]}|,;:]|[^\p{ASCII}\p{L}\p{M}\p{N}]|\.+(?=$|[\s"'<\\])|\.*&(?:amp;)*(?:quot|apos|lt|gt|nbsp|#\w+);|&(?:amp;)*[\w-]+=/iuy;
     const endsPath = (text, index) => {
       afterPath.lastIndex = index;
       return afterPath.test(text);
@@ -3977,9 +3980,12 @@ class AssetManager {
         lengths.find((end) => end <= text.length && endsPath(text, end) && byPath.has(text.slice(0, end))) ?? 0;
 
       // Percent-encoding takes up to nine characters for each one, and ? or # end a URL
-      const [encoded] = /^[^\s"<>\\?#]*/.exec(text.slice(0, (lengths[0] ?? 0) * 9));
+      const [encoded] = /^[^\s"<>\\?#]*/.exec(text.slice(0, (lengths[0] ?? 0) * 9 + 2));
       for (let end = encoded.length; end > length; end--) {
-        const asset = endsPath(text, end) && match(this._decodePath(text.slice(0, end)), end);
+        if (!endsPath(text, end)) continue;
+        // The exporter adds ./ if another attachment is literally named like this encoded path.
+        const path = text.slice(0, end).replace(/^(content\/resources\/|resources\/)?\.\/(?=(?:%[\dA-F]{2}\/?)+$)/, '$1');
+        const asset = match(this._decodePath(path), end);
         if (asset) return asset;
       }
       return match(text.slice(0, length), length);

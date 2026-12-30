@@ -45,6 +45,11 @@ export class AssetReferenceReader {
         }
         if (uuid) return null;
 
+        // Only a fully encoded path is explicit. Legacy paths such as "./%20photo.png"
+        // still need the filename lookup below.
+        const explicit = /^\.\/(?:%[\dA-F]{2}\/?)+/.exec(text);
+        if (explicit && endsPath(text, explicit[0].length)) return null;
+
         // Some legacy content names a folder that the file is not in.
         const folder = /^[^\s"'<>\\?#)]*\//.exec(text)?.[0].length ?? 0;
         const file = folder > 0 ? this.byId.read(text.slice(folder)) : null;

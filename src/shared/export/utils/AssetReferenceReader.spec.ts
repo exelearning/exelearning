@@ -86,11 +86,13 @@ describe('AssetReferenceReader', () => {
         });
 
         it('finds a file after a folder that it is not in', () => {
+            expect(read({ '%20photo.png': '%20photo.png' }, './%20photo.png"')).toEqual(['%20photo.png', '"']);
             expect(read({ 'photo.png': 'photo.png' }, 'old/folder/photo.png"')).toEqual(['photo.png', '"']);
             expect(read({ 'photo.png': 'photo.png' }, 'old/folder/other.png"')).toBeNull();
         });
 
         it('returns null for an unknown file', () => {
+            expect(read({ '%61%22%62': '%61%22%62' }, './%61%22%62"')).toBeNull();
             expect(read({ 'photo.png': 'photo.png' }, 'other.png"')).toBeNull();
             expect(read({ 'photo.png': 'photo.png' }, '"')).toBeNull();
             expect(read({}, '')).toBeNull();

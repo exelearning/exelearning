@@ -4952,6 +4952,7 @@ describe('convertContextPathToAssetRefs', () => {
       const texts = NAMES.flatMap((name) => [name, encodeUrlPath(name), encodeEveryByte(name), encodeURI(name)]);
       const afters = ['', '"', "'", '#1.pdf', '?', ' ', '.', '.zip', '%20', '&copy;', '&quot;', ',', '/x.png', '\\n', '-1'];
       afters.push('!', '...', '…', '”', '&amp;page=2', '&page=2', '&amp;b.png', 'ñ');
+      afters.push('&amp;quot;', '&amp;amp;quot;', '.&lt;/p', '&amp;amp;page=2', '&amp;amp;b.png', '.&b.png');
       for (const text of [...texts, 'other.png', '%', '']) {
         for (const after of afters) expect(read(text + after)).toEqual(reader.read(text + after));
       }
@@ -4964,6 +4965,16 @@ describe('convertContextPathToAssetRefs', () => {
       expect(convert(ref, mapOf('Live Well.png', 'Live%20Well.png'))).toBe('asset://id1.png');
       expect(convert(ref, mapOf('Live Well.png'))).toBe('asset://id0.png');
       expect(convert(inResources('photo%231.png'), mapOf('photo#1.png'))).toBe('asset://id0.png');
+    });
+
+    it('distinguishes an encoded path from an attachment literally named like its encoding', () => {
+      const names = ['a"b.png', '%61%22%62%2E%70%6E%67'];
+      const reader = new AssetPathReader(names.map((name) => [name, name]));
+      const [image, file] = names.map((name) => inResources(writeAssetPath(name, '"', reader)));
+      const html = '<img src="' + image + '"><a href="' + file + '">Attachment</a>';
+      expect(convert(html, mapOf(...names))).toBe('<img src="asset://id0.png"><a href="asset://id1">Attachment</a>');
+      // If the image is missing, leave its reference for the missing-assets report.
+      expect(convert(html, mapOf(names[1]))).toBe('<img src="' + image + '"><a href="asset://id0">Attachment</a>');
     });
 
     it('distinguishes the files with the same name in different folders', () => {
@@ -4980,6 +4991,9 @@ describe('convertContextPathToAssetRefs', () => {
         [`url(${photo}) no-repeat`, 'url(asset://id0.png) no-repeat'],
         [`url(&quot;${photo}&quot;) no-repeat`, 'url(&quot;asset://id0.png&quot;) no-repeat'],
         [`url('${photo}')`, "url('asset://id0.png')"],
+        // HTML in the data of an attribute: its entities are escaped again
+        [`url(&amp;quot;${photo}&amp;quot;)`, 'url(&amp;quot;asset://id0.png&amp;quot;)'],
+        [`&lt;p&gt;${photo}.&lt;/p&gt;`, '&lt;p&gt;asset://id0.png.&lt;/p&gt;'],
         [`"${photo} 1x, ${photo} 2x"`, '"asset://id0.png 1x, asset://id0.png 2x"'],
         [`{\\"url\\":\\"${photo}\\",\\"n\\":1}`, '{\\"url\\":\\"asset://id0.png\\",\\"n\\":1}'],
         [`<img src="${inResources("l'ete.png")}">`, '<img src="asset://id1.png">'],

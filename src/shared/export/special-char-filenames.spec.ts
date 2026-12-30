@@ -17,6 +17,7 @@ import type {
     ResourceProvider,
 } from './interfaces';
 import { FileSystemAssetHandler } from '../import/FileSystemAssetHandler';
+import type { AssetMetadata } from '../import/interfaces';
 import { ElpxImporter } from '../import/ElpxImporter';
 import { ServerYjsDocumentWrapper } from './adapters/ServerYjsDocumentWrapper';
 import { YjsDocumentAdapter } from './adapters/YjsDocumentAdapter';
@@ -216,8 +217,8 @@ const contentXmlOf = (files: Files) => textOf(files['content.xml'] ?? files['EPU
 async function importPackage(data: Uint8Array) {
     const stored: ExportAsset[] = [];
     class MemoryFiles extends FileSystemAssetHandler {
-        async storeAsset(id: string, content: Uint8Array) {
-            stored.push({ ...projectAsset(id, id), data: content });
+        async storeAsset(id: string, content: Uint8Array, metadata: AssetMetadata) {
+            stored.push({ ...projectAsset(id, id), data: content, mime: metadata.mimeType });
             return id;
         }
         async extractThemeFromZip() {
@@ -323,6 +324,31 @@ describe('Files with special characters in their name (#2966)', () => {
                 for (const page of ['index.html', 'html/subpage.html']) {
                     expect(linkedFrom(again, page)).toEqual(linkedFrom(original, page));
                 }
+            } finally {
+                ydoc.destroy();
+            }
+        });
+
+        it('keeps a quoted image distinct from an extensionless attachment after CLI re-export', async () => {
+            const image = projectAsset('a"b.png');
+            const attachment = {
+                ...projectAsset('%61%22%62%2E%70%6E%67', idOf('photo#1.png')),
+                mime: 'application/octet-stream',
+            };
+            const [home] = createPages();
+            home.blocks[0].iconName = '';
+            const html = `<img src="asset://${image.id}.png"><a href="asset://${attachment.id}">file</a>`;
+            home.blocks[0].components = [component('text', 'text', html)];
+            const data = await exportWith(ElpxExporter, [home], {}, { assets: [image, attachment] });
+            const { ydoc, stats, stored } = await importPackage(data);
+            try {
+                expect(stats.missingAssets).toEqual([]);
+                const document = new YjsDocumentAdapter(new ServerYjsDocumentWrapper(ydoc, 'project'));
+                const again = unzipSync(await exportWith(Html5Exporter, [], {}, { document, assets: stored }));
+                expect(linkedFrom(again, 'index.html')).toEqual([
+                    ['bytes of a"b.png', ''],
+                    ['bytes of %61%22%62%2E%70%6E%67', ''],
+                ]);
             } finally {
                 ydoc.destroy();
             }

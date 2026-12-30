@@ -20,7 +20,9 @@ const images = [
 ];
 const icon = 'icon#1.png';
 const documents = ['guide#1.pdf', '100% guide.pdf'];
-const allFiles = [...images, icon, ...documents];
+// This extensionless attachment is named exactly like the encoded form of a"b.png.
+const attachment = '%61%22%62%2E%70%6E%67';
+const allFiles = [...images, icon, ...documents, attachment];
 
 type CreateProject = (page: Page, title?: string) => Promise<string>;
 
@@ -30,7 +32,7 @@ async function openProject(page: Page, createProject: CreateProject): Promise<vo
     await gotoWorkarea(page, uuid);
     await waitForAppReady(page);
     await page.evaluate(
-        async ({ images, icon, documents, pdf }) => {
+        async ({ images, icon, documents, attachment, pdf }) => {
             const bridge = (window as any).eXeLearning.app.project._yjsBridge;
             const insert = (data: BlobPart, path: string, type: string) => {
                 const folders = path.split('/');
@@ -55,6 +57,8 @@ async function openProject(page: Page, createProject: CreateProject): Promise<vo
                 const url = await insert(new Blob([data, `\n% ${index}`]), name, 'application/pdf');
                 html += `<a href="${url}${index === 0 ? '#page=2' : ''}" target="_blank">document-${index}</a>`;
             }
+            const link = await insert('different bytes', attachment, 'application/octet-stream');
+            html += `<a href="${link}">Attachment</a>`;
             const pageId = bridge.documentManager.getNavigation().get(0).get('id');
             const blockId = bridge.structureBinding.createBlock(pageId, 'Special filenames');
             const iconUrl = await insertImage(images.length + 1, icon);
@@ -64,7 +68,7 @@ async function openProject(page: Page, createProject: CreateProject): Promise<vo
                 jsonProperties: { textTextarea: html },
             });
         },
-        { images, icon, documents, pdf: readFileSync('test/fixtures/sample-1.pdf').toString('base64') },
+        { images, icon, documents, attachment, pdf: readFileSync('test/fixtures/sample-1.pdf').toString('base64') },
     );
 }
 
@@ -141,6 +145,35 @@ test('shows them in the preview without Service Worker', async ({ authenticatedP
     await expectEveryDocument(page, getPreviewFrame(page));
 });
 
+test('print preview keeps links to other courses with matching filenames', async ({
+    authenticatedPage: page,
+    createProject,
+}) => {
+    await openProject(page, createProject);
+    const links = [
+        'https://other.example/course/content/resources/photo%231.png',
+        'https://other.example/content/resources/guide%231.pdf#page=2',
+    ];
+    await page.evaluate(links => {
+        const app = (window as any).eXeLearning.app;
+        const bridge = app.project._yjsBridge;
+        const pageId = bridge.documentManager.getNavigation().get(0).get('id');
+        const blockId = bridge.structureBinding.createBlock(pageId, 'Other courses');
+        const html = links.map((url, i) => `<a href="${url}">Other course ${i}</a>`).join(' ');
+        bridge.structureBinding.createComponent(pageId, blockId, 'text', {
+            htmlContent: html,
+            jsonProperties: { textTextarea: html },
+        });
+        return app.modals.printpreview.show();
+    }, links);
+    await expect(page.locator('#printPreviewOverlay')).toHaveAttribute('data-busy', 'false', { timeout: 30000 });
+    const preview = page.frameLocator('.print-preview-iframe');
+    await expectEveryImage(preview);
+    for (const [i, url] of links.entries()) {
+        await expect(preview.getByRole('link', { name: `Other course ${i}` })).toHaveAttribute('href', url);
+    }
+});
+
 test('keeps them when the project is exported and opened again', async ({ authenticatedPage: page, createProject }) => {
     await openProject(page, createProject);
     const elpx = await exportProject(page, 'elpx');
@@ -174,7 +207,7 @@ test('keeps them when the project is exported and opened again', async ({ authen
         }
     }, files);
 
-    expect(reopened).toEqual({ paths: [...images, ...documents, icon], missing: [], pageLink: true });
+    expect(reopened).toEqual({ paths: [...images, ...documents, attachment, icon], missing: [], pageLink: true });
 });
 
 test('shows them in the exported website and in the project downloaded from it', async ({

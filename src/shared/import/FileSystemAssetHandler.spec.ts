@@ -387,6 +387,18 @@ describe('FileSystemAssetHandler', () => {
             expect(convert('guide#page=2')).toBe('<a href="asset://guide#page=2">');
         });
 
+        it('finds a file named in HTML that is inside the data of an attribute', () => {
+            const handler = new FileSystemAssetHandler(testDir);
+            const html = '&lt;p style=\\&quot;background:url(&amp;quot;URL&amp;quot;)\\&quot;&gt;URL.&lt;/p&gt;';
+            const write = (url: string) =>
+                `<div data-json="{&quot;a&quot;:&quot;${html.replaceAll('URL', url)}&quot;}">`;
+            const text = write('{{context_path}}/content/resources/my photo.png');
+
+            expect(handler.convertContextPathToAssetRefs(text, mapOf('my photo.png'))).toBe(
+                write('asset://my photo.png'),
+            );
+        });
+
         it('reads the encoded form of the names that content.xml cannot hold', () => {
             const handler = new FileSystemAssetHandler(testDir);
             const ref = '{{context_path}}/content/resources/%61%22%62%2E%70%6E%67';

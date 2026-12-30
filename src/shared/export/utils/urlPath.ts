@@ -37,10 +37,11 @@ export function decodeUrlPath(path: string): string {
 
 /**
  * What can follow a path: the end, a space, punctuation, or the start of the rest of a URL, such as
- * the next parameter in "viewer.html?file=guide.pdf&amp;page=2".
+ * the next parameter in "viewer.html?file=guide.pdf&amp;page=2". HTML inside the data of an attribute
+ * has its entities escaped again: the quote that ends a path can be "&amp;quot;".
  */
 const AFTER_PATH =
-    /$|[\s"'`<>\\#?!)\]}|,;:]|[^\p{ASCII}\p{L}\p{M}\p{N}]|\.+(?=$|[\s"'<\\])|&(?:(?:quot|apos|lt|gt|nbsp|#\w+);|(?:amp;)?[\w-]+=)/iuy;
+    /$|[\s"'`<>\\#?!)\]}|,;:]|[^\p{ASCII}\p{L}\p{M}\p{N}]|\.+(?=$|[\s"'<\\])|\.*&(?:amp;)*(?:quot|apos|lt|gt|nbsp|#\w+);|&(?:amp;)*[\w-]+=/iuy;
 
 /** Whether a path that ends at `index` is complete, instead of the start of a longer name. */
 export function endsPath(text: string, index: number): boolean {
@@ -64,7 +65,7 @@ export interface AssetPathMatch<T> {
  * keep both in sync.
  */
 export class AssetPathReader<T> {
-    /** The most characters of a text that a path can take: percent-encoding uses up to nine for each. */
+    /** Up to nine characters per code unit, plus an optional current-directory segment. */
     readonly reach: number;
     private readonly byPath = new Map<string, T>();
     private readonly lengths: number[];
@@ -75,7 +76,7 @@ export class AssetPathReader<T> {
             if (path && !this.byPath.has(path)) this.byPath.set(path, value);
         }
         this.lengths = [...new Set(Array.from(this.byPath.keys(), path => path.length))].sort((a, b) => b - a);
-        this.reach = (this.lengths[0] ?? 0) * 9;
+        this.reach = (this.lengths[0] ?? 0) * 9 + 2;
     }
 
     /** The file whose path starts `text`, and how many characters of the text name it. */
@@ -96,7 +97,13 @@ export class AssetPathReader<T> {
     private readEncoded(text: string, shortest: number): AssetPathMatch<T> | null {
         const [encoded] = /^[^\s"<>\\?#]*/.exec(text.slice(0, this.reach))!;
         for (let end = encoded.length; end > shortest; end--) {
-            const found = endsPath(text, end) && this.match(decodeUrlPath(text.slice(0, end)), end);
+            if (!endsPath(text, end)) continue;
+            // Only remove the disambiguating segment on the encoded lookup. The literal
+            // spelling still takes precedence for files in packages from earlier versions.
+            const path = text
+                .slice(0, end)
+                .replace(/^(content\/resources\/|resources\/)?\.\/(?=(?:%[\dA-F]{2}\/?)+$)/, '$1');
+            const found = this.match(decodeUrlPath(path), end);
             if (found) return found;
         }
         return null;
@@ -117,9 +124,15 @@ const NOT_LITERAL = /["<>\\\u2028\u2029\p{Cc}\p{Cs}]/u;
  * could not hold it, or when `reader` would take it and the text that follows for another file.
  */
 export function writeAssetPath(path: string, following = '', reader?: AssetPathReader<unknown>): string {
-    const read = reader?.read(path + following.slice(0, reader.reach));
-    const isClear = !NOT_LITERAL.test(path) && (!read || read.path === path);
-    return isClear ? path : encodeEveryByte(path);
+    const tail = following.slice(0, reader?.reach ?? 0);
+    const read = reader?.read(path + tail);
+    if (!NOT_LITERAL.test(path) && (!read || read.path === path)) return path;
+
+    // Even an all-byte spelling can be the literal name of a different attachment.
+    // A current-directory segment keeps the same target without renaming either ZIP entry.
+    const encoded = encodeEveryByte(path);
+    const other = reader?.read(encoded + tail);
+    return other && other.path !== path ? './' + encoded : encoded;
 }
 
 /**

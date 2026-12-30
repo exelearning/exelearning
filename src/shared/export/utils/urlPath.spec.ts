@@ -104,6 +104,13 @@ describe('endsPath', () => {
         }
     });
 
+    it('accepts the entities of HTML that is inside the data of an attribute', () => {
+        for (const after of ['&amp;quot;', '&amp;#39;', '&amp;lt;', '&amp;amp;quot;', '.&lt;/p', '.&amp;lt;/p']) {
+            expect(endsPath(`photo.png${after}`, 9)).toBe(true);
+        }
+        expect(endsPath('viewer.html?file=guide.pdf&amp;amp;page=2', 26)).toBe(true);
+    });
+
     it('rejects the start of a longer name', () => {
         for (const after of [
             'x',
@@ -114,6 +121,9 @@ describe('endsPath', () => {
             '..b',
             '&copy;.png',
             '&amp;b.png',
+            '&amp;amp;b.png',
+            '&amp;copy;.png',
+            '.&b.png',
             '%20b',
             '/b.png',
             '-2.png',
@@ -203,6 +213,30 @@ describe('writeAssetPath', () => {
         // "guide" followed by "#1.pdf" is also the name of a file.
         expect(writeAssetPath('guide', '#1.pdf"', readerOf(['guide', 'guide#1.pdf']))).toBe(encodeEveryByte('guide'));
         expect(writeAssetPath('guide', '#page=2"', readerOf(['guide', 'guide#1.pdf']))).toBe('guide');
+    });
+
+    it('keeps a literal all-byte name distinct from the file it spells, even before a fragment', () => {
+        for (const [name, after] of [
+            ['a"b.png', '"'],
+            ['"', ''],
+            ['Unit 1/a"b.pdf', '#page=2'],
+        ]) {
+            const literal = encodeEveryByte(name);
+            const names = [name, literal];
+            const reader = readerOf(names);
+            for (const prefix of ['', 'content/resources/']) {
+                const packaged = readerOf(names.map(path => prefix + path));
+                for (const path of names) {
+                    const written = prefix + writeAssetPath(path, after, reader);
+                    expect(packaged.read(written + after)).toEqual({
+                        path: prefix + path,
+                        value: prefix + path,
+                        length: written.length,
+                    });
+                }
+            }
+            expect(writeAssetPath(literal, after, reader)).toBe(literal);
+        }
     });
 
     it('writes every name so that it is read back, whatever follows it', () => {

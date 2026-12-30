@@ -13,8 +13,28 @@ import type { AssetProvider, ExportAsset } from '../interfaces';
 import { AssetReferenceReader } from './AssetReferenceReader';
 import { AssetPathReader, replaceReferences } from './urlPath';
 
-/** The start of both reference styles. */
-const ASSET_REFERENCE = /asset:\/\/|content\/resources\//gi;
+/** The start of both reference styles: the scheme, or the folder with the relative prefix it can have. */
+const ASSET_REFERENCE = /(asset:\/\/)|(?:(?:\.\.?\/)+|\/|\{\{context_path\}\}\/)?content\/resources\//gi;
+
+/**
+ * What can come before a path of the project: the start of a value, the comma of a srcset or a
+ * parameter such as "viewer.html?file=". It is not a lookbehind in the marker because Safari 16.3
+ * and earlier could not load any exporter then.
+ */
+const BEFORE_PATH = /(?:^|[\s"'(,])(?:(?:(?!\/\/)[^\s"'(,:])*=)?$|&(?:amp;)*(?:quot|apos|#\w+);$/i;
+
+/** The most characters before a path to look at. Embedded images can make a text very long. */
+const BEFORE_LENGTH = 300;
+
+/**
+ * Whether the path at `index` is one of the project. Other sites can also have a content/resources/
+ * directory: never replace part of a remote URL with a blob.
+ */
+function isProjectPath(text: string, index: number): boolean {
+    // The colon keeps the point where the text is cut from passing for its start.
+    const before = index > BEFORE_LENGTH ? ':' + text.slice(index - BEFORE_LENGTH, index) : text.slice(0, index);
+    return BEFORE_PATH.test(before);
+}
 
 /** Everything needed to find the asset a reference names. */
 interface AssetIndex {
@@ -99,11 +119,11 @@ export class AssetUrlResolver {
     resolve(content: string): string {
         if (!content || !this.blobUrls) return content;
 
-        return replaceReferences(content, ASSET_REFERENCE, (text, [start]) => {
-            const asset = this.index && this.readReference(start, text, this.index);
+        return replaceReferences(content, ASSET_REFERENCE, (text, match) => {
+            const asset = this.index && this.readReference(match, text, this.index);
             const blobUrl = asset && this.blobUrls?.get(asset.id);
             if (blobUrl) return { value: blobUrl, length: asset.length };
-            if (start !== 'asset://') return null;
+            if (!match[1]) return null;
 
             const [reference] = /^[^"'\s\\]*/.exec(text)!;
             return { value: `content/resources/${reference}`, length: reference.length };
@@ -114,20 +134,25 @@ export class AssetUrlResolver {
     private referencedIds(content: string, index: AssetIndex): Set<string> {
         const ids = new Set<string>();
         for (const match of content.matchAll(ASSET_REFERENCE)) {
-            const id = this.readReference(match[0], content.slice(match.index + match[0].length), index)?.id;
+            const id = this.readReference(match, content.slice(match.index + match[0].length), index)?.id;
             if (id !== undefined && !this.blobUrls?.has(id)) ids.add(id);
         }
         return ids;
     }
 
     /** The asset that a reference names, and how much of the text after its start does so. */
-    private readReference(start: string, text: string, index: AssetIndex): { id: string; length: number } | null {
+    private readReference(
+        { 1: scheme, index: position = 0, input = '' }: RegExpMatchArray,
+        text: string,
+        index: AssetIndex,
+    ): { id: string; length: number } | null {
+        if (!scheme && !isProjectPath(input, position)) return null;
         const byId = () => index.references.read(text);
         const byPath = () => {
             const asset = index.paths.readUrl(text);
             return asset && { id: asset.value, length: asset.length };
         };
-        return start === 'asset://' ? (byId() ?? byPath()) : (byPath() ?? byId());
+        return scheme ? (byId() ?? byPath()) : (byPath() ?? byId());
     }
 
     private async indexAssets(assets: AssetProvider): Promise<AssetIndex> {

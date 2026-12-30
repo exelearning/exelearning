@@ -43,6 +43,8 @@ When content is serialised to `content.xml` (inside `<htmlView>` and `<jsonPrope
 > **Compatibility note**: an older long form, `{{context_path}}/content/resources/<exportPath>`, also works because the export pipeline writes assets to the same location. New exports use the short form; importers accept both. See [§3 Import pipeline](#3-import-pipeline).
 
 > **File names are written as they are.** The path is the one of the ZIP entry, with no URL encoding and no HTML entities: `{{context_path}}/content/resources/Unit 1/100% guide #2.pdf`. What the link adds goes after it: `…/guide #2.pdf#page=2`. There is one exception. A path that the text around it could not hold (`"`, `<`, `>`, `\`, control characters and line separators), or that would be read as another file of the package together with the text that follows it, has every byte percent-encoded: `a"b.png` is written `%61%22%62%2E%70%6E%67` (`writeAssetPath()` in `src/shared/export/utils/urlPath.ts`). See [ADR-2966-01](../architecture/adr/ADR-2966-01-keep-asset-names-literal-in-content-xml.md).
+>
+> When a second file is literally named `%61%22%62%2E%70%6E%67`, the encoded reference to `a"b.png` uses `{{context_path}}/content/resources/./%61%22%62%2E%70%6E%67`. The literal attachment keeps the path without `./`. Both ZIP entries keep their original names.
 
 ### 1.3 Final HTML form — resolved relative path
 
@@ -93,7 +95,7 @@ content/resources/handouts/lesson-1/slides.pdf
 
 1. Walks every `content/resources/<segment>/...` entry where `<segment>` matches the ODE-ID regex `^[0-9]{14}[A-Z0-9]{6}$`. **User-organised folders never match this pattern and are therefore preserved untouched.**
 2. SHA-256-hashes contents, deduplicates byte-identical files, and resolves name collisions with `_2`, `_3` suffixes (suffix is appended to the basename, the directory portion stays in place).
-3. Rewrites the references inside `content.xml`, `index.html`, and `html/*.html` to match.
+3. Rewrites the references inside `content.xml`, `index.html`, and `html/*.html` to match, and the file list of `libs/elpx-manifest.js`, which the download of the project from an exported website uses.
 
 Run `bun run scripts/flatten-elpx.ts <input.elpx>` to flatten in place. The script is a no-op when no UUID-pattern folders are present, so it is safe to run on already-clean v4 packages.
 
