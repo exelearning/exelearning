@@ -435,3 +435,43 @@ describe('blockquoteandcite plugin - authorship handling (review #2827)', () => 
         expect(cite.textContent).toBe('<b>hack</b>');
     });
 });
+
+describe('blockquoteandcite plugin - follow-up #2826 (inline detection, no duplication)', () => {
+    afterEach(() => {
+        document.body.innerHTML = '';
+    });
+
+    it('detects the quote when the cursor is inside an inline link (<a>) in the body', () => {
+        const editor = makeEditor(
+            '<blockquote class="exe-quote-cite styled-qc">' +
+                '<p>See <a href="https://example.com">the source</a> here.</p>' +
+                '<cite>Jane Austen</cite>' +
+                '</blockquote>',
+        );
+        const link = editor.container.querySelector('a');
+        const win = openQuoteAt(editor, link);
+
+        // The dialog opens pre-filled, so the quote was recognised from the link
+        // ancestor, not only from a block-level node.
+        expect(win.config.initialData.author).toBe('Jane Austen');
+        expect(win.config.initialData.blockquote).toBe('See the source here.');
+    });
+
+    it('editing an existing quote updates it in place and never inserts a second one', () => {
+        const editor = makeEditor(
+            '<blockquote class="exe-quote-cite styled-qc"><p>Original</p><cite>Jane Austen</cite></blockquote>',
+        );
+        const p = editor.container.querySelector('p');
+        const win = openQuoteAt(editor, p);
+
+        submitDialog(win, { blockquote: 'Edited body' });
+
+        // mceInsertContent is the "create a new quote" path; editing must not use
+        // it, so no second quote is produced and the authorship is kept.
+        expect(editor.inserted).toHaveLength(0);
+        const quotes = editor.container.querySelectorAll('blockquote.exe-quote-cite');
+        expect(quotes).toHaveLength(1);
+        expect(quotes[0].querySelector('p')?.textContent).toBe('Edited body');
+        expect(quotes[0].querySelector('cite')?.textContent).toBe('Jane Austen');
+    });
+});
