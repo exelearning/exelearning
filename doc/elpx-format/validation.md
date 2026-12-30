@@ -38,7 +38,7 @@ Two schema artefacts ship with the project.
   - `booleanStringType` — restricts property values to `true`/`false`/`True`/`False`
     (`ode-content.xsd:242-249`).
   - `propertyKeyType` — enumeration of known `<key>` values in `odeProperties`
-    (`ode-content.xsd:255-291`).
+    (`ode-content.xsd:255-292`).
   - Integer types on order fields (`odeNavStructureOrder`, `odePagStructureOrder`,
     `odeComponentsOrder`).
 

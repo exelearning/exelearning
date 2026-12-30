@@ -85,7 +85,7 @@ The block repeats the enclosing page's ID as its first child (`<odePageId>`). Th
 | `<odePageId>` | Yes | `odeIdentifierType` | ID of the containing page (redundant — must match parent) | `OdeXmlGenerator.ts:204` |
 | `<odeBlockId>` | Yes | `odeIdentifierType` | Unique block identifier | `OdeXmlGenerator.ts:205` |
 | `<blockName>` | Yes | string | Human-readable block label | `OdeXmlGenerator.ts:206` |
-| `<iconName>` | No | string | Icon identifier for the block (may be empty) | `OdeXmlGenerator.ts:207` |
+| `<iconName>` | No | string | Icon identifier for the block (may be empty). A custom icon is `asset://<uuid>.<ext>`, with the id that the file had in the exported project | `OdeXmlGenerator.ts:207` |
 | `<odePagStructureOrder>` | Yes | integer | Sort order within the page | `OdeXmlGenerator.ts:208` |
 | `<odePagStructureProperties>` | No | property list | Block-level properties | `OdeXmlGenerator.ts:211–220` |
 | `<odeComponents>` | No | component list | iDevice components | `OdeXmlGenerator.ts:223–228` |
@@ -101,6 +101,7 @@ The generator iterates a fixed key list (`OdeXmlGenerator.ts:213`) and emits onl
 | `allowToggle` | boolean string | Allow block to be collapsed/expanded |
 | `minimized` | boolean string | Block starts in collapsed state |
 | `cssClass` | string | Optional extra CSS class(es) |
+| `iconAsset` | asset path | File of a custom icon: `{{context_path}}/content/resources/<exportPath>`. The importer finds the icon by this path, because a file can get another id when the package is opened. Only written for blocks with a custom icon |
 
 The `identifier` key (`cssClass` sibling) is written by older exporters and appears in real content.xml files (see fix-simple fixture), but is not in the generator's fixed key list — it will be present when passed via `block.properties` directly.
 
@@ -224,7 +225,7 @@ At **import time** (`ElpxImporter.ts:1453–1479`), after all page IDs have been
           <odePagStructureOrder>0</odePagStructureOrder>
 
           <odePagStructureProperties>
-            <!-- Fixed key list: visibility, teacherOnly, allowToggle, minimized, cssClass -->
+            <!-- Fixed key list: visibility, teacherOnly, allowToggle, minimized, cssClass, iconAsset -->
             <odePagStructureProperty><key>visibility</key><value>true</value></odePagStructureProperty>
             <odePagStructureProperty><key>teacherOnly</key><value>false</value></odePagStructureProperty>
             <odePagStructureProperty><key>allowToggle</key><value>true</value></odePagStructureProperty>

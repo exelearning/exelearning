@@ -156,7 +156,7 @@ Project metadata. Each `<odeProperty>` is a `<key>` / `<value>` pair (both `#PCD
 
 Boolean values are serialized as the strings `"true"` / `"false"` ([`valueToXmlString`, `metadata-properties.ts:354`](../../src/shared/export/metadata-properties.ts)). HTML/XML payloads (e.g. `pp_extraHeadContent`, `footer`) are XML-escaped via the standard entities — they are NOT wrapped in CDATA inside `<odeProperty>` (CDATA wrapping is reserved for `<htmlView>` and `<jsonProperties>`).
 
-For the full key reference (internal key, XML key, type, default), see [metadata.md](metadata.md). The XSD enumerates the canonical keys at [`ode-content.xsd:255-291`](../../public/app/schemas/ode/ode-content.xsd) (`propertyKeyType`).
+For the full key reference (internal key, XML key, type, default), see [metadata.md](metadata.md). The XSD enumerates the canonical keys at [`ode-content.xsd:255-292`](../../public/app/schemas/ode/ode-content.xsd) (`propertyKeyType`).
 
 ---
 
@@ -231,7 +231,7 @@ The full structural reference is in [pages-blocks.md](pages-blocks.md). This sec
 | `<odePageId>` | 1 | ODE identifier | Echoes the enclosing page ID. **Must** match the parent `<odeNavStructure>`'s `<odePageId>`. |
 | `<odeBlockId>` | 1 | ODE identifier | Unique per block. |
 | `<blockName>` | 1 | string | Human label for the block. May be empty. |
-| `<iconName>` | 0 or 1 | string | Optional theme icon name. The generator emits `<iconName/>` when absent. |
+| `<iconName>` | 0 or 1 | string | Optional theme icon name, or `asset://<uuid>.<ext>` for a custom icon. The generator emits `<iconName/>` when absent. |
 | `<odePagStructureOrder>` | 1 | integer | Sort key among sibling blocks (0-based). |
 | `<odePagStructureProperties>` | 0 or 1 | container | Block-level properties. |
 | `<odeComponents>` | 0 or 1 | container | iDevice components in this block. |
@@ -245,6 +245,7 @@ Block-level properties emitted by the generator ([`OdeXmlGenerator.ts:213`](../.
 | `allowToggle` | boolean | Whether users can collapse/expand the block. |
 | `minimized` | boolean | Whether the block starts collapsed. |
 | `cssClass` | string | Extra CSS class(es) applied to the block container. |
+| `iconAsset` | asset path | File of a custom icon, as `{{context_path}}/content/resources/<exportPath>`. |
 
 The legacy property `identifier` (custom HTML `id`) is tolerated on import but no longer emitted.
 
@@ -507,7 +508,7 @@ Element order is **strict**: a parser MUST reject an `<odeComponent>` whose `<ht
 4. **CDATA wrappers are unconditional** for `<htmlView>` and `<jsonProperties>`. Do not "optimize" by emitting raw HTML-escaped content — the importer's regex-based extractors expect CDATA delimiters.
 5. **Page hierarchy is flat in XML.** Nesting one `<odeNavStructure>` inside another's `<odePagStructures>` is invalid. Use `<odeParentPageId>` to express parent-child relationships.
 6. **`exe_version`, not `eXeVersion`.** The XML key for the runtime version is `exe_version` (snake_case). The misspelling `eXeVersion` appears in some old fixtures; the importer accepts both, but the modern generator only writes `exe_version`.
-7. **Asset references use `{{context_path}}`.** Inside `<htmlView>` and `<jsonProperties>`, asset URLs take the v4 form `{{context_path}}/<exportPath>` where `<exportPath>` is `<folderPath>/<filename>` for assets inside a user-created folder (e.g. `photos/vacation/sunset.jpg`) or just `<filename>` when no folder. The placeholder absorbs both the page-depth `../` prefix and the `content/resources/` segment. The legacy long form `{{context_path}}/content/resources/<exportPath>` is also accepted on import. The asset itself lives at `content/resources/<exportPath>` inside the ZIP — never inside a legacy v3 per-asset UUID subfolder (`[0-9]{14}[A-Z0-9]{6}`). The import pipeline rewrites either reference form to `asset://<uuid>`. See [assets.md](assets.md).
+7. **Asset references use `{{context_path}}`.** Inside `<htmlView>` and `<jsonProperties>`, asset URLs take the v4 form `{{context_path}}/<exportPath>` where `<exportPath>` is `<folderPath>/<filename>` for assets inside a user-created folder (e.g. `photos/vacation/sunset.jpg`) or just `<filename>` when no folder. The placeholder absorbs both the page-depth `../` prefix and the `content/resources/` segment. The legacy long form `{{context_path}}/content/resources/<exportPath>` is also accepted on import. The asset itself lives at `content/resources/<exportPath>` inside the ZIP — never inside a legacy v3 per-asset UUID subfolder (`[0-9]{14}[A-Z0-9]{6}`). Write the path exactly as the ZIP entry, without URL encoding or HTML entities. The import pipeline rewrites either reference form to `asset://<uuid>`. See [assets.md](assets.md).
 
 ---
 
