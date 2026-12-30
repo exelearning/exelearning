@@ -216,4 +216,81 @@ describe('AssetUrlResolver', () => {
             expect(resolver.resolve('')).toBe('');
         });
     });
+
+    describe('percent-encoded filenames and fragments (#2966)', () => {
+        it('loads the space variant even after a previous pass cached the literal percent sequence', async () => {
+            const resolver = new AssetUrlResolver(
+                providerOf([
+                    assetOf({ id: 'percent', filename: 'Live%20Well.png' }),
+                    assetOf({ id: 'space', filename: 'Live Well.png' }),
+                ]),
+            );
+            const percent = 'content/resources/Live%2520Well.png';
+            const space = 'content/resources/Live%20Well.png';
+            await resolver.build(percent);
+            await resolver.build(space);
+            expect(resolver.resolve(percent)).toBe('blob:http://localhost/1');
+            expect(resolver.resolve(space)).toBe('blob:http://localhost/2');
+        });
+
+        it('keeps the PDF page when converting UUID references to blob URLs for printing', async () => {
+            const id = '88888888-8888-8888-8888-888888888888';
+            const resolver = new AssetUrlResolver(
+                providerOf([assetOf({ id, filename: 'guide#1.pdf', mime: 'application/pdf' })]),
+            );
+            const html = `<a href="asset://${id}.pdf#page=2">P2</a>`;
+            await resolver.build(html);
+            expect(resolver.resolve(html)).toBe('<a href="blob:http://localhost/1#page=2">P2</a>');
+        });
+
+        it('resolves percent-encoded content/resources references and preserves PDF fragments', async () => {
+            const resolver = new AssetUrlResolver(
+                providerOf([
+                    assetOf({ id: 'u1', filename: 'photo#1.png' }),
+                    assetOf({ id: 'u2', filename: 'guide#1.pdf', mime: 'application/pdf' }),
+                ]),
+            );
+            const html =
+                '<img src="content/resources/photo%231.png"><a href="content/resources/guide%231.pdf#page=2">P2</a>';
+
+            await resolver.build(html);
+
+            expect(resolver.resolve(html)).toBe(
+                '<img src="blob:http://localhost/1"><a href="blob:http://localhost/2#page=2">P2</a>',
+            );
+        });
+
+        it('finds each file by its own folder, and reads a whole name with quotes inside JSON', async () => {
+            const [first, second] = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
+            const resolver = new AssetUrlResolver(
+                providerOf([
+                    assetOf({ id: first, filename: 'a"b.png', folderPath: 'Unit 1' }),
+                    assetOf({ id: second, filename: 'a"b.png', folderPath: 'Unit 2' }),
+                ]),
+            );
+            const json = JSON.stringify({
+                url: 'content/resources/Unit%202/a%22b.png',
+                reference: `asset://${first}/a"b.png`,
+            });
+            await resolver.build(json);
+
+            expect(JSON.parse(resolver.resolve(json))).toEqual({
+                url: 'blob:http://localhost/2',
+                reference: 'blob:http://localhost/1',
+            });
+        });
+
+        it('takes a URL for a path and an asset:// reference for an id', async () => {
+            const id = '33333333-3333-4333-8333-333333333333';
+            const resolver = new AssetUrlResolver(
+                providerOf([assetOf({ id, filename: 'photo.png' }), assetOf({ id: 'other', filename: `${id}.png` })]),
+            );
+            const html = `<img src="content/resources/${id}.png"><img src="asset://${id}.png">`;
+            await resolver.build(html);
+
+            expect(resolver.resolve(html)).toBe(
+                '<img src="blob:http://localhost/2"><img src="blob:http://localhost/1">',
+            );
+        });
+    });
 });

@@ -10,14 +10,24 @@
 
 import { blobFromBytes } from '../../utils/blob';
 import type { AssetProvider, ExportAsset } from '../interfaces';
+import { AssetReferenceReader } from './AssetReferenceReader';
+import { AssetPathReader, replaceReferences } from './urlPath';
 
-/** Matches both reference styles, stopping before quotes, whitespace and JSON escapes. */
-const ASSET_REFERENCE_PATTERN = /(?:asset:\/\/|content\/resources\/)([^"'\s\\]+)/gi;
+/** The start of both reference styles. */
+const ASSET_REFERENCE = /asset:\/\/|content\/resources\//gi;
+
+/** Everything needed to find the asset a reference names. */
+interface AssetIndex {
+    references: AssetReferenceReader;
+    /** Asset ids by path, and by bare filename */
+    paths: AssetPathReader<string>;
+}
 
 export class AssetUrlResolver {
     private assets: AssetProvider | null;
-    private byId: Map<string, string> | null = null;
-    private byFilename: Map<string, string> | null = null;
+    private index: AssetIndex | null = null;
+    /** Blob URL of each asset mapped so far, by id */
+    private blobUrls: Map<string, string> | null = null;
     /** Whether every asset is mapped already, so that no content can need another. */
     private complete = false;
     private ownedUrls = new Set<string>();
@@ -41,45 +51,23 @@ export class AssetUrlResolver {
     async build(content?: string): Promise<void> {
         if (this.complete || !this.assets) return;
 
-        const byId = (this.byId ??= new Map());
-        this.byFilename ??= new Map();
-        const references =
-            content === undefined
-                ? null
-                : new Set(
-                      [...content.matchAll(ASSET_REFERENCE_PATTERN)]
-                          .map(match => match[1])
-                          .filter(reference => !this.lookup(reference)),
-                  );
-        if (references?.size === 0) return;
-        if (!references) this.complete = true;
-        const referencedIds = new Set(
-            [...(references ?? [])].map(reference =>
-                reference.includes('.') ? reference.slice(0, reference.lastIndexOf('.')) : reference,
-            ),
-        );
-        const needed = (asset: { id: string; filename: string; folderPath?: string }) =>
-            !byId.has(asset.id) &&
-            (!references ||
-                references.has(asset.id) ||
-                referencedIds.has(asset.id) ||
-                references.has(asset.filename) ||
-                references.has(`${asset.folderPath}/${asset.filename}`));
+        const blobUrls = (this.blobUrls ??= new Map<string, string>());
+        if (content !== undefined && content.search(ASSET_REFERENCE) < 0) return;
 
         try {
-            const add = async (asset: ExportAsset) => {
-                if (!needed(asset)) return;
-                const blobUrl = this.createBlobUrl(asset);
-                if (!blobUrl) return;
+            this.index ??= await this.indexAssets(this.assets);
+            const missing = content === undefined ? null : this.referencedIds(content, this.index);
+            if (missing?.size === 0) return;
+            if (!missing) this.complete = true;
 
-                this.byId?.set(asset.id, blobUrl);
-                if (asset.filename) this.byFilename?.set(asset.filename, blobUrl);
-                if (asset.folderPath) this.byFilename?.set(`${asset.folderPath}/${asset.filename}`, blobUrl);
+            const add = async (asset: ExportAsset) => {
+                if (blobUrls.has(asset.id) || (missing && !missing.has(asset.id))) return;
+                const blobUrl = this.createBlobUrl(asset);
+                if (blobUrl) blobUrls.set(asset.id, blobUrl);
             };
-            if (references && this.assets.listAssetMetadata) {
-                for (const metadata of await this.assets.listAssetMetadata()) {
-                    if (!needed(metadata)) continue;
-                    const asset = await this.assets.getAsset(metadata.id);
+            if (missing && this.assets.listAssetMetadata) {
+                for (const id of missing) {
+                    const asset = await this.assets.getAsset(id);
                     if (asset) await add(asset);
                 }
             } else {
@@ -94,8 +82,8 @@ export class AssetUrlResolver {
     dispose(): void {
         for (const url of this.ownedUrls) URL.revokeObjectURL(url);
         this.ownedUrls.clear();
-        this.byId = null;
-        this.byFilename = null;
+        this.index = null;
+        this.blobUrls = null;
         this.complete = false;
     }
 
@@ -109,24 +97,51 @@ export class AssetUrlResolver {
      * @returns The string with references rewritten
      */
     resolve(content: string): string {
-        if (!content || !this.byId) return content;
+        if (!content || !this.blobUrls) return content;
 
-        return content.replace(ASSET_REFERENCE_PATTERN, (match, reference: string) => {
-            const blobUrl = this.lookup(reference);
-            if (blobUrl) return blobUrl;
+        return replaceReferences(content, ASSET_REFERENCE, (text, [start]) => {
+            const asset = this.index && this.readReference(start, text, this.index);
+            const blobUrl = asset && this.blobUrls?.get(asset.id);
+            if (blobUrl) return { value: blobUrl, length: asset.length };
+            if (start !== 'asset://') return null;
 
-            return match.startsWith('asset://') ? `content/resources/${reference}` : match;
+            const [reference] = /^[^"'\s\\]*/.exec(text)!;
+            return { value: `content/resources/${reference}`, length: reference.length };
         });
     }
 
-    /** The blob URL a reference resolves to, if its asset is mapped. */
-    private lookup(reference: string): string | undefined {
-        const blobUrl = this.byId?.get(reference) || this.byFilename?.get(reference);
-        if (blobUrl) return blobUrl;
+    /** The assets that some content references and that are not mapped yet. */
+    private referencedIds(content: string, index: AssetIndex): Set<string> {
+        const ids = new Set<string>();
+        for (const match of content.matchAll(ASSET_REFERENCE)) {
+            const id = this.readReference(match[0], content.slice(match.index + match[0].length), index)?.id;
+            if (id !== undefined && !this.blobUrls?.has(id)) ids.add(id);
+        }
+        return ids;
+    }
 
-        // Stored references often carry an extension the asset id does not have.
-        if (reference.includes('.')) return this.byId?.get(reference.substring(0, reference.lastIndexOf('.')));
-        return undefined;
+    /** The asset that a reference names, and how much of the text after its start does so. */
+    private readReference(start: string, text: string, index: AssetIndex): { id: string; length: number } | null {
+        const byId = () => index.references.read(text);
+        const byPath = () => {
+            const asset = index.paths.readUrl(text);
+            return asset && { id: asset.value, length: asset.length };
+        };
+        return start === 'asset://' ? (byId() ?? byPath()) : (byPath() ?? byId());
+    }
+
+    private async indexAssets(assets: AssetProvider): Promise<AssetIndex> {
+        const list = (await assets.listAssetMetadata?.()) ?? (await assets.getAllAssets());
+        return {
+            references: new AssetReferenceReader(new Map(list.map(asset => [asset.id, asset.filename || '']))),
+            paths: new AssetPathReader([
+                ...list.map(
+                    ({ id, filename, folderPath }) =>
+                        [folderPath ? `${folderPath}/${filename}` : filename || '', id] as const,
+                ),
+                ...list.map(({ id, filename }) => [filename || '', id] as const),
+            ]),
+        };
     }
 
     /**
