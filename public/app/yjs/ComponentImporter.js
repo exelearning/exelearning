@@ -254,7 +254,7 @@ class ComponentImporter {
     let htmlView = '';
     const htmlViewNode = compNode.querySelector('htmlView');
     if (htmlViewNode) {
-      htmlView = this.decodeHtmlContent(htmlViewNode.textContent || '');
+      htmlView = this.decodeHtmlContent(this.convertAssetPathsInObject(htmlViewNode.textContent || ''));
     }
 
     // Get JSON properties
@@ -262,14 +262,16 @@ class ComponentImporter {
     const jsonPropsNode = compNode.querySelector('jsonProperties');
     if (jsonPropsNode) {
       try {
-        properties = JSON.parse(this.decodeHtmlContent(jsonPropsNode.textContent || '{}'));
+        const json = this.convertAssetPathsInObject(jsonPropsNode.textContent || '{}');
+        properties = JSON.parse(this.decodeHtmlContent(json));
       } catch (e) {
         console.warn('[ComponentImporter] Failed to parse JSON properties:', e);
       }
     }
 
     // Convert {{context_path}} URLs to asset:// URLs (same as ELPX import)
-    // This is used when importing components exported with the new flat UUID format
+    // This is used when importing components exported with the new flat UUID format.
+    // It is done before decoding too, or a file name such as "a&copy;.png" would be decoded.
     if (this.assetManager && this.assetMap.size > 0 && htmlView) {
       htmlView = this.assetManager.convertContextPathToAssetRefs(htmlView, this.assetMap);
     }

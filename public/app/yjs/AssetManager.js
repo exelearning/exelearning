@@ -638,7 +638,8 @@ class AssetManager {
    * @returns {string} asset://uuid.ext format (e.g., "asset://abc123-uuid.jpg")
    */
   getAssetUrl(assetId, filename) {
-    const ext = filename?.includes('.') ? filename.split('.').pop().toLowerCase() : '';
+    // Whatever follows the last dot of "Unit 1. What's new?" is not an extension
+    const ext = /\.([a-z0-9]+)$/i.exec(filename || '')?.[1].toLowerCase();
     return ext ? `asset://${assetId}.${ext}` : `asset://${assetId}`;
   }
 
@@ -3797,28 +3798,11 @@ class AssetManager {
   convertContextPathToAssetRefs(html, assetMap) {
     if (!html) return html;
 
-    let convertedHTML = html;
+    const readPath = this._getPackagePathReader(assetMap);
+    const toAssetUrl = (asset) => this.getAssetUrl(asset.value, asset.path.split('/').pop());
 
-    // Helper function to find asset and return URL
-    const findAssetUrl = (assetPath) => {
-      // Clean up path - remove trailing backslash/special chars and normalize
-      const cleanPath = assetPath.replace(/[\\\s]+$/, '').trim();
-
-      // Try to find asset by exact path
-      if (assetMap.has(cleanPath)) {
-        const assetId = assetMap.get(cleanPath);
-        return this.getAssetUrl(assetId, cleanPath.split('/').pop());
-      }
-
-      // Try with common prefixes (ZIP structure varies)
-      const prefixes = ['', 'content/', 'content/resources/', 'resources/'];
-      for (const prefix of prefixes) {
-        const fullPath = prefix + cleanPath;
-        if (assetMap.has(fullPath)) {
-          return this.getAssetUrl(assetMap.get(fullPath), cleanPath.split('/').pop());
-        }
-      }
-
+    // Old projects name folders that are not in the package: look for the file by its name
+    const findByFilename = (cleanPath) => {
       // Try without leading directory (iDevices sometimes use just filename)
       const filename = cleanPath.split('/').pop();
       for (const [path, assetId] of assetMap.entries()) {
@@ -3873,29 +3857,167 @@ class AssetManager {
       return null;
     };
 
+    // The same for the first of several readings of a path that finds a file
+    const findLegacyAsset = (readings, isComplete) => {
+      for (const reading of new Set(readings.map((path) => path.trimEnd()).filter(isComplete))) {
+        for (const path of new Set([reading.trimStart(), this._decodePath(reading.trimStart())])) {
+          const url = findByFilename(path);
+          if (url) return { value: url, length: reading.length };
+        }
+      }
+      return null;
+    };
+
+    // Only a query or a fragment can follow the path that fills an attribute or a JSON value, up to
+    // the quote that closes it. Any other text belongs to the name of a file that is not in the package.
+    const fillsValue = (text, { length }, quotes) =>
+      ['?', '#'].includes(text[length]) || [...quotes, '\\', undefined].includes(text.slice(length).trimStart()[0]);
+
     // Pattern 1: {{context_path}}/path/to/file.jpg
-    const contextPathRegex = /\{\{context_path\}\}\/([^"'<>]+)/g;
-    convertedHTML = convertedHTML.replace(contextPathRegex, (fullMatch, assetPath) => {
-      const url = findAssetUrl(assetPath);
-      if (url) return url;
-      console.warn(`[AssetManager] Asset not found for path: ${assetPath}`);
-      return fullMatch;
+    const contextPathRegex = /((?:(?:src|href|poster|data)=|[:,[]\s*)\\*["'])?\{\{context_path\}\}\//gi;
+    const convertedHTML = this._replaceReferences(html, contextPathRegex, (text, match) => {
+      const [, opening = ''] = match;
+      const quote = opening.at(-1) ?? html[match.index - 1];
+      const [whole] = /^(?:(?!\{\{context_path\}\})[^"<>\\])*/.exec(text);
+      const isWholeText = match.index === 0 && whole.length === text.length;
+      // The data can mix quotes: src="a.png' alt='x'
+      const isComplete = (path) => (!opening && !isWholeText) || fillsValue(text, path, '"\'');
+
+      const asset = readPath(text);
+      if (asset && isComplete(asset)) return { value: opening + toAssetUrl(asset), length: asset.length };
+
+      // The path ends at the quote that closes it. An apostrophe can only be part of the name if
+      // a double quote opened the path, or if the path is the whole value.
+      const [path] = whole.split("'", 1);
+      const readings = match.index === 0 || quote === '"' ? [whole, path] : [path];
+      const beforeEnd = [/[?#]/, /\)/, /[\s,]/].map((end) => path.split(end, 1)[0]);
+      const legacyAsset = findLegacyAsset([path, ...readings, ...beforeEnd], isComplete);
+      if (legacyAsset) return { value: opening + legacyAsset.value, length: legacyAsset.length };
+      console.warn(`[AssetManager] Asset not found for path: ${readings[0]}`);
+      return null;
     });
 
     // Pattern 2: Direct resources/ paths (legacy ELP files)
-    // Match: src="resources/file.jpg" or href="resources/file.jpg"
-    const directResourcesRegex = /(src|href)=(["'])resources\/([^"']+)\2/gi;
-    convertedHTML = convertedHTML.replace(directResourcesRegex, (fullMatch, attr, quote, assetPath) => {
-      const url = findAssetUrl(`resources/${assetPath}`);
-      if (url) return `${attr}=${quote}${url}${quote}`;
-      // Also try without the resources/ prefix
-      const urlWithoutPrefix = findAssetUrl(assetPath);
-      if (urlWithoutPrefix) return `${attr}=${quote}${urlWithoutPrefix}${quote}`;
-      console.warn(`[AssetManager] Asset not found for direct resources path: resources/${assetPath}`);
-      return fullMatch;
+    // Match: src="resources/file.jpg" or href="resources/file.jpg", up to the quote that opened it
+    const directResourcesRegex = /(?:src|href)=(["'])(?=resources\/[^"'])/gi;
+    return this._replaceReferences(convertedHTML, directResourcesRegex, (text, [opening, quote]) => {
+      const [value] = text.split(quote, 1);
+      const isComplete = (path) => fillsValue(text, path, quote);
+      const exact = readPath(text);
+      const asset =
+        exact && isComplete(exact)
+          ? { value: toAssetUrl(exact), length: exact.length }
+          : findLegacyAsset([value, value.split(/[?#]/, 1)[0]], isComplete);
+      if (asset) return { value: opening + asset.value, length: asset.length };
+      console.warn(`[AssetManager] Asset not found for direct resources path: ${value}`);
+      return null;
     });
+  }
 
-    return convertedHTML;
+  /**
+   * Finds the files of a package that a text names. An import converts many texts with one map.
+   * @param {Map<string, string>} assetMap - Map of originalPath -> assetId
+   * @returns {(text: string) => {path: string, value: string, length: number}|null}
+   */
+  _getPackagePathReader(assetMap) {
+    if (this._packagePaths?.assetMap !== assetMap || this._packagePaths.size !== assetMap.size) {
+      const entries = [...assetMap];
+      // ZIP structure varies: the path can lack its first folders
+      const inside = (folder) =>
+        entries.filter(([path]) => path.startsWith(folder)).map(([path, id]) => [path.slice(folder.length), id]);
+      this._packagePaths = {
+        assetMap,
+        size: assetMap.size,
+        read: this._createPathReader([
+          ...entries,
+          ...inside('content/'),
+          ...inside('content/resources/'),
+          ...inside('resources/'),
+          // Legacy .elp files keep their assets at root level
+          ...entries.filter(([path]) => !path.includes('/')).map(([path, id]) => [`resources/${path}`, id]),
+          // Released versions wrote "Unit 1/Unit 1 map.png" without its folder
+          ...entries.map(([path, id]) => [
+            path.replace(/^(content\/resources\/)([^/"]+)\/\2(?=["'\s>]|$)/, '$1$2'),
+            id,
+          ]),
+        ]),
+      };
+    }
+    return this._packagePaths.read;
+  }
+
+  /**
+   * Finds a known path at the start of a text, and how many characters of the text name it.
+   *
+   * A name can hold the very characters that end a URL ("guide#1.pdf#page=2", "l'ete.png"), so the
+   * longest known path wins, first as it is and then percent-encoded. It is a twin of
+   * AssetPathReader in src/shared/export/utils/urlPath.ts (ADR-2966-01): keep both in sync.
+   *
+   * @param {Array<[string, string]>} entries - Paths and their values. The first one wins.
+   * @returns {(text: string) => {path: string, value: string, length: number}|null}
+   */
+  _createPathReader(entries) {
+    const byPath = new Map();
+    for (const [path, value] of entries) {
+      if (path && !byPath.has(path)) byPath.set(path, value);
+    }
+    const lengths = [...new Set(Array.from(byPath.keys(), (path) => path.length))].sort((a, b) => b - a);
+
+    // What can follow a path: the end, a space, punctuation, or the start of the rest of a URL
+    const afterPath =
+      /$|[\s"'`<>\\#?!)\]}|,;:]|[^\p{ASCII}\p{L}\p{M}\p{N}]|\.+(?=$|[\s"'<\\])|&(?:(?:quot|apos|lt|gt|nbsp|#\w+);|(?:amp;)?[\w-]+=)/iuy;
+    const endsPath = (text, index) => {
+      afterPath.lastIndex = index;
+      return afterPath.test(text);
+    };
+    const match = (path, length) => (byPath.has(path) ? { path, value: byPath.get(path), length } : null);
+
+    return (text) => {
+      const length =
+        lengths.find((end) => end <= text.length && endsPath(text, end) && byPath.has(text.slice(0, end))) ?? 0;
+
+      // Percent-encoding takes up to nine characters for each one, and ? or # end a URL
+      const [encoded] = /^[^\s"<>\\?#]*/.exec(text.slice(0, (lengths[0] ?? 0) * 9));
+      for (let end = encoded.length; end > length; end--) {
+        const asset = endsPath(text, end) && match(this._decodePath(text.slice(0, end)), end);
+        if (asset) return asset;
+      }
+      return match(text.slice(0, length), length);
+    };
+  }
+
+  /**
+   * Decode a percent-encoded path once. Text that is not valid encoding is a literal name.
+   * @param {string} path
+   * @returns {string}
+   */
+  _decodePath(path) {
+    try {
+      return decodeURIComponent(path);
+    } catch {
+      return path;
+    }
+  }
+
+  /**
+   * Replace every reference that starts with `marker`. `resolve` gets the text after the marker
+   * and says what to write and how much of that text it replaces, or null to leave it alone.
+   * @param {string} text
+   * @param {RegExp} marker
+   * @param {(following: string, match: RegExpMatchArray) => {value: string, length: number}|null} resolve
+   * @returns {string}
+   */
+  _replaceReferences(text, marker, resolve) {
+    let result = '';
+    let position = 0;
+    for (const match of text.matchAll(marker)) {
+      const start = match.index + match[0].length;
+      const found = match.index < position ? null : resolve(text.slice(start), match);
+      if (!found) continue;
+      result += text.slice(position, match.index) + found.value;
+      position = start + found.length;
+    }
+    return result + text.slice(position);
   }
 
   /**

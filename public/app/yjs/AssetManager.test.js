@@ -10,6 +10,12 @@
 // Test functions available globally from vitest setup
 
 import { PUBLIC_VIEW_SANDBOX } from '../../../src/shared/security/publicViewSandbox';
+import {
+  AssetPathReader,
+  encodeEveryByte,
+  encodeUrlPath,
+  writeAssetPath,
+} from '../../../src/shared/export/utils/urlPath';
 
  
 
@@ -4898,6 +4904,184 @@ describe('convertContextPathToAssetRefs', () => {
       // Should NOT find a match since neither entry is in custom/
       expect(result).toBe(html);
       expect(console.warn).toHaveBeenCalled();
+    });
+  });
+
+  describe('files with special characters in their name (#2966)', () => {
+    const NAMES = [
+      'photo.png',
+      'photo#1.png',
+      'photo%231.png',
+      'what?.png',
+      'Live Well.png',
+      'Live%20Well.png',
+      '100%.png',
+      '100% guide.pdf',
+      'photo&copy;.png',
+      'Tom & Jerry.png',
+      'a"b.png',
+      "l'ete (1), final;.png",
+      'guide',
+      'guide.pdf',
+      'guide#1.pdf',
+      'Unit 1/cover.png',
+      'Unit 2/cover.png',
+      'español.png',
+    ];
+    /** Every file has its position in the list as id. */
+    const mapOf = (...names) => new Map(names.map((name, index) => ['content/resources/' + name, 'id' + index]));
+    const convert = (html, map) => assetManager.convertContextPathToAssetRefs(html, map);
+    const inResources = (name) => '{{context_path}}/content/resources/' + name;
+    const urlOf = (name, names = NAMES) => assetManager.getAssetUrl('id' + names.indexOf(name), name);
+
+    it('reads what the exporter writes, whatever follows it', () => {
+      const map = mapOf(...NAMES);
+      const written = new AssetPathReader(NAMES.map((name) => [name, name]));
+      for (const name of NAMES) {
+        for (const after of ['"', "'", '\\"', '&quot;', ')', ' 2x, ', '#page=2"', '#1.pdf"', '?v=1"', '.</p>', '']) {
+          const ref = 'x' + inResources(writeAssetPath(name, after, written) + after);
+          expect(convert(ref, map)).toBe('x' + urlOf(name) + after);
+        }
+      }
+    });
+
+    it('finds the same files as the reader of the exporter in any text', () => {
+      const entries = NAMES.map((name, index) => [name, index]);
+      const reader = new AssetPathReader(entries);
+      const read = assetManager._createPathReader(entries);
+      const texts = NAMES.flatMap((name) => [name, encodeUrlPath(name), encodeEveryByte(name), encodeURI(name)]);
+      const afters = ['', '"', "'", '#1.pdf', '?', ' ', '.', '.zip', '%20', '&copy;', '&quot;', ',', '/x.png', '\\n', '-1'];
+      afters.push('!', '...', '…', '”', '&amp;page=2', '&page=2', '&amp;b.png', 'ñ');
+      for (const text of [...texts, 'other.png', '%', '']) {
+        for (const after of afters) expect(read(text + after)).toEqual(reader.read(text + after));
+      }
+      expect(assetManager._createPathReader([['', 1]])('a')).toBeNull();
+      expect(assetManager._createPathReader([['a', 1], ['a', 2]])('a').value).toBe(1);
+    });
+
+    it('takes a percent sequence literally when a file is called so, and decodes it otherwise', () => {
+      const ref = inResources('Live%20Well.png');
+      expect(convert(ref, mapOf('Live Well.png', 'Live%20Well.png'))).toBe('asset://id1.png');
+      expect(convert(ref, mapOf('Live Well.png'))).toBe('asset://id0.png');
+      expect(convert(inResources('photo%231.png'), mapOf('photo#1.png'))).toBe('asset://id0.png');
+    });
+
+    it('distinguishes the files with the same name in different folders', () => {
+      const map = mapOf('Unit 1/cover.png', 'Unit 2/cover.png');
+      expect(convert(inResources('Unit 2/cover.png'), map)).toBe('asset://id1.png');
+      expect(convert(inResources('Unit%202/cover.png'), map)).toBe('asset://id1.png');
+      expect(convert('{{context_path}}/Unit 2/cover.png', map)).toBe('asset://id1.png');
+    });
+
+    it('keeps the text around the reference in styles, srcset and escaped data', () => {
+      const map = mapOf('photo.png', "l'ete.png");
+      const photo = inResources('photo.png');
+      for (const [html, expected] of [
+        [`url(${photo}) no-repeat`, 'url(asset://id0.png) no-repeat'],
+        [`url(&quot;${photo}&quot;) no-repeat`, 'url(&quot;asset://id0.png&quot;) no-repeat'],
+        [`url('${photo}')`, "url('asset://id0.png')"],
+        [`"${photo} 1x, ${photo} 2x"`, '"asset://id0.png 1x, asset://id0.png 2x"'],
+        [`{\\"url\\":\\"${photo}\\",\\"n\\":1}`, '{\\"url\\":\\"asset://id0.png\\",\\"n\\":1}'],
+        [`<img src="${inResources("l'ete.png")}">`, '<img src="asset://id1.png">'],
+      ]) {
+        expect(convert(html, map)).toBe(expected);
+      }
+    });
+
+    it('converts the resources/ paths of older projects up to the quote that opened them', () => {
+      const map = new Map([
+        ['photo#1.png', 'id0'],
+        ['resources/guide.pdf', 'id1'],
+        ["resources/l'ete.png", 'id2'],
+        ['content/resources/20251009090601SQPBIF/plan.png', 'id3'],
+      ]);
+      for (const [html, expected] of [
+        ['<img src="resources/photo#1.png">', '<img src="asset://id0.png">'],
+        ["<a href='resources/guide.pdf#page=2'>", "<a href='asset://id1.pdf#page=2'>"],
+        ['<img src="resources/l\'ete.png">', '<img src="asset://id2.png">'],
+        ['<img src="resources/plan.png">', '<img src="asset://id3.png">'],
+        ['<img src="resources/plan.png?v=1">', '<img src="asset://id3.png?v=1">'],
+      ]) {
+        expect(convert(html, map)).toBe(expected);
+      }
+    });
+
+    it('finds by its name a file whose folder is not in the package', () => {
+      const map = mapOf('photo.png', "l'ete.png", 'my plan.png');
+      for (const [html, expected] of [
+        ['<img src="{{context_path}}/old/photo.png">', '<img src="asset://id0.png">'],
+        ['<img src="{{context_path}}/old/photo.png?v=1">', '<img src="asset://id0.png?v=1">'],
+        ['url({{context_path}}/old/photo.png) no-repeat', 'url(asset://id0.png) no-repeat'],
+        ['"{{context_path}}/old/photo.png 1x, {{context_path}}/old/my plan.png"', '"asset://id0.png 1x, asset://id2.png"'],
+        ['<img src="{{context_path}}/old/l\'ete.png">', '<img src="asset://id1.png">'],
+        ["{{context_path}}/old/l'ete.png", 'asset://id1.png'],
+        ["<img src='{{context_path}}/old/photo.png' alt='x'>", "<img src='asset://id0.png' alt='x'>"],
+        ['<img src="{{context_path}}/old/my%20plan.png">', '<img src="asset://id2.png">'],
+      ]) {
+        expect(convert(html, map)).toBe(expected);
+      }
+    });
+
+    it('finds the files that released versions wrote without the folder that their name repeats', () => {
+      const map = mapOf('Unit 2/Unit 1 map.png', 'Unit 1/Unit 1 map.png', 'guide/guide', 'Unit 1/Unit 10.png');
+      expect(convert(`<img src="${inResources('Unit 1 map.png')}">`, map)).toBe('<img src="asset://id1.png">');
+      expect(convert(`<a href="${inResources('guide')}">`, map)).toBe('<a href="asset://id2">');
+      // A file that does have that path goes first
+      map.set('content/resources/Unit 1 map.png', 'root');
+      expect(convert(`<img src="${inResources('Unit 1 map.png')}">`, map)).toBe('<img src="asset://root.png">');
+    });
+
+    it('does not take a file for another whose name only starts the same', () => {
+      const warn = spyOn(console, 'warn').mockImplementation(() => {});
+      const map = mapOf('photo.png');
+      const ref = `<img src="${inResources('photo.png.jpg')}">`;
+      expect(convert(ref, map)).toBe(ref);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('content/resources/photo.png.jpg'));
+      // The map can grow after the first conversion
+      map.set('content/resources/photo.png.jpg', 'new');
+      expect(convert(ref, map)).toBe('<img src="asset://new.jpg">');
+    });
+
+    it('leaves alone a missing file whose name starts with the whole name of another one', () => {
+      spyOn(console, 'warn').mockImplementation(() => {});
+      const map = mapOf('photo.png', 'guide');
+      for (const name of ['photo.png (1).png', 'photo.png #2.png', 'photo.png, bis.png', 'guide (1)']) {
+        // The folder is not always in the package, and then the file is looked for by its name
+        for (const ref of [inResources(name), '{{context_path}}/old/' + name]) {
+          const texts = [ref, `<img src="${ref}">`, `<a href='${ref}'>`, `{\\"html\\":\\"<a href=\\\\\\"${ref}\\\\\\">\\"}`];
+          texts.push(`<div>{"url":"${ref}","list":["${ref}", "${ref}"]}</div>`);
+          for (const text of texts) expect(convert(text, map)).toBe(text);
+        }
+      }
+      // A space can follow the path in an attribute, and anything can where there is no attribute
+      const photo = inResources('photo.png');
+      expect(convert(`<img src="${photo} " data-list="${photo}, bis.png">`, map)).toBe(
+        '<img src="asset://id0.png " data-list="asset://id0.png, bis.png">'
+      );
+    });
+
+    it('ends a path at any quote, because the data can mix them', () => {
+      const map = mapOf('a.png', 'b.png');
+      const [a, b] = [inResources('a.png'), inResources('b.png')];
+      expect(convert(`<i data-x="${a}','${b}">`, map)).toBe('<i data-x="asset://id0.png\',\'asset://id1.png">');
+      expect(convert(`<img src="${a}' alt='x'>`, map)).toBe('<img src="asset://id0.png\' alt=\'x\'>');
+      expect(convert(`${a}' alt='x'`, map)).toBe("asset://id0.png' alt='x'");
+      // The paths of older projects are read up to the quote that opened them
+      const legacy = '<img src="resources/a.png\'s copy.png">';
+      expect(convert(legacy, map)).toBe(legacy);
+    });
+
+    it('converts a path that is a parameter of another URL', () => {
+      const url = (path) => `<iframe src="viewer.html?file=${path}&amp;page=2"></iframe>`;
+      expect(convert(url(inResources('guide#1.pdf')), mapOf('guide#1.pdf'))).toBe(url('asset://id0.pdf'));
+    });
+
+    it('prepares the names of a package only once', () => {
+      const map = mapOf('photo.png');
+      const read = assetManager._getPackagePathReader(map);
+      convert(inResources('photo.png'), map);
+      expect(assetManager._getPackagePathReader(map)).toBe(read);
+      expect(assetManager._getPackagePathReader(new Map(map))).not.toBe(read);
     });
   });
 });
@@ -12231,6 +12415,13 @@ describe('getAssetUrl', () => {
   it('handles filename without extension', () => {
     const url = am.getAssetUrl('a1b2c3d4-e5f6-7890-abcd-ef1234567890', 'noext');
     expect(url).toBe('asset://a1b2c3d4-e5f6-7890-abcd-ef1234567890');
+  });
+
+  it('does not take any text after a dot as the extension', () => {
+    for (const filename of ['Unit 1. What is this?', 'photo.png"', 'photo.', '', undefined]) {
+      expect(am.getAssetUrl('uuid', filename)).toBe('asset://uuid');
+    }
+    expect(am.getAssetUrl('uuid', 'photo&copy;.PNG')).toBe('asset://uuid.png');
   });
 });
 

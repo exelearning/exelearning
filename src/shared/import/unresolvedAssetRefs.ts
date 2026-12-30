@@ -14,6 +14,8 @@
  * the same trace behind.
  */
 
+import { decodeUrlPath } from '../export/utils/urlPath';
+
 /** An activity that references files the package does not contain. */
 export interface UnresolvedAssetRef {
     componentId: string;
@@ -52,6 +54,11 @@ export function collectUnresolvedAssetRefs(text: string): string[] {
     return paths;
 }
 
+/** Give back the name of a file that content.xml holds with every byte encoded (ADR-2966-01). */
+function readableName(path: string): string {
+    return path.replace(/(^|\/)((?:%[0-9A-F]{2}|\/)+)$/, (_, start, encoded) => start + decodeUrlPath(encoded));
+}
+
 /**
  * Record an activity's unresolved references into a report, merging into the
  * entry that activity already owns. Nothing is added when the text is clean.
@@ -67,7 +74,7 @@ export function addUnresolvedAssetRefs(
     ideviceType: string,
     text: string,
 ): void {
-    const paths = collectUnresolvedAssetRefs(text);
+    const paths = collectUnresolvedAssetRefs(text).map(readableName);
     if (paths.length === 0) return;
 
     let entry = report.find(item => item.componentId === componentId);

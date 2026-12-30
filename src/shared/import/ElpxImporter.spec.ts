@@ -2014,7 +2014,7 @@ describe('ElpxImporter - Legacy Format', () => {
     });
 });
 
-describe('ElpxImporter - findAssetUrlForPath coverage', () => {
+describe('ElpxImporter - standalone asset paths', () => {
     let testDir: string;
 
     beforeEach(() => {
@@ -2030,7 +2030,7 @@ describe('ElpxImporter - findAssetUrlForPath coverage', () => {
         }
     });
 
-    describe('findAssetUrlForPath via convertAssetPathsInObject', () => {
+    describe('resource references in iDevice properties', () => {
         it('should convert resources/ path with exact match in assetMap', async () => {
             // Create a legacy XML with a gallery iDevice that has image paths in properties
             const legacyXml = `<?xml version="1.0" encoding="utf-8"?>
@@ -2093,6 +2093,62 @@ describe('ElpxImporter - findAssetUrlForPath coverage', () => {
             expect(result.pages).toBe(1);
 
             ydoc.destroy();
+        });
+
+        /** A package with one activity, and the block of the project that is imported from it. */
+        const importBlock = async ({ jsonProperties = '{}' }, files: string[]): Promise<Y.Map<unknown>> => {
+            const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<ode xmlns="http://www.intef.es/xsd/ode" version="2.0">
+  <odeNavStructures>
+    <odeNavStructure>
+      <odePageId>page-1</odePageId>
+      <pageName>Home</pageName>
+      <odePagStructures>
+        <odePagStructure>
+          <odeBlockId>block-1</odeBlockId>
+          <iconName></iconName>
+          <odePagStructureProperties></odePagStructureProperties>
+          <odeComponents>
+            <odeComponent>
+              <odeIdeviceId>comp-1</odeIdeviceId>
+              <odeIdeviceTypeName>image-gallery</odeIdeviceTypeName>
+              <htmlView></htmlView>
+              <jsonProperties><![CDATA[${jsonProperties}]]></jsonProperties>
+            </odeComponent>
+          </odeComponents>
+        </odePagStructure>
+      </odePagStructures>
+    </odeNavStructure>
+  </odeNavStructures>
+</ode>`;
+            const zip: Record<string, Uint8Array> = { 'content.xml': new TextEncoder().encode(xml) };
+            for (const [index, name] of files.entries()) zip[name] = new Uint8Array([index]);
+
+            const ydoc = new Y.Doc();
+            const assetHandler = new FileSystemAssetHandler(testDir);
+            await new ElpxImporter(ydoc, assetHandler, silentLogger).importFromZipContents(zip);
+            const page = ydoc.getArray('navigation').get(0) as Y.Map<unknown>;
+            return (page.get('blocks') as Y.Array<Y.Map<unknown>>).get(0);
+        };
+
+        it('should resolve the special characters of a standalone resources/ path (#2966)', async () => {
+            const imageOf = async (path: string, files: string[]) => {
+                const block = await importBlock({ jsonProperties: JSON.stringify({ '0': { img: path } }) }, files);
+                const component = (block.get('components') as Y.Array<Y.Map<unknown>>).get(0);
+                return JSON.parse(String(component.get('jsonProperties')))['0'].img;
+            };
+
+            expect(await imageOf('resources/photo#1.png', ['resources/photo#1.png'])).toBe(
+                'asset://resources/photo#1.png',
+            );
+            expect(await imageOf('resources/photo%231.png', ['resources/photo#1.png'])).toBe(
+                'asset://resources/photo#1.png',
+            );
+            // The same text is a literal name when a file is called so.
+            expect(await imageOf('resources/photo%231.png', ['resources/photo#1.png', 'resources/photo%231.png'])).toBe(
+                'asset://resources/photo%231.png',
+            );
+            expect(await imageOf('resources/unknown.png', ['resources/photo#1.png'])).toBe('resources/unknown.png');
         });
 
         it('should convert resources/ path by stripping prefix when asset stored at root', async () => {

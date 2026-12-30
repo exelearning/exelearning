@@ -108,4 +108,19 @@ describe('addUnresolvedAssetRefs', () => {
             { componentId: 'c2', ideviceType: 'text', paths: ['leon.svg'] },
         ]);
     });
+
+    it('names a file as its author did, even if the exporter had to encode the name (#2966)', () => {
+        const report: Parameters<typeof addUnresolvedAssetRefs>[0] = [];
+        const names = ['%61%22%62%2E%70%6E%67', 'foto%20a.png', '100%25', '100%.png', 'Unit 1/a%22.png'];
+
+        for (const name of names) {
+            addUnresolvedAssetRefs(report, 'c1', 'text', `src="{{context_path}}/content/resources/${name}"`);
+        }
+
+        expect(report[0].paths).toEqual(
+            ['a"b.png', 'foto%20a.png', '100%25', '100%.png', 'Unit 1/a%22.png'].map(
+                name => `content/resources/${name}`,
+            ),
+        );
+    });
 });

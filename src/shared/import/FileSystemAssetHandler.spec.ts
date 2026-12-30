@@ -351,6 +351,152 @@ describe('FileSystemAssetHandler', () => {
             expect(result).toContain('asset://uuid-1');
             expect(result).toContain('asset://uuid-2');
         });
+
+        /** The ids are the paths of the files inside content/resources/, as extractAssetsFromZip sets them. */
+        const mapOf = (...paths: string[]) => new Map(paths.map(path => [`content/resources/${path}`, path]));
+
+        it('finds the file by its name in the ZIP, whatever characters it has (#2966)', () => {
+            const handler = new FileSystemAssetHandler(testDir);
+            const names = [
+                'photo#1.png',
+                'what?.png',
+                'Live%20Well.png',
+                '100%.png',
+                'photo&copy;.png',
+                'Tom & Jerry.png',
+                "l'ete (1), final;.png",
+            ];
+            const map = mapOf(...names);
+
+            for (const name of names) {
+                const ref = `{{context_path}}/content/resources/${name}`;
+                expect(handler.convertContextPathToAssetRefs(`<img src="${ref}" alt="x">`, map)).toBe(
+                    `<img src="asset://${name}" alt="x">`,
+                );
+                expect(handler.convertContextPathToAssetRefs(ref, map)).toBe(`asset://${name}`);
+            }
+        });
+
+        it('keeps the page of a PDF whose name also has a #', () => {
+            const handler = new FileSystemAssetHandler(testDir);
+            const map = mapOf('guide', 'guide#1.pdf');
+            const convert = (ref: string) =>
+                handler.convertContextPathToAssetRefs(`<a href="{{context_path}}/content/resources/${ref}">`, map);
+
+            expect(convert('guide#1.pdf#page=2')).toBe('<a href="asset://guide#1.pdf#page=2">');
+            expect(convert('guide#page=2')).toBe('<a href="asset://guide#page=2">');
+        });
+
+        it('reads the encoded form of the names that content.xml cannot hold', () => {
+            const handler = new FileSystemAssetHandler(testDir);
+            const ref = '{{context_path}}/content/resources/%61%22%62%2E%70%6E%67';
+
+            expect(handler.convertContextPathToAssetRefs(`<img src="${ref}">`, mapOf('a"b.png'))).toBe(
+                '<img src="asset://%61%22%62%2E%70%6E%67">',
+            );
+        });
+
+        it('takes a percent sequence literally when a file is called so, and decodes it otherwise', () => {
+            const handler = new FileSystemAssetHandler(testDir);
+            const ref = '{{context_path}}/content/resources/Unit%202/photo.png';
+
+            const both = mapOf('Unit 2/photo.png', 'Unit%202/photo.png');
+            expect(handler.convertContextPathToAssetRefs(ref, both)).toBe('asset://Unit%202/photo.png');
+            expect(handler.convertContextPathToAssetRefs(ref, mapOf('Unit 2/photo.png'))).toBe(
+                'asset://Unit 2/photo.png',
+            );
+        });
+
+        it('distinguishes files with the same name in different folders', async () => {
+            const handler = new FileSystemAssetHandler(testDir);
+            const map = await handler.extractAssetsFromZip({
+                'content/resources/Unit 1/cover.png': new Uint8Array([1]),
+                'content/resources/Unit 2/cover.png': new Uint8Array([2]),
+            });
+
+            for (const id of ['Unit 1/cover.png', 'Unit 2/cover.png']) {
+                const ref = `{{context_path}}/content/resources/${id}`;
+                expect(handler.convertContextPathToAssetRefs(`url(${ref})`, map)).toBe(`url(asset://${id})`);
+            }
+        });
+
+        it('does not take a file for another whose name only starts the same', () => {
+            const handler = new FileSystemAssetHandler(testDir);
+            const map = mapOf('photo.png');
+
+            const ref = '{{context_path}}/content/resources/photo.png.jpg';
+            expect(handler.convertContextPathToAssetRefs(ref, map)).toBe(ref);
+            // The map can grow after the first conversion.
+            map.set('content/resources/photo.png.jpg', 'photo.png.jpg');
+            expect(handler.convertContextPathToAssetRefs(ref, map)).toBe('asset://photo.png.jpg');
+        });
+
+        it('leaves alone a missing file whose name starts with the whole name of another one', () => {
+            const handler = new FileSystemAssetHandler(testDir);
+            const map = mapOf('photo.png', 'guide');
+            for (const name of ['photo.png (1).png', 'photo.png #2.png', 'photo.png, bis.png', 'guide (1)']) {
+                const ref = `{{context_path}}/content/resources/${name}`;
+                for (const html of [`<img src="${ref}">`, `<a href='${ref}'>`, `<a href=\\"${ref}\\">`]) {
+                    expect(handler.convertContextPathToAssetRefs(html, map)).toBe(html);
+                }
+            }
+            // A space or any quote can follow the path in an attribute, and anything where there is no attribute.
+            const photo = '{{context_path}}/content/resources/photo.png';
+            const html = `<img src="${photo} " data-list="${photo}, bis.png"><img src="${photo}' alt='x'>`;
+            expect(handler.convertContextPathToAssetRefs(html, map)).toBe(
+                `<img src="asset://photo.png " data-list="asset://photo.png, bis.png"><img src="asset://photo.png' alt='x'>`,
+            );
+        });
+
+        it('finds the files that released versions wrote without the folder that their name repeats', () => {
+            const handler = new FileSystemAssetHandler(testDir);
+            const map = mapOf('Unit 2/Unit 1 map.png', 'Unit 1/Unit 1 map.png', 'guide/guide', 'Unit 1/Unit 10.png');
+            const convert = (path: string) =>
+                handler.convertContextPathToAssetRefs(`<a href="{{context_path}}/content/resources/${path}">`, map);
+
+            expect(convert('Unit 1 map.png')).toBe('<a href="asset://Unit 1/Unit 1 map.png">');
+            expect(convert('guide')).toBe('<a href="asset://guide/guide">');
+            expect(convert('Unit 10.png')).toBe('<a href="{{context_path}}/content/resources/Unit 10.png">');
+            // A file that does have that path goes first.
+            map.set('content/resources/Unit 1 map.png', 'Unit 1 map.png');
+            expect(convert('Unit 1 map.png')).toBe('<a href="asset://Unit 1 map.png">');
+        });
+
+        it('converts a path that is a parameter of another URL', () => {
+            const handler = new FileSystemAssetHandler(testDir);
+            const map = mapOf('guide#1.pdf');
+            const url = (path: string) => `<iframe src="viewer.html?file=${path}&amp;page=2"></iframe>`;
+            expect(
+                handler.convertContextPathToAssetRefs(url('{{context_path}}/content/resources/guide#1.pdf'), map),
+            ).toBe(url('asset://guide#1.pdf'));
+        });
+
+        it('converts the quoted resources/ paths of older projects', () => {
+            const handler = new FileSystemAssetHandler(testDir);
+            const map = new Map([
+                ['photo#1.png', 'photo#1.png'],
+                ['resources/photo#1.png', 'photo#1.png'],
+                ['resources/guide.pdf', 'guide.pdf'],
+            ]);
+
+            expect(handler.convertContextPathToAssetRefs('<img src="resources/photo#1.png">', map)).toBe(
+                '<img src="asset://photo#1.png">',
+            );
+            expect(handler.convertContextPathToAssetRefs("<a href='resources/guide.pdf#page=2'>", map)).toBe(
+                "<a href='asset://guide.pdf#page=2'>",
+            );
+            // The folder is not always the one in the package.
+            expect(handler.convertContextPathToAssetRefs('<a href="resources/old/guide.pdf">', map)).toBe(
+                '<a href="asset://guide.pdf">',
+            );
+            for (const text of [
+                '"resources/guide.pdf and more"',
+                '"resources/unknown.pdf"',
+                'in resources/guide.pdf',
+            ]) {
+                expect(handler.convertContextPathToAssetRefs(text, map)).toBe(text);
+            }
+        });
     });
 
     describe('getExtractPath', () => {
