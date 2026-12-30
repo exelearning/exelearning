@@ -8228,6 +8228,38 @@ describe('YjsProjectBridge', () => {
       expect(capturedHtml).not.toContain('src="img/test.png"');
     });
 
+    it('converts SVG <image> hrefs (Slide iDevice) to data URIs', async () => {
+      const encoder = new TextEncoder();
+      let capturedHtml = '';
+      bridge.documentManager = {
+        getMetadata: mock(() => mockMetadata),
+      };
+      window.SharedExporters = {
+        generatePreviewForSW: mock(async () => ({
+          success: true,
+          files: {
+            'index.html': encoder.encode(
+              '<html><body><svg><image x="0" xlink:href="content/resources/a.jpg" width="9"/>' +
+                '<image href="content/resources/b.png"/><image href="missing.png"/></svg></body></html>',
+            ).buffer,
+            'content/resources/a.jpg': new Uint8Array([255, 216]).buffer,
+            'content/resources/b.png': new Uint8Array([137, 80]).buffer,
+          },
+        })),
+      };
+      bridge._captureHtmlAsScreenshot = mock(async (html) => {
+        capturedHtml = html;
+        return 'data:image/png;base64,x';
+      });
+      bridge._uint8ArrayToBase64 = mock(() => 'AAAA');
+
+      await bridge.generateScreenshotFromFirstPage();
+
+      expect(capturedHtml).toContain('xlink:href="data:image/jpeg;base64,AAAA" width="9"');
+      expect(capturedHtml).toContain('<image href="data:image/png;base64,AAAA"');
+      expect(capturedHtml).toContain('<image href="missing.png"');
+    });
+
     it('catches and suppresses errors thrown by generatePreviewForSW', async () => {
       bridge.documentManager = {
         getMetadata: mock(() => mockMetadata),
