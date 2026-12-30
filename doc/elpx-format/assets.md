@@ -94,8 +94,8 @@ content/resources/handouts/lesson-1/slides.pdf
 `folderPath` is preserved by every export. There is **no per-asset UUID subfolder** in the v4 layout — that pattern was a v3-era artefact (one `content/resources/<UUID>/<filename>` directory per asset, named after an ODE identifier `[0-9]{14}[A-Z0-9]{6}`). v3-style packages are normalised by the [`scripts/flatten-elpx.ts`](../../scripts/flatten-elpx.ts) tool, which:
 
 1. Walks every `content/resources/<segment>/...` entry where `<segment>` matches the ODE-ID regex `^[0-9]{14}[A-Z0-9]{6}$`. **User-organised folders never match this pattern and are therefore preserved untouched.**
-2. SHA-256-hashes contents, deduplicates byte-identical files, and resolves name collisions with `_2`, `_3` suffixes (suffix is appended to the basename, the directory portion stays in place).
-3. Rewrites the references inside `content.xml`, `index.html`, and `html/*.html` to match, and the file list of `libs/elpx-manifest.js`, which the download of the project from an exported website uses.
+2. SHA-256-hashes contents, deduplicates byte-identical files, and resolves name collisions with `_2`, `_3` suffixes. The suffix is appended to the basename and the directory portion stays in place, unless a file has the name of one of those directories: then the directory gets the suffix (`notes/cover.png` → `notes_2/cover.png`). Two files of the same ODE folder whose names differ only in how `&` is written (`a&b.png`, `a&amp;b.png`) get the same suffix, because the text of a reference does not always tell which of them it names.
+3. Rewrites the references inside `content.xml`, `index.html`, and `html/*.html` to match, and the file list of `libs/elpx-manifest.js`, which the download of the project from an exported website uses. Links to other websites do not change, even if they contain a path of the package.
 
 Run `bun run scripts/flatten-elpx.ts <input.elpx>` to flatten in place. The script is a no-op when no UUID-pattern folders are present, so it is safe to run on already-clean v4 packages.
 

@@ -5,6 +5,7 @@ import {
     encodeEveryByte,
     encodeUrlPath,
     endsPath,
+    REMOTE_URL,
     replaceReferences,
     writeAssetPath,
 } from './urlPath';
@@ -275,5 +276,73 @@ describe('replaceReferences', () => {
         });
         expect(result).toBe('[src]');
         expect(markers).toEqual(['src']);
+    });
+});
+
+describe('REMOTE_URL', () => {
+    const PATH = 'content/resources/guide.pdf';
+    const marker = new RegExp(`${REMOTE_URL}|content/resources/`, 'gi');
+    const replace = (text: string) => replaceReferences(text, marker, () => ({ value: 'FOUND/', length: 0 }));
+    const escapeHtml = (text: string) =>
+        text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
+    const inAttribute = (url: string) => `<a href="${escapeHtml(url)}">`;
+    const inData = (value: string, file = PATH) => `<div data-json="${escapeHtml(JSON.stringify({ value, file }))}">`;
+
+    it.each([
+        `https://other.example/course/${PATH}#page=2`,
+        `HTTPS://user@Other.example:8080/viewer.html?a=1&file=${PATH}&page=2`,
+        `//other.example/files?list=intro.pdf,${PATH},${PATH}`,
+        `https://other.example/files?list='intro.pdf','${PATH}'`,
+        `https://other.example/photo 2x, ${PATH}, ${PATH}`,
+        `https://other.example/search?q="unit 1",${PATH}`,
+        `https://other.example/viewer.html?title="Unit"&file=${PATH}`,
+        `https://other.example/unit(1)/files(${PATH})`,
+        `https://other.example/my files/viewer.html?file=${PATH}`,
+        `https://other.example/files;list=a|${PATH};v=2`,
+        `mailto:someone@other.example?subject=Guide&body=Look at ${PATH}`,
+    ])('holds the paths of another website: %s', url => {
+        const attributes = `${inAttribute(url)}<a href='${url.replaceAll('&', '&amp;').replaceAll("'", '&#39;')}'>`;
+        expect(replace(attributes)).toBe(attributes);
+        // The next value of the data is a file of the project
+        for (const value of [url, inAttribute(url), inData(inAttribute(url), url)]) {
+            const data = inData(value);
+            const end = data.lastIndexOf(PATH);
+            expect(replace(data)).toBe(data.slice(0, end) + 'FOUND/guide.pdf' + data.slice(end + PATH.length));
+        }
+    });
+
+    it.each([
+        '<a href="https://other.example/">Other</a> <a href="PATH">',
+        "<a href=https://other.example/><img src='PATH'>",
+        '<img srcset="https://other.example/a.png 1x, PATH 2x">',
+        '<img srcset="https://other.example/a.png, PATH 2x">',
+        '<p style="background:url(//other.example/a(1).png),url(PATH)">',
+        '&quot;https://other.example/a.png&quot;,&quot;PATH&quot;',
+        '&lt;b&gt;https://other.example/&lt;/b&gt;PATH',
+        '<a href="viewer.html?from=https://other.example/&amp;file=PATH">',
+        "open('https://other.example/','PATH')",
+        '{"srcset":"https://other.example/a.png 1x, PATH 2x"}',
+        // An apostrophe, or a quote that nobody closes, is not the start of a URL that goes on to the next one
+        '<img title="Visita l\'https://other.example/ ara" src="PATH">',
+        '<img title="Visita l&#39;https://other.example/" src="PATH">',
+        '{"text":"Visita l\'https://other.example/","file":"PATH"}',
+        '{"text":"See \\"https://other.example/","file":"PATH"}',
+        "&quot;l'https://other.example/&quot;,&quot;file&quot;:&quot;PATH&quot;",
+        "/* l'https://other.example/ */\nurl(PATH)",
+        '"See https://other.example/\\nPATH"',
+        '<iframe src="https://docs.example/viewer?url={{context_path}}/PATH">',
+    ])('ends before a file of the project: %s', text => {
+        expect(replace(text.replace('PATH', PATH))).toBe(text.replace('PATH', 'FOUND/guide.pdf'));
+    });
+
+    it('gets through a long text that looks like a URL', () => {
+        const start = performance.now();
+        for (const opening of ['"https:', "'https:", ' https:', '?a=https:', '<audio src="data:audio/mpeg;base64,']) {
+            for (const part of ['a', '"', "'a", '\\', '&amp;', '(a', 'https://', '?a.b=x&', ' 11111', 'srcset ']) {
+                const text = `${opening}//${part.repeat(100_000)}\n<img src="`;
+                expect(replace(text + PATH).slice(text.length)).toBe('FOUND/guide.pdf');
+            }
+        }
+        expect(performance.now() - start).toBeLessThan(10_000);
     });
 });

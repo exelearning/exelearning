@@ -135,9 +135,51 @@ export function writeAssetPath(path: string, following = '', reader?: AssetPathR
     return other && other.path !== path ? './' + encoded : encoded;
 }
 
+/** Quotes, as they are or as entities, whatever the times that the text is escaped. */
+const SINGLE_QUOTE = `(?:'|&(?:amp;)*(?:apos|#0*39|#x0*27);)`;
+const DOUBLE_QUOTE = `(?:"|&(?:amp;)*(?:quot|#0*34|#x0*22);)`;
+const QUOTE = `(?:${SINGLE_QUOTE}|${DOUBLE_QUOTE})`;
+
+const REMOTE_START = String.raw`(?!asset:)(?:(?:[a-z][\w+.-]*:)?//|mailto:)`;
+
+/** What ends a URL besides its quote: markup, a line break, an escape of JSON or a reference to a file of the project. */
+const URL_END = String.raw`[<>\\\r\n]|&(?:amp;)*[lg]t;|asset://|\{\{context_path\}\}`;
+
+/** The rest of a URL after a quote that is part of it: "?q='a'&b=1". */
+const URL_REST = String.raw`(?:[\w.%/]|&(?:amp;)*[\w.-]+=)`;
+const BARE_URL_END = String.raw`["\s]|${QUOTE}(?!${URL_REST})|${URL_END}`;
+
 /**
- * Replace every reference that starts with `marker`. `resolve` gets the text after the marker and
- * says what to write and how much of that text it replaces, or null to leave the reference alone.
+ * The longest URL to expect. The data of an audio can look like one ("base64,//uQx..."), and the engine of Safari and
+ * Bun finds nothing else in a text when a match goes on for that long.
+ */
+const URL_LENGTH = '{0,5000}';
+
+/**
+ * The whole URL of another website, or of an e-mail. A path inside it is not a file of the project, although there can
+ * be one with the same path: "https://example.com/viewer.html?file=content/resources/guide.pdf". As the first option of
+ * a marker, `replaceReferences` leaves these URLs alone. A lookbehind in the marker would do the same, but Safari 16.3
+ * and earlier could not load any exporter then.
+ */
+export const REMOTE_URL = `(?<remote>${[
+    // In double quotes it goes on to the same quote, with spaces and all. A quote with more backslashes before it is
+    // part of the URL: the text is JSON.
+    String.raw`(?<escape>\\{0,15})(?<quote>${DOUBLE_QUOTE})${REMOTE_START}` +
+        String.raw`(?:\k<escape>\\+${QUOTE}|(?!\k<quote>|"|${URL_END})[\s\S])${URL_LENGTH}`,
+    // The same in single quotes. But it can be an apostrophe that nothing closes ("l'https://example.com"), so a double
+    // quote also ends the URL, unless the rest of a URL follows it.
+    String.raw`\\{0,15}(?<apostrophe>${SINGLE_QUOTE})${REMOTE_START}` +
+        String.raw`(?:(?:\\+${QUOTE}|${DOUBLE_QUOTE})(?=,?${URL_REST})|(?!\k<apostrophe>|'|${DOUBLE_QUOTE}|${URL_END})[\s\S])${URL_LENGTH}`,
+    // As a parameter of a URL of the project it goes on to the next parameter
+    String.raw`[?&;#"'][\w.-]+=${REMOTE_START}(?:(?!${BARE_URL_END})[^&])${URL_LENGTH}`,
+    // Anywhere else, such as the list of a srcset, it goes on to a space or to the parenthesis that closes url()
+    String.raw`(?:(?:\w:|^|[\s=,(>;]|\\[nrt])//|mailto:|srcset(?:\\{0,15}${QUOTE})?\s*[=:]\s*\\{0,15}${QUOTE}${REMOTE_START})` +
+        String.raw`(?:\((?:(?!${BARE_URL_END})[^()]){0,200}\)|(?!${BARE_URL_END})[^)])${URL_LENGTH}`,
+].join('|')})`;
+
+/**
+ * Replace every reference that starts with `marker`, except in a `REMOTE_URL`. `resolve` gets the text after the
+ * marker and says what to write and how much of that text it replaces, or null to leave the reference alone.
  */
 export function replaceReferences(
     text: string,
@@ -148,7 +190,8 @@ export function replaceReferences(
     let position = 0;
     for (const match of text.matchAll(marker)) {
         const start = match.index + match[0].length;
-        const found = match.index < position ? null : resolve(text.slice(start), match);
+        const isOurs = match.index >= position && !match.groups?.remote;
+        const found = isOurs ? resolve(text.slice(start), match) : null;
         if (!found) continue;
         result += text.slice(position, match.index) + found.value;
         position = start + found.length;

@@ -21,9 +21,10 @@
  * This script flattens **only** the legacy UUID subfolders. User folders
  * are preserved verbatim. It also merges each of those files with the
  * byte-identical ones that have the same name, resolves name conflicts
- * with `_2`, `_3` suffixes, and rewrites every reference inside the
- * textual files of the package (`content.xml`, `index.html`,
- * `html/*.html` and the download manifest).
+ * with `_2`, `_3` suffixes (for the folder instead of the file if
+ * another file has the name of that folder), and rewrites every
+ * reference inside the textual files of the package (`content.xml`,
+ * `index.html`, `html/*.html` and the download manifest).
  *
  * Usage:
  *   bun run scripts/flatten-elpx.ts <input.elpx> [output.elpx]
@@ -39,17 +40,42 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { unzipSync, zipSync, type Unzipped } from 'fflate';
+import { parseFragment } from 'parse5';
 import { escapeXml } from '../src/shared/export/generators/OdeXmlGenerator';
-import { AssetPathReader, encodeUrlPath, replaceReferences, writeAssetPath } from '../src/shared/export/utils/urlPath';
+import {
+    AssetPathReader,
+    encodeEveryByte,
+    encodeUrlPath,
+    REMOTE_URL,
+    replaceReferences,
+    writeAssetPath,
+    type AssetPathMatch,
+} from '../src/shared/export/utils/urlPath';
 
 const RESOURCES = 'content/resources/';
 const MANIFEST = 'libs/elpx-manifest.js';
 
-/** A file of the package: the name that it will have, and how the text that names it escapes the name. */
-interface ResourceFile {
+/** A file of an ODE folder. It moves to `target`, unless something else has that name. */
+interface Source {
+    path: string;
+    folder: string;
+    target: string;
+    hash: string;
+}
+
+/** Where a file moves to. */
+interface Move {
     name: string;
-    moved: boolean;
-    escape?: (text: string) => string;
+    /** Adds the suffix of the new name, if it has one, to a path that can be written in another way. */
+    rename: (path: string) => string;
+    /** Whether a reference to the file can also be read as the name of another file of its ODE folder. */
+    hasTwin: boolean;
+}
+
+/** What a program can read in a text, and where each of its characters starts in that text. */
+interface Reading {
+    text: string;
+    starts: number[];
 }
 
 interface FlattenStats {
@@ -61,6 +87,62 @@ interface FlattenStats {
 
 function sha256(data: Uint8Array): string {
     return createHash('sha256').update(data).digest('hex');
+}
+
+/** An entity, with the rules of an attribute ("?a=1&copy=2" has none), or an escape of JSON. */
+const ESCAPE =
+    /(&(?:#\d+;?|#[xX][\dA-Fa-f]+;?|[A-Za-z][A-Za-z\d]*(?:;|(?![A-Za-z\d=])))|\\(?:["\\/bfnrt]|u[\dA-Fa-f]{4}))/;
+const entities = new Map<string, string>();
+
+/** What an escape stands for. An entity that does not exist, such as "&foo;", is plain text. */
+function undoEscape(escaped: string): string {
+    if (escaped.startsWith('\\')) return JSON.parse(`"${escaped}"`);
+    let text = entities.get(escaped);
+    if (text === undefined) {
+        const [element] = parseFragment(`<p title="${escaped}">`).childNodes;
+        text = 'attrs' in element ? element.attrs[0].value : escaped;
+        entities.set(escaped, text);
+    }
+    return text;
+}
+
+/**
+ * Everything that a program can read in a text: the text as it is, and with its escapes undone once,
+ * twice... until there are none left. HTML in the JSON of an attribute, for example, is escaped twice.
+ */
+function getReadings(text: string): Reading[] {
+    let last: Reading = { text, starts: Array.from({ length: text.length + 1 }, (_, index) => index) };
+    const readings = [last];
+    for (;;) {
+        const next: Reading = { text: '', starts: [] };
+        let position = 0;
+        // The odd parts are the escapes
+        for (const [index, part] of last.text.split(ESCAPE).entries()) {
+            const value = index % 2 ? undoEscape(part) : part;
+            for (let i = 0; i < value.length; i++) {
+                next.starts.push(last.starts[value === part ? position + i : position]);
+            }
+            next.text += value;
+            position += part.length;
+        }
+        if (next.text === last.text) return readings;
+        next.starts.push(last.starts[position]);
+        readings.push(next);
+        last = next;
+    }
+}
+
+/** A name with nothing left to undo and in lower case: two names that a program can mix up have the same key. */
+function getKey(name: string): string {
+    return getReadings(name).pop()!.text.toLowerCase();
+}
+
+/** Add a suffix before the extension of a path, or to the folder with that index, however the path is written. */
+function addSuffix(name: string, suffix: string, folder: number): string {
+    const { text, starts } = getReadings(name).pop()!;
+    const end =
+        folder < 0 ? text.length - path.posix.extname(text).length : text.split('/', folder + 1).join('/').length;
+    return name.slice(0, starts[end]) + suffix + name.slice(starts[end]);
 }
 
 /**
@@ -75,7 +157,7 @@ function sha256(data: Uint8Array): string {
 const ODE_ID_FOLDER = /^[0-9]{14}[A-Z0-9]{6}$/;
 
 function analyze(unzipped: Unzipped): {
-    renameMap: Map<string, string>;
+    moves: Map<string, Move>;
     filesToUpdate: Set<string>;
     stats: FlattenStats;
 } {
@@ -87,19 +169,20 @@ function analyze(unzipped: Unzipped): {
     // `content/resources/photos/sub.jpg`.
     const firstLevelSubfolder = /^content\/resources\/([^/]+)\/(.+)$/s;
 
-    // Use the post-UUID path (the "rest") as the deduplication key so two
-    // copies of `<UUID-A>/photos/x.jpg` and `<UUID-B>/photos/x.jpg` collide
-    // on the same target `photos/x.jpg`.
-    const filesByTarget = new Map<string, { path: string; hash: string }[]>();
+    const sources: Source[] = [];
     const filesToUpdate = new Set<string>();
-    // The file that has each name. Match case-insensitively as the exporter does for packages
-    // extracted on Windows.
-    const occupied = new Map<string, { name: string; hash: string }>();
-    const renameMap = new Map<string, string>();
-
-    let resourceFiles = 0;
-    let duplicates = 0;
-    let conflicts = 0;
+    // What the new package has in content/resources/. The keys ignore the letter case, as the
+    // exporter does for packages extracted on Windows.
+    const files = new Map<string, { name: string; hash: string }[]>();
+    const folders = new Set<string>();
+    const addFolders = (key: string) => {
+        for (let end = key.indexOf('/'); end >= 0; end = key.indexOf('/', end + 1)) folders.add(key.slice(0, end));
+    };
+    const addFile = (name: string, hash: string) => {
+        const key = getKey(name);
+        files.set(key, [...(files.get(key) ?? []), { name, hash }]);
+        addFolders(key);
+    };
 
     for (const [p, data] of Object.entries(unzipped)) {
         if (p.endsWith('/')) continue;
@@ -112,81 +195,107 @@ function analyze(unzipped: Unzipped): {
         if (!p.startsWith(RESOURCES)) continue;
         const hash = sha256(data);
         const m = p.match(firstLevelSubfolder);
-        if (!m || !ODE_ID_FOLDER.test(m[1])) {
-            // Root files and user folders keep their names regardless of ZIP order.
-            const name = p.slice(RESOURCES.length);
-            occupied.set(name.toLowerCase(), { name, hash });
-            continue;
-        }
-
-        const rest = m[2]; // everything after the UUID folder
-        resourceFiles++;
-        if (!filesByTarget.has(rest)) filesByTarget.set(rest, []);
-        filesByTarget.get(rest)!.push({ path: p, hash });
+        if (m && ODE_ID_FOLDER.test(m[1])) sources.push({ path: p, folder: m[1], target: m[2], hash });
+        // Root files and user folders keep their names regardless of ZIP order.
+        else addFile(p.slice(RESOURCES.length), hash);
     }
 
-    // A generated suffix must never take another group's original target.
-    const reserved = new Set([...filesByTarget.keys()].map(name => name.toLowerCase()));
-    for (const [target, files] of filesByTarget) {
-        // Group by hash to spot duplicates vs conflicts
-        const byHash = new Map<string, string[]>();
-        for (const f of files) {
-            if (!byHash.has(f.hash)) byHash.set(f.hash, []);
-            byHash.get(f.hash)!.push(f.path);
-        }
+    // The text of a reference does not always tell "a&b.png" from "a&amp;b.png": it depends on how many times
+    // it is escaped. When both are in the same ODE folder they get the same suffix. The references only have to
+    // lose the folder, and every program goes on reading the name that it read.
+    const paths = new Set(sources.map(source => source.path));
+    const groups = new Map<string, Source[]>();
+    for (const source of sources) {
+        const readings = getReadings(source.target).map(({ text }) => `${RESOURCES}${source.folder}/${text}`);
+        const last = readings.filter(reading => paths.has(reading)).pop()!;
+        groups.set(last, [...(groups.get(last) ?? []), source]);
+    }
 
-        duplicates += files.length - byHash.size;
-        const ext = path.posix.extname(target);
-        const stem = target.slice(0, target.length - ext.length);
-        let suffix = 2;
-        for (const [hash, paths] of byHash) {
-            let name = target;
-            let existing = occupied.get(name.toLowerCase());
-            while (existing ? existing.hash !== hash : name !== target && reserved.has(name.toLowerCase())) {
-                name = `${stem}_${suffix++}${ext}`;
-                existing = occupied.get(name.toLowerCase());
-            }
-            if (existing) {
-                // The same file is already there: another copy would only take up space.
-                name = existing.name;
-                duplicates++;
-            } else {
-                occupied.set(name.toLowerCase(), { name, hash });
-            }
-            for (const p of paths) renameMap.set(p, name);
+    // A generated suffix must never take another group's original target, and a file never takes
+    // the name of a folder.
+    const targets = new Set(sources.map(source => getKey(source.target)));
+    for (const key of targets) addFolders(key);
+    /** Which folder of a path has the name of a file, or -1. */
+    const findFile = (key: string) => {
+        const parents = key.split('/').slice(0, -1);
+        return parents.findIndex((_, index) => files.has(parents.slice(0, index + 1).join('/')));
+    };
+
+    const moves = new Map<string, Move>();
+    const renamed = new Set<string>();
+    let duplicates = 0;
+    for (const group of groups.values()) {
+        const hasTwin = group.length > 1;
+        const original = getKey(group[0].target);
+        const folder = findFile(original);
+        let rename: Move['rename'] = name => name;
+        /** The same file, if it is already there. Another copy would only take up space. */
+        const findCopy = ({ target, hash }: Source) => {
+            const name = rename(target);
+            // A reference that escapes the name keeps the letter case of the name
+            const isExact = hasTwin || /[&<>"'\\]|\P{ASCII}/u.test(name);
+            const isSameName = (other: string) =>
+                isExact ? other === name : other.toLowerCase() === name.toLowerCase();
+            return files.get(getKey(name))?.find(file => file.hash === hash && isSameName(file.name));
+        };
+        const isFree = () => {
+            const names = group.map(source => rename(source.target));
+            const key = getKey(names[0]);
+            const existing = files.get(key);
+            if (!existing) return !folders.has(key) && findFile(key) < 0 && (key === original || !targets.has(key));
+            const spellings = names.map(name => name.toLowerCase());
+            return group.every(findCopy) && existing.every(file => spellings.includes(file.name.toLowerCase()));
+        };
+        for (let suffix = 2; !isFree(); suffix++) rename = name => addSuffix(name, `_${suffix}`, folder);
+
+        for (const source of group) {
+            const copy = findCopy(source);
+            const name = copy?.name ?? rename(source.target);
+            if (copy) duplicates++;
+            else addFile(name, source.hash);
+            if (rename(source.target) !== source.target) renamed.add(source.target);
+            moves.set(source.path, { name, rename, hasTwin });
         }
-        if (suffix > 2) conflicts++;
     }
 
     return {
-        renameMap,
+        moves,
         filesToUpdate,
-        stats: { resourceFiles, duplicates, conflicts, referencesUpdated: 0 },
+        stats: { resourceFiles: sources.length, duplicates, conflicts: renamed.size, referencesUpdated: 0 },
     };
 }
 
 /** Rewrite paths once against the original text. A new name must never be treated as another source. */
-function makeReferenceUpdater(renameMap: Map<string, string>, entries: string[]) {
+function makeReferenceUpdater(moves: Map<string, Move>, entries: string[]) {
     // A moved file can make an existing reference ambiguous. Read against the old
     // names and check each XML reference against the complete destination package.
-    const sources = entries
+    const files = entries
         .filter(key => key.startsWith(RESOURCES) && !key.endsWith('/'))
-        .map((key): [string, ResourceFile] => {
-            const path = key.slice(RESOURCES.length);
-            const target = renameMap.get(key);
-            return [path, { name: target ?? path, moved: target !== undefined }];
-        });
-    const paths = new AssetPathReader(sources);
-    // XML and HTML hold & as &amp;, and HTML inside escaped data holds it as &amp;amp;. Only our XML
-    // escapes the apostrophes too. If two names are written alike, the one escaped once goes first.
-    const escapeHtml = (text: string) => escapeXml(text).replaceAll('&apos;', "'");
-    const escapes = [escapeXml, escapeHtml, (text: string) => escapeHtml(escapeHtml(text))];
-    const escaped = new AssetPathReader(
-        escapes.flatMap(escape =>
-            sources.map(([key, file]): [string, ResourceFile] => [escape(key), { ...file, escape }]),
-        ),
-    );
-    const targets = new AssetPathReader(sources.map(([, file]) => [file.name, true] as const));
+        .map((key): [string, Move | undefined] => [key.slice(RESOURCES.length), moves.get(key)]);
+    const paths = new AssetPathReader(files);
+    const targets = new AssetPathReader(files.map(([path, move]) => [move?.name ?? path, true] as const));
+
+    /** The file that a text starts with, however many times the text is escaped. */
+    const find = (text: string, isUrl: boolean, isEscaped: boolean) => {
+        // Each level of escaping makes the name longer
+        const readings = getReadings(text.slice(0, paths.reach * 4));
+        // No program reads an escaped text as it is. It comes last, for a name that nobody escaped.
+        if (isEscaped) readings.push(readings.shift()!);
+        let best: AssetPathMatch<Move | undefined> | null = null;
+        for (const { text, starts } of readings) {
+            const match = isUrl ? paths.readUrl(text) : paths.read(text);
+            const length = match ? starts[match.length] : 0;
+            if (match && length > (best?.length ?? 0)) best = { ...match, length };
+        }
+        return best;
+    };
+
+    /** Whether the importer, which only undoes the escapes of XML, reads this file or none, but not another one. */
+    const isClear = (text: string, name: string, isEscaped: boolean) => {
+        const [literal, unescaped = literal] = getReadings(text);
+        const read = targets.read((isEscaped ? unescaped : literal).text);
+        return !read || read.path === name;
+    };
 
     // A path starts anywhere except inside a longer one: another website, or a folder of the author.
     // The "n" of a line break in JSON ("\n") is not part of a path.
@@ -196,39 +305,47 @@ function makeReferenceUpdater(renameMap: Map<string, string>, entries: string[])
     // It can omit the resources/ prefix or be a percent-encoded query parameter. Bare ODE paths
     // start with a timestamp, or %3 followed by a digit when fully encoded.
     const marker = new RegExp(
-        String.raw`\{\{context_path\}\}/(?:(?:content/)?resources/)?|` +
+        String.raw`${REMOTE_URL}|\{\{context_path\}\}/(?:(?:content/)?resources/)?|` +
             String.raw`(?:${root}|${start})(?:(?:content${slash})?resources${slash}|(?=\d{14}|%3\d))`,
-        'g',
+        'gi',
     );
 
     return (content: string, isPage: boolean) => {
         let replacements = 0;
         const rewrite = (part: string, isEscaped: boolean) =>
             replaceReferences(part, marker, (text, [prefix]) => {
-                const isParameter = prefix.endsWith('%2F');
-                const literal = isPage || isParameter ? paths.readUrl(text) : paths.read(text);
-                const entity = escaped.read(text);
-                // The same spelling can be a name with an entity and the literal name of another file.
-                const isEntity =
-                    entity?.path.includes('&') &&
-                    text.startsWith(entity.path) &&
-                    entity.length + (isEscaped ? 1 : 0) > (literal?.length ?? 0);
-                const file = isEntity ? entity : literal;
-                if (!file) return null;
+                const isParameter = /%2F$/i.test(prefix);
+                const isUrl = isPage || isParameter;
+                const found = find(text, isUrl, isEscaped);
+                if (!found) return null;
 
-                const { name, moved, escape = isEscaped ? escapeXml : String } = file.value;
-                const found = text.slice(0, file.length);
-                let written = found;
-                if (isPage || isParameter) {
-                    if (moved) written = isParameter ? encodeURIComponent(name) : encodeUrlPath(name);
+                const { path, value: move, length } = found;
+                const name = move?.name ?? path;
+                const original = text.slice(0, length);
+                const isEscapedName = /[&\\]/.test(original);
+                const withoutFolder = () => move!.rename(original.replace(/^.*?(?:\/|%2F)/i, ''));
+
+                let written = original;
+                if (move?.hasTwin && isEscapedName) {
+                    written = withoutFolder();
+                } else if (isUrl) {
+                    const url = encodeUrlPath(name);
+                    if (move) written = isParameter ? url.replaceAll('/', '%2F') : url;
                 } else {
-                    const target = writeAssetPath(name, text.slice(file.length), targets);
-                    if (moved || target !== name) written = escape(target);
+                    // It has every byte encoded if the text could not hold the name
+                    const plain = writeAssetPath(name);
+                    if (plain !== name) written = plain;
+                    else if (move) written = isEscapedName ? withoutFolder() : isEscaped ? escapeXml(name) : name;
                 }
-                if (written !== found) replacements++;
+                if (!isUrl) {
+                    const following = text.slice(length, length + targets.reach);
+                    if (!isClear(written + following, name, isEscaped)) written = encodeEveryByte(name);
+                    if (!isClear(written + following, name, isEscaped)) written = './' + written;
+                }
+                if (written !== original) replacements++;
                 // Go on after the whole path, also when it stays the same: a folder can look like the
                 // start of another reference.
-                return { value: prefix + written, length: file.length };
+                return { value: prefix + written, length };
             });
 
         // An icon in an XML value is escaped, and so is the data of an activity in a page. HTML and
@@ -244,7 +361,7 @@ function makeReferenceUpdater(renameMap: Map<string, string>, entries: string[])
 }
 
 /** The download script fetches these literal ZIP paths. Parse the data without executing package scripts. */
-function updateManifest(source: string, renameMap: Map<string, string>) {
+function updateManifest(source: string, moves: Map<string, Move>) {
     const match = /window\.__ELPX_MANIFEST__\s*=\s*(\{[\s\S]*\})(\s*;?\s*)$/.exec(source);
     if (!match) throw new Error('Unrecognized ' + MANIFEST);
     const manifest = JSON.parse(match[1]);
@@ -255,7 +372,7 @@ function updateManifest(source: string, renameMap: Map<string, string>) {
     let replacements = 0;
     const files = new Set<string>();
     for (const file of manifest.files) {
-        const name = renameMap.get(file);
+        const name = moves.get(file)?.name;
         if (name) replacements++;
         files.add(name ? RESOURCES + name : file);
     }
@@ -273,9 +390,9 @@ export async function flattenFile(inputPath: string, outputPath: string): Promis
         throw new Error(`Not a valid .elpx (no content.xml): ${inputPath}`);
     }
 
-    const { renameMap, filesToUpdate, stats } = analyze(unzipped);
+    const { moves, filesToUpdate, stats } = analyze(unzipped);
 
-    if (renameMap.size === 0) {
+    if (moves.size === 0) {
         // Nothing to flatten
         if (inputPath !== outputPath) {
             await fs.copyFile(inputPath, outputPath);
@@ -283,7 +400,7 @@ export async function flattenFile(inputPath: string, outputPath: string): Promis
         return stats;
     }
 
-    const updateReferences = makeReferenceUpdater(renameMap, Object.keys(unzipped));
+    const updateReferences = makeReferenceUpdater(moves, Object.keys(unzipped));
     const newZip: Record<string, Uint8Array> = {};
     const addedResources = new Set<string>();
     const decoder = new TextDecoder('utf-8');
@@ -293,8 +410,8 @@ export async function flattenFile(inputPath: string, outputPath: string): Promis
     for (const [p, data] of Object.entries(unzipped)) {
         if (p.endsWith('/')) continue;
 
-        if (renameMap.has(p)) {
-            const newName = renameMap.get(p)!;
+        const newName = moves.get(p)?.name;
+        if (newName !== undefined) {
             const newPath = `content/resources/${newName}`;
             if (!addedResources.has(newName)) {
                 newZip[newPath] = data;
@@ -306,7 +423,7 @@ export async function flattenFile(inputPath: string, outputPath: string): Promis
         if (p === MANIFEST || filesToUpdate.has(p)) {
             const text = decoder.decode(data);
             const { content: updated, replacements } =
-                p === MANIFEST ? updateManifest(text, renameMap) : updateReferences(text, p !== 'content.xml');
+                p === MANIFEST ? updateManifest(text, moves) : updateReferences(text, p !== 'content.xml');
             referencesUpdated += replacements;
             newZip[p] = encoder.encode(updated);
             continue;

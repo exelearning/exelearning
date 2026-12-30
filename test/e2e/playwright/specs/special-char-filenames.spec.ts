@@ -153,6 +153,7 @@ test('print preview keeps links to other courses with matching filenames', async
     const links = [
         'https://other.example/course/content/resources/photo%231.png',
         'https://other.example/content/resources/guide%231.pdf#page=2',
+        'https://other.example/files?list=intro.pdf,content/resources/guide%231.pdf#page=2',
     ];
     await page.evaluate(links => {
         const app = (window as any).eXeLearning.app;

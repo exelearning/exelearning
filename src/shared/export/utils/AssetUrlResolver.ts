@@ -11,30 +11,25 @@
 import { blobFromBytes } from '../../utils/blob';
 import type { AssetProvider, ExportAsset } from '../interfaces';
 import { AssetReferenceReader } from './AssetReferenceReader';
-import { AssetPathReader, replaceReferences } from './urlPath';
-
-/** The start of both reference styles: the scheme, or the folder with the relative prefix it can have. */
-const ASSET_REFERENCE = /(asset:\/\/)|(?:(?:\.\.?\/)+|\/|\{\{context_path\}\}\/)?content\/resources\//gi;
+import { AssetPathReader, REMOTE_URL, replaceReferences } from './urlPath';
 
 /**
- * What can come before a path of the project: the start of a value, the comma of a srcset or a
- * parameter such as "viewer.html?file=". It is not a lookbehind in the marker because Safari 16.3
- * and earlier could not load any exporter then.
+ * The start of both reference styles: the scheme, or the folder with the relative prefix it can have.
+ * Other sites can also have a content/resources/ directory: never replace part of a remote URL with a blob.
  */
-const BEFORE_PATH = /(?:^|[\s"'(,])(?:(?:(?!\/\/)[^\s"'(,:])*=)?$|&(?:amp;)*(?:quot|apos|#\w+);$/i;
-
-/** The most characters before a path to look at. Embedded images can make a text very long. */
-const BEFORE_LENGTH = 300;
+const ASSET_REFERENCE = new RegExp(
+    `${REMOTE_URL}|(?<scheme>asset://)|` + String.raw`(?:(?:\.\.?/){1,20}|/|\{\{context_path\}\}/)?content/resources/`,
+    'gi',
+);
 
 /**
- * Whether the path at `index` is one of the project. Other sites can also have a content/resources/
- * directory: never replace part of a remote URL with a blob.
+ * What can come before a path of the project: the start of a value, the separator of a list or the name of a
+ * parameter, as in "viewer.html?file=". After anything else it is part of a longer path: "other/content/resources/".
  */
-function isProjectPath(text: string, index: number): boolean {
-    // The colon keeps the point where the text is cut from passing for its start.
-    const before = index > BEFORE_LENGTH ? ':' + text.slice(index - BEFORE_LENGTH, index) : text.slice(0, index);
-    return BEFORE_PATH.test(before);
-}
+const BEFORE_PATH = /(?:^|[\s"'`(,=:|[{]|\\[nrt]|&(?:amp;)*(?:quot|apos|#\w+);)$/i;
+
+/** The most characters before a path to look at: a quote inside data that is inside other data several times. */
+const BEFORE_LENGTH = 40;
 
 /** Everything needed to find the asset a reference names. */
 interface AssetIndex {
@@ -72,7 +67,7 @@ export class AssetUrlResolver {
         if (this.complete || !this.assets) return;
 
         const blobUrls = (this.blobUrls ??= new Map<string, string>());
-        if (content !== undefined && content.search(ASSET_REFERENCE) < 0) return;
+        if (content !== undefined && !/asset:\/\/|content\/resources\//i.test(content)) return;
 
         try {
             this.index ??= await this.indexAssets(this.assets);
@@ -123,7 +118,7 @@ export class AssetUrlResolver {
             const asset = this.index && this.readReference(match, text, this.index);
             const blobUrl = asset && this.blobUrls?.get(asset.id);
             if (blobUrl) return { value: blobUrl, length: asset.length };
-            if (!match[1]) return null;
+            if (!match.groups?.scheme) return null;
 
             const [reference] = /^[^"'\s\\]*/.exec(text)!;
             return { value: `content/resources/${reference}`, length: reference.length };
@@ -142,11 +137,13 @@ export class AssetUrlResolver {
 
     /** The asset that a reference names, and how much of the text after its start does so. */
     private readReference(
-        { 1: scheme, index: position = 0, input = '' }: RegExpMatchArray,
+        { groups, index: position = 0, input = '' }: RegExpMatchArray,
         text: string,
         index: AssetIndex,
     ): { id: string; length: number } | null {
-        if (!scheme && !isProjectPath(input, position)) return null;
+        const { remote, scheme } = groups!;
+        const before = input.slice(Math.max(0, position - BEFORE_LENGTH), position);
+        if (remote || (!scheme && !BEFORE_PATH.test(before))) return null;
         const byId = () => index.references.read(text);
         const byPath = () => {
             const asset = index.paths.readUrl(text);

@@ -244,10 +244,20 @@ describe('AssetUrlResolver', () => {
             ['<iframe src="libs/viewer.html?a=1&amp;file=URL#page=2"></iframe>', true],
             ['<p style="background:url(&#39;URL&#39;)"></p>', true],
             ['&lt;p style=\\&quot;background:url(&amp;quot;URL&amp;quot;)\\&quot;&gt;', true],
+            ['<iframe src="libs/viewer.html?from=https://other.example/&amp;file=URL"></iframe>', true],
+            ['{"files":"a.pdf|URL","html":"<ul>\\n\\tURL"}', true],
+            ['<img title="Visita l\'https://other.example/" src="URL">', true],
             ['<iframe src="https://other.example/view?a=1&amp;file=URL"></iframe>', false],
             ['<iframe src=//other.example/view?file=URL></iframe>', false],
             ['<p style="background:url(&quot;//other.example/view?file=URL&quot;)"></p>', false],
             ['<img srcset="https://other.example/URL 1x,https://other.example/URL 2x">', false],
+            ['<a href="https://other.example/files?list=intro.pdf,URL#page=2"></a>', false],
+            ['<a href="https://other.example/files?list=intro.pdf, URL"></a>', false],
+            ["<a href=\"https://other.example/files?list='intro.pdf','URL'\"></a>", false],
+            ['<a href="https://other.example/unit (1)/my files/URL"></a>', false],
+            ['{"url":"https://other.example/search?q=\\"intro\\",URL"}', false],
+            ['<a href="mailto:someone@other.example?body=Look at URL"></a>', false],
+            ['<p>&lt;code&gt;URL&lt;/code&gt;</p>', false],
         ])('finds a project URL wherever it starts, and only there: %s', async (context, isLocal) => {
             const resolver = new AssetUrlResolver(providerOf([assetOf({ filename: 'cover 1.png' })]));
             const html = context.replaceAll('URL', 'content/resources/cover%201.png');
@@ -276,6 +286,14 @@ describe('AssetUrlResolver', () => {
             expect(resolver.resolve('<a href="ASSET://asset-1#page=2">')).toBe(
                 '<a href="blob:http://localhost/1#page=2">',
             );
+        });
+
+        it('finds a file of the project in the URL of another website that shows it', async () => {
+            const resolver = new AssetUrlResolver(providerOf([assetOf({ id: 'asset-1', filename: 'a.pdf' })]));
+            const viewer = '<iframe src="https://docs.example/viewer?url=asset://asset-1&amp;embedded=true">';
+            await resolver.build(viewer);
+
+            expect(resolver.resolve(viewer)).toBe(viewer.replace('asset://asset-1', 'blob:http://localhost/1'));
         });
 
         it('loads the space variant even after a previous pass cached the literal percent sequence', async () => {
