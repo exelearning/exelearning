@@ -140,6 +140,24 @@ describe('definitionlist plugin - addListOrTerm', () => {
         expect(dl.children[4].textContent).toBe('two');
     });
 
+    it('adds the term inside a single undo step so one Ctrl+Z removes only the last term (issue #2970)', () => {
+        document.body.innerHTML = '<dl class="exe-dl"><dt>one</dt><dd><p id="p1">def one</p></dd></dl>';
+        const dl = document.querySelector('dl');
+        const editor = makeEditor({ node: document.getElementById('p1'), collapsed: true });
+        // A transaction that does not run its callback proves the whole DOM
+        // change is wrapped by the undo manager (not a direct mutation).
+        editor.undoManager.transact = vi.fn();
+        const { onAction } = loadPlugin(editor);
+
+        onAction();
+
+        expect(editor.undoManager.transact).toHaveBeenCalledTimes(1);
+        // The mutation lives inside the (here not-run) transaction, so the list
+        // and selection are untouched when the callback does not execute.
+        expect(dl.children.length).toBe(2);
+        expect(editor.selection.setCursorLocation).not.toHaveBeenCalled();
+    });
+
     it('offers to create a new DL on a collapsed selection outside any DL (normal path)', () => {
         const editor = makeEditor({ node: document.createElement('p'), collapsed: true });
         const { onAction, tinyMCEMock } = loadPlugin(editor);
