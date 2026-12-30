@@ -338,4 +338,31 @@ describe('ImsManifestGenerator', () => {
             expect(libsIndex).toBeLessThan(themeIndex);
         });
     });
+
+    describe('special characters in resource hrefs (#2966)', () => {
+        it('writes the hrefs so that each one leads to its file', () => {
+            const xml = generator.generate({
+                allZipFiles: [
+                    'index.html',
+                    'content/resources/photo#1.png',
+                    'content/resources/what?.png',
+                    'content/resources/Live%20Well.png',
+                    'content/resources/100%.png',
+                    'content/resources/photo&copy;.png',
+                    'content/resources/a"b.png',
+                    'imsmanifest.xml',
+                ],
+                pageFiles: {
+                    'page-1': { fileUrl: 'index.html' },
+                },
+            });
+
+            expect(xml).toContain('<file href="content/resources/photo%231.png"/>');
+            expect(xml).toContain('<file href="content/resources/what%3F.png"/>');
+            expect(xml).toContain('<file href="content/resources/Live%2520Well.png"/>');
+            expect(xml).toContain('<file href="content/resources/100%25.png"/>');
+            expect(xml).toContain('<file href="content/resources/photo&amp;copy;.png"/>');
+            expect(xml).toContain('<file href="content/resources/a&quot;b.png"/>');
+        });
+    });
 });
