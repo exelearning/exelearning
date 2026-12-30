@@ -2429,6 +2429,18 @@ describe('ApiCallManager', () => {
       });
     });
 
+    describe('getOdeStructure in static mode', () => {
+      it('returns an empty structure without calling the missing route', async () => {
+        mockApp.capabilities = { storage: { remote: false } };
+        delete apiManager.endpoints.api_nav_structures_nav_structure_get;
+
+        const result = await apiManager.getOdeStructure('v1', 's1');
+
+        expect(result).toEqual({ structure: [] });
+        expect(mockFunc.get).not.toHaveBeenCalled();
+      });
+    });
+
     describe('getChangelogText in static mode', () => {
       it('should fetch from composeUrl path', async () => {
         mockApp.capabilities = { storage: { remote: false } };
