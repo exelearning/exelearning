@@ -38,6 +38,8 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { unzipSync, zipSync, type Unzipped } from 'fflate';
+import { escapeXml } from '../src/shared/export/generators/OdeXmlGenerator';
+import { encodeEveryByte, encodeUrlPath } from '../src/shared/export/utils/urlPath';
 
 interface RenameEntry {
     oldPath: string;
@@ -93,7 +95,7 @@ function analyze(unzipped: Unzipped): {
     // the UUID folder) is preserved verbatim, so a hypothetical
     // `content/resources/<UUID>/photos/sub.jpg` correctly normalises to
     // `content/resources/photos/sub.jpg`.
-    const firstLevelSubfolder = /^content\/resources\/([^/]+)\/(.+)$/;
+    const firstLevelSubfolder = /^content\/resources\/([^/]+)\/(.+)$/s;
 
     // Use the post-UUID path (the "rest") as the deduplication key so two
     // copies of `<UUID-A>/photos/x.jpg` and `<UUID-B>/photos/x.jpg` collide
@@ -185,46 +187,36 @@ function analyze(unzipped: Unzipped): {
 /**
  * Apply renames to the textual content of `content.xml` / HTML files.
  *
- * Replaces every form an asset reference can take:
- *   - `resources/<oldFolder>/<oldName>`
- *   - URI-encoded variants
- *   - `<oldFolder>/<oldName>` (folder + filename without leading `resources/`)
+ * Replaces `<UUID>/<rest>`, with or without a leading `resources/`, in every form it can take:
+ * as it is, XML-escaped or with every byte encoded in `content.xml`, and as a URL in the pages.
  *
  * Longest-first ordering avoids partial overlap.
  */
-function updateReferences(content: string, renameMap: Map<string, string>): { content: string; replacements: number } {
-    const replacements: { from: string; to: string }[] = [];
+function updateReferences(
+    content: string,
+    renameMap: Map<string, string>,
+    isPage: boolean,
+): { content: string; replacements: number } {
+    const asIs = (assetPath: string) => assetPath;
+    // The same text can be the name of a file and the URL of another one: the usual form goes first.
+    const forms = isPage ? [encodeUrlPath, asIs] : [asIs, encodeUrlPath];
+    const replacements = new Map<string, string>();
 
-    for (const [oldPath, newTarget] of renameMap) {
-        // oldPath is like `content/resources/<UUID>/<rest>`
-        // newTarget is like `<rest>` (the post-UUID path)
-        const rel = oldPath.replace(/^content\//, ''); // resources/<UUID>/<rest>
-        const parts = rel.split('/');
-        if (parts.length < 3) continue;
-        const folder = parts[1]; // the UUID
-        const oldRest = parts.slice(2).join('/');
-
-        const newRel = `resources/${newTarget}`;
-        const oldRel = `resources/${folder}/${oldRest}`;
-
-        replacements.push({ from: oldRel, to: newRel });
-        replacements.push({ from: encodeURIComponent(oldRel), to: encodeURIComponent(newRel) });
-        replacements.push({
-            from: `resources/${encodeURIComponent(folder)}/${oldRest}`,
-            to: newRel,
-        });
-        // Folder + rest without `resources/` prefix (XML form
-        // `{{context_path}}/<UUID>/<rest>` becomes `{{context_path}}/<rest>`).
-        replacements.push({ from: `${folder}/${oldRest}`, to: newTarget });
+    for (const write of [...forms, escapeXml, encodeEveryByte, encodeURIComponent]) {
+        for (const [oldPath, newTarget] of renameMap) {
+            // oldPath is like `content/resources/<UUID>/<rest>`
+            // newTarget is like `<rest>` (the post-UUID path)
+            const from = write(oldPath.replace(/^content\/resources\//, ''));
+            if (!replacements.has(from)) replacements.set(from, write(newTarget));
+        }
     }
 
     // Longest first to prevent partial overlap mistakes
-    replacements.sort((a, b) => b.from.length - a.from.length);
+    const longestFirst = [...replacements].sort(([a], [b]) => b.length - a.length);
 
     let updated = content;
     let count = 0;
-    for (const { from, to } of replacements) {
-        if (from === to) continue;
+    for (const [from, to] of longestFirst) {
         const before = updated;
         updated = updated.split(from).join(to);
         if (updated !== before) count++;
@@ -233,7 +225,7 @@ function updateReferences(content: string, renameMap: Map<string, string>): { co
     return { content: updated, replacements: count };
 }
 
-async function flattenFile(inputPath: string, outputPath: string): Promise<FlattenStats> {
+export async function flattenFile(inputPath: string, outputPath: string): Promise<FlattenStats> {
     const inputBuf = await fs.readFile(inputPath);
     const unzipped = unzipSync(new Uint8Array(inputBuf));
 
@@ -272,7 +264,7 @@ async function flattenFile(inputPath: string, outputPath: string): Promise<Flatt
 
         if (filesToUpdate.includes(p)) {
             const text = decoder.decode(data);
-            const { content: updated, replacements } = updateReferences(text, renameMap);
+            const { content: updated, replacements } = updateReferences(text, renameMap, p !== 'content.xml');
             referencesUpdated += replacements;
             newZip[p] = encoder.encode(updated);
             continue;
@@ -327,7 +319,9 @@ async function main(): Promise<void> {
     );
 }
 
-main().catch(err => {
-    console.error(`flatten-elpx failed: ${err instanceof Error ? err.message : String(err)}`);
-    process.exit(1);
-});
+if (import.meta.main) {
+    main().catch(err => {
+        console.error(`flatten-elpx failed: ${err instanceof Error ? err.message : String(err)}`);
+        process.exit(1);
+    });
+}
