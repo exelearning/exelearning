@@ -9,6 +9,9 @@ describe('common.js $exe helpers', () => {
 
   beforeEach(() => {
     originalExeLearning = global.eXeLearning;
+    // happy-dom reports every script as loaded, so a real engine load here would
+    // start a readiness poll that outlives the test file.
+    vi.spyOn(global.$exeDevices.iDevice.gamification.math, 'loadMathJax').mockImplementation(() => {});
     document.body.className = '';
     document.body.innerHTML = '';
     // Setup common i18n
@@ -5348,6 +5351,75 @@ describe('common.js $exeDevices', () => {
 
       // Restore
       window.MathJax = originalMathJax;
+    });
+
+    describe('when MathJax never becomes ready', () => {
+      let injected;
+
+      beforeEach(() => {
+        vi.useFakeTimers();
+        delete global.MathJax;
+        injected = undefined;
+        vi.spyOn(document.head, 'appendChild').mockImplementation((node) => {
+          injected = node;
+          return node;
+        });
+      });
+
+      afterEach(() => {
+        document.querySelectorAll('script[src*="tex-mml-svg.js"]').forEach((node) => node.remove());
+        vi.useRealTimers();
+      });
+
+      it('stops polling after the loaded script and allows a new attempt', () => {
+        const math = getMath();
+        const callback = vi.fn();
+        math.loadMathJax(callback);
+        injected.onload();
+
+        vi.advanceTimersByTime(math.readyPollInterval * math.maxReadyAttempts * 2);
+
+        expect(vi.getTimerCount()).toBe(0);
+        expect(math._loading).toBe(false);
+        expect(callback).not.toHaveBeenCalled();
+      });
+
+      it('stops polling for a script tag that was already on the page', () => {
+        const math = getMath();
+        const script = document.createElement('script');
+        script.src = 'libs/exe_math/tex-mml-svg.js';
+        document.body.appendChild(script);
+        math.loadMathJax();
+
+        vi.advanceTimersByTime(math.readyPollInterval * math.maxReadyAttempts * 2);
+
+        expect(vi.getTimerCount()).toBe(0);
+        expect(math._loading).toBe(false);
+      });
+
+      it('releases the loader when the script fails to load', () => {
+        const math = getMath();
+        math.loadMathJax();
+        injected.onerror();
+
+        expect(math._loading).toBe(false);
+      });
+
+      it('keeps polling until MathJax is ready, then runs the queued callbacks', () => {
+        const math = getMath();
+        const callback = vi.fn();
+        math.loadMathJax(callback);
+        injected.onload();
+        vi.advanceTimersByTime(math.readyPollInterval * 3);
+        expect(callback).not.toHaveBeenCalled();
+
+        global.MathJax = { typesetPromise: vi.fn() };
+        vi.advanceTimersByTime(math.readyPollInterval);
+
+        expect(callback).toHaveBeenCalledTimes(1);
+        expect(math._loading).toBe(false);
+        expect(vi.getTimerCount()).toBe(0);
+      });
     });
 
     it('updateLatex does not throw for invalid target', () => {
