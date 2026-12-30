@@ -103,7 +103,7 @@
     "mermaid": "^11.17.2",
     "mime-types": "^3.0.2",
     "mysql2": "^3.26.1",
-    "nunjucks": "^3.2.4",
+    "nunjucks": "^3.2.5",
     "parse5": "8.1.1",
     "pdfjs-dist": "6.5.438",
     "uuid": "^14.0.3",
