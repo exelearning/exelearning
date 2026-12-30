@@ -55,11 +55,20 @@ describe('ScrambledListWorksheetAdapter', () => {
         expect([...labelsOf(build())].sort()).toEqual([...STEPS].sort());
     });
 
-    it('never prints them in the order they are stored in, that being the answer', () => {
-        // Drawn with several sources of randomness: none of them may leave the answer standing.
-        const orders = [0.1, 0.42, 0.7, 0.9].map(value => labelsOf(build({}, { random: () => value })));
+    it('prints them shuffled, the stored order being the answer', () => {
+        expect(labelsOf(build())).not.toEqual(STEPS);
+    });
 
-        expect(orders.every(order => JSON.stringify(order) === JSON.stringify(STEPS))).toBe(false);
+    it('prints the stored order without retrying when the first shuffle preserves it', () => {
+        // The first Fisher-Yates pass keeps every element in place. A retry would move them (#2911).
+        const drawsPerShuffle = STEPS.length - 1;
+        let draws = 0;
+        const random = () => (draws++ < drawsPerShuffle ? 0.9 : 0);
+        const activity = build({}, { random });
+
+        expect(activity).not.toBeNull();
+        expect(labelsOf(activity)).toEqual(STEPS);
+        expect(draws).toBe(drawsPerShuffle);
     });
 
     it('drops an element the author left blank', () => {

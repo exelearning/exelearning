@@ -25,8 +25,10 @@
  *   other way round, the sheet would print the answer and ask for the definition.
  * - Older projects keep the question's text in `text` rather than `question`, and their options as
  *   plain strings rather than `{ text, audio }`. Both shapes are read, as the runtime reads them.
- * - A sort question stores its options **in the right order**, so the sheet shuffles them exactly
- *   as Scrambled list does: printed in stored order, the answer would be the list itself.
+ * - A sort question stores its options **in the right order**, which is the answer. The sheet
+ *   prints a uniform shuffle of them, as Scrambled list does on paper and as the quiz itself does
+ *   on screen, so the right order is a possible result (#2911): the student still writes a position
+ *   beside every option.
  * - `numberOptions` says how many of the six option slots are in play, and `percentageShow` how
  *   much of a word to give away. Both are the author's settings and both are followed.
  * - `type` is 1 when the question carries a picture, which is printed with it.

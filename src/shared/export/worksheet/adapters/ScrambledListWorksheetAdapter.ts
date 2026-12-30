@@ -1,15 +1,20 @@
 /**
  * Scrambled list ('scrambled-list') worksheet adapter
  *
- * Prints the elements out of order, each with a line beside it to write its position on.
+ * Prints the elements shuffled, each with a line beside it to write its position on.
  *
  * On screen the student drags them into place. On paper they number them instead, which is the
  * same judgement made with a pencil — so what the sheet loses is only the dragging.
  *
  * Notes on the stored data:
  * - This is a `json` activity: the questions live in the component's properties, not in its HTML.
- * - `options` is the list **in the right order**. That order is the answer, so the sheet never
- *   prints it: the elements are shuffled, exactly as the activity shuffles them to be played.
+ * - `options` is the list **in the right order**, which is the answer. The sheet prints a uniform
+ *   shuffle of it, so every arrangement can come out, that one included (#2911). The screen differs
+ *   on purpose: `randomizeArray` reshuffles until an element moves, because the Check button works
+ *   from the start and a list that began in order would score full marks with one click. Paper has
+ *   no such shortcut. The student still writes a position beside every element, so recognising an
+ *   order that is already right is a valid answer, and ruling it out would hint that something
+ *   must move.
  * - An element is a plain string today. Older projects wrapped it: in an array, or in an object
  *   under any of several keys. The activity reads all of those and so does this, or a list saved
  *   the old way prints as nothing at all.
@@ -66,7 +71,7 @@ function elementText(option: unknown): string {
 
 /** The Scrambled list properties. */
 interface ScrambledListProperties {
-    /** The elements, in the order they should end up in. Never printed in that order. */
+    /** The elements, in the order they should end up in, which the shuffle may also print. */
     options?: unknown[];
     instructions?: string;
     textAfter?: string;
