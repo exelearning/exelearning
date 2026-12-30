@@ -15,6 +15,25 @@ const DATA_URI_MIME_TYPES = {
     eot: 'application/vnd.ms-fontobject', css: 'text/css',
 };
 
+function decodePreviewPath(path) {
+    try {
+        return decodeURIComponent(path);
+    } catch {
+        return path;
+    }
+}
+
+function pdfPageNumber(href) {
+    const page = Number(new URLSearchParams(href.split('#')[1]).get('page'));
+    return Number.isSafeInteger(page) && page > 0 ? page : 1;
+}
+
+// A blob document cannot resolve a relative module URL against its own location.
+function previewLibraryBase() {
+    const root = window.eXeLearning?.app?.getBasePath?.() || '';
+    return new URL(root.replace(/\/+$/, '') + '/', document.baseURI).href;
+}
+
 export default class PreviewPanelManager {
     /** Timeout for Service Worker status check (ms) */
     static SW_STATUS_TIMEOUT = 2000;
@@ -400,7 +419,8 @@ export default class PreviewPanelManager {
                         : fileContent instanceof Uint8Array
                             ? fileContent
                             : new TextEncoder().encode(fileContent);
-                    const ext = targetPath.split('.').pop()?.toLowerCase() || '';
+                    const pathOnly = targetPath.split(/[?#]/, 1)[0];
+                    const ext = pathOnly.split('.').pop()?.toLowerCase() || '';
                     const mimeMap = {
                         pdf: 'application/pdf', doc: 'application/msword',
                         docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -425,10 +445,11 @@ export default class PreviewPanelManager {
                         // Chrome blocks PDFium for ALL SW-served and blob: PDF content.
                         // PDF.js parses the PDF and renders each page to <canvas>, bypassing restrictions.
                         const pdfBlobUrl = URL.createObjectURL(blob);
-                        const rawName = targetPath.split('/').pop() || 'document.pdf';
+                        const rawName = decodePreviewPath(pathOnly.split('/').pop() || 'document.pdf');
                         const fileName = rawName.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-                        const dlName = rawName.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-                        const bp = (window.eXeLearning?.app?.getBasePath?.() || '') + '/';
+                        const dlName = JSON.stringify(rawName).replace(/</g, '\\u003c');
+                        const page = pdfPageNumber(targetPath);
+                        const bp = previewLibraryBase();
                         const wrapperHtml = '<!DOCTYPE html><html><head><meta charset="utf-8">' +
                             '<title>' + fileName + '</title>' +
                             '<style>' +
@@ -487,6 +508,9 @@ export default class PreviewPanelManager {
                             'var newSh=document.documentElement.scrollHeight-window.innerHeight;' +
                             'if(newSh>0)window.scrollTo(0,scrollRatio*newSh);}' +
                             'await render(sc);' +
+                            'var page=' + page + ';' +
+                            'if(page>1&&cs[page-1]){cs[page-1].scrollIntoView();' +
+                            'document.getElementById("pn").textContent=page;}' +
                             'window.addEventListener("scroll",function(){var th=tb.offsetHeight+10;' +
                             'for(var i=0;i<cs.length;i++){if(cs[i].getBoundingClientRect().bottom>th){' +
                             'document.getElementById("pn").textContent=i+1;break;}}});' +
@@ -503,7 +527,7 @@ export default class PreviewPanelManager {
                             'document.getElementById("dl").onclick=async function(){' +
                             'var d=await pdf.getData();var b=new Blob([d],{type:"application/pdf"});' +
                             'var u=URL.createObjectURL(b);var a=document.createElement("a");' +
-                            'a.href=u;a.download="' + dlName + '";a.click();' +
+                            'a.href=u;a.download=' + dlName + ';a.click();' +
                             'setTimeout(function(){URL.revokeObjectURL(u)},60000)};' +
                             '}catch(e){' +
                             'document.getElementById("loading").style.display="none";' +
@@ -941,7 +965,7 @@ export default class PreviewPanelManager {
 })();
 </script>`;
         // PDF.js embed rendering for blob URL mode: renders [data-exe-pdf-src] placeholders
-        const bp = (window.eXeLearning?.app?.getBasePath?.() || '') + '/';
+        const bp = previewLibraryBase();
         const pdfScript = `<script>
 (function() {
     function initPdfEmbeds() {
@@ -998,7 +1022,10 @@ export default class PreviewPanelManager {
                 fp = page; uv = page.getViewport({scale:1});
                 isc = Math.min((container.clientWidth - 16) / uv.width, 2);
                 sc = isc;
-                return renderAll(sc);
+                return renderAll(sc).then(function() {
+                    var n = Number(el.getAttribute('data-exe-pdf-page'));
+                    if (n > 1 && cs[n - 1]) container.scrollTop = cs[n - 1].offsetTop - tb.offsetHeight;
+                });
             });
 
             function renderAll(s) {
@@ -1058,7 +1085,9 @@ export default class PreviewPanelManager {
                     var u = URL.createObjectURL(b);
                     var a = document.createElement('a');
                     a.href = u;
-                    var name = decodeURIComponent((src.split('/').pop() || 'document.pdf').split('?')[0].split('#')[0]);
+                    var rawPdfName = el.getAttribute('data-exe-pdf-name') || 'document.pdf';
+                    var name = rawPdfName;
+                    try { name = decodeURIComponent(rawPdfName); } catch (err) { name = rawPdfName; }
                     a.download = name;
                     a.click();
                     setTimeout(function() { URL.revokeObjectURL(u); }, 60000);
@@ -1127,34 +1156,25 @@ export default class PreviewPanelManager {
      * @returns {*} The file content or undefined
      */
     _findFileContent(files, path) {
-        // 1. Direct match
-        if (files[path] !== undefined) return files[path];
-
-        // 2. Remove leading ../ segments
-        const normalized = path.replace(/^(\.\.\/)+/, '');
-        if (files[normalized] !== undefined) return files[normalized];
-
-        // 3. Extract content/resources/... from absolute URLs
-        const resourceMatch = path.match(/content\/resources\/(.+)$/);
-        if (resourceMatch) {
-            const resourcePath = `content/resources/${resourceMatch[1]}`;
-            if (files[resourcePath] !== undefined) return files[resourcePath];
-
-            // 3b. Try matching just the filename against all content/resources/ entries
-            const filename = resourceMatch[1].split('/').pop();
-            if (filename) {
-                for (const key of Object.keys(files)) {
-                    if (key.startsWith('content/resources/') && key.endsWith('/' + filename)) {
-                        return files[key];
-                    }
-                    // Also match direct filename (no subfolder)
-                    if (key === `content/resources/${filename}`) {
-                        return files[key];
-                    }
-                }
+        const rawPath = String(path || '');
+        const cleanPath = rawPath.split(/[?#]/, 1)[0];
+        const candidates = new Set([decodePreviewPath(cleanPath), rawPath, cleanPath]);
+        const filenames = new Set();
+        for (const candidate of candidates) {
+            const normalized = candidate.replace(/^(\.\.\/)+/, '');
+            const resource = candidate.match(/content\/resources\/(.+)$/);
+            for (const key of [candidate, normalized, resource?.[0]]) {
+                if (key && Object.hasOwn(files, key) && files[key] !== undefined) return files[key];
             }
+            if (resource) filenames.add(resource[1].split('/').pop());
         }
 
+        // Old packages can omit the folder. Never let a basename shadow an exact path.
+        if (filenames.size) {
+            for (const key of Object.keys(files)) {
+                if (key.startsWith('content/resources/') && filenames.has(key.split('/').pop())) return files[key];
+            }
+        }
         return undefined;
     }
 
@@ -1246,7 +1266,8 @@ export default class PreviewPanelManager {
     _toDataUri(content, path) {
         const bytes = content instanceof ArrayBuffer ? new Uint8Array(content)
             : content instanceof Uint8Array ? content : new TextEncoder().encode(content);
-        const mime = DATA_URI_MIME_TYPES[path.split('.').pop().toLowerCase()] || 'application/octet-stream';
+        const cleanPath = String(path || '').split('?')[0].split('#')[0];
+        const mime = DATA_URI_MIME_TYPES[cleanPath.split('.').pop().toLowerCase()] || 'application/octet-stream';
         const chunks = [];
         const chunkSize = 8192;
         for (let i = 0; i < bytes.length; i += chunkSize) {
@@ -1313,7 +1334,9 @@ export default class PreviewPanelManager {
         const w = wMatch ? wMatch[2] : '100%';
         const h = hMatch ? hMatch[2] : '600px';
 
-        return `<div data-exe-pdf-src="${blobUrl}" style="width:${w};height:${h}"></div>`;
+        const filename = src.split(/[?#]/, 1)[0].split('/').pop() || 'document.pdf';
+        const name = encodeURIComponent(decodePreviewPath(filename));
+        return `<div data-exe-pdf-src="${blobUrl}" data-exe-pdf-name="${name}" data-exe-pdf-page="${pdfPageNumber(src)}" style="width:${w};height:${h}"></div>`;
     }
 
     /**
