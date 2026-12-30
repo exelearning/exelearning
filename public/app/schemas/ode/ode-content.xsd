@@ -283,6 +283,7 @@
             <xs:enumeration value="minimized"/>
             <xs:enumeration value="identifier"/>
             <xs:enumeration value="cssClass"/>
+            <xs:enumeration value="iconAsset"/>
             <xs:enumeration value="titlePage"/>
 
             <!-- Theme preferences -->

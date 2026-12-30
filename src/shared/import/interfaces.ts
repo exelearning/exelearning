@@ -265,6 +265,8 @@ export interface BlockData {
     blockId: string;
     blockName: string;
     iconName: string;
+    /** File of a custom icon, when iconName does not name it in this project */
+    icon?: { source: 'asset'; value: string };
     order: number;
     createdAt: string;
     components: ComponentData[];

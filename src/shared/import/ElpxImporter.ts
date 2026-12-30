@@ -1469,7 +1469,7 @@ export class ElpxImporter {
         const blockName = pagNode.getAttribute('blockName') || this.getTextContent(pagNode, 'blockName') || '';
         const order = this.getPagOrder(pagNode);
         const iconName = pagNode.getAttribute('iconName') || this.getTextContent(pagNode, 'iconName') || '';
-        const properties = this.getPagStructureProperties(pagNode);
+        const { iconAsset, ...properties } = this.getPagStructureProperties(pagNode);
 
         const blockData: BlockData = {
             id: blockId,
@@ -1481,6 +1481,16 @@ export class ElpxImporter {
             components: [],
             properties: properties,
         };
+
+        // A custom icon is named by the id it had in the exported project. The browser gives
+        // another one to a file that is repeated, and the command line names files by their path,
+        // so the package also says which file it is (ADR-2966-01).
+        const icon = typeof iconAsset === 'string' ? this.convertAssetRefs(iconAsset) : '';
+        if (/^asset:\/\/[a-f0-9-]{36}(?:\.|$)/i.test(icon)) {
+            blockData.iconName = icon;
+        } else if (icon.startsWith('asset://')) {
+            blockData.icon = { source: 'asset', value: icon };
+        }
 
         // Extract components (odeComponents)
         const odeComponents = this.findOdeComponents(pagNode);
@@ -1818,6 +1828,7 @@ export class ElpxImporter {
         blockMap.set('blockId', blockData.blockId);
         blockMap.set('blockName', blockData.blockName);
         blockMap.set('iconName', blockData.iconName || '');
+        if (blockData.icon) blockMap.set('icon', blockData.icon);
         blockMap.set('order', blockData.order);
         blockMap.set('createdAt', blockData.createdAt);
 

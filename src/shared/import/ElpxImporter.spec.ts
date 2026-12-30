@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, rmSync } from 'fs';
 
 import { ElpxImporter, ZipLimitError, DEFAULT_ZIP_LIMITS, inspectZipArchive } from './ElpxImporter';
 import { FileSystemAssetHandler } from './FileSystemAssetHandler';
-import type { Logger } from './interfaces';
+import type { AssetHandler, Logger } from './interfaces';
 import { YjsDocumentAdapter } from '../export/adapters/YjsDocumentAdapter';
 import { generateOdeXml } from '../export/generators/OdeXmlGenerator';
 
@@ -2096,7 +2096,11 @@ describe('ElpxImporter - standalone asset paths', () => {
         });
 
         /** A package with one activity, and the block of the project that is imported from it. */
-        const importBlock = async ({ jsonProperties = '{}' }, files: string[]): Promise<Y.Map<unknown>> => {
+        const importBlock = async (
+            { iconName = '', blockProperties = '', jsonProperties = '{}' },
+            files: string[],
+            assetHandler: AssetHandler = new FileSystemAssetHandler(testDir),
+        ): Promise<Y.Map<unknown>> => {
             const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <ode xmlns="http://www.intef.es/xsd/ode" version="2.0">
   <odeNavStructures>
@@ -2106,8 +2110,8 @@ describe('ElpxImporter - standalone asset paths', () => {
       <odePagStructures>
         <odePagStructure>
           <odeBlockId>block-1</odeBlockId>
-          <iconName></iconName>
-          <odePagStructureProperties></odePagStructureProperties>
+          <iconName>${iconName}</iconName>
+          <odePagStructureProperties>${blockProperties}</odePagStructureProperties>
           <odeComponents>
             <odeComponent>
               <odeIdeviceId>comp-1</odeIdeviceId>
@@ -2125,7 +2129,6 @@ describe('ElpxImporter - standalone asset paths', () => {
             for (const [index, name] of files.entries()) zip[name] = new Uint8Array([index]);
 
             const ydoc = new Y.Doc();
-            const assetHandler = new FileSystemAssetHandler(testDir);
             await new ElpxImporter(ydoc, assetHandler, silentLogger).importFromZipContents(zip);
             const page = ydoc.getArray('navigation').get(0) as Y.Map<unknown>;
             return (page.get('blocks') as Y.Array<Y.Map<unknown>>).get(0);
@@ -2149,6 +2152,49 @@ describe('ElpxImporter - standalone asset paths', () => {
                 'asset://resources/photo%231.png',
             );
             expect(await imageOf('resources/unknown.png', ['resources/photo#1.png'])).toBe('resources/unknown.png');
+        });
+
+        it('should find the custom icon of a block by its file, not by the id it had (#2966)', async () => {
+            const iconName = 'asset://11111111-1111-1111-1111-111111111111.png';
+            const property = (key: string, value: string) =>
+                `<odePagStructureProperty><key>${key}</key><value>${value}</value></odePagStructureProperty>`;
+            const iconAsset = property('iconAsset', '{{context_path}}/content/resources/Tom &amp; Jerry#1.png');
+            const blockProperties = property('minimized', 'true') + iconAsset;
+            const files = ['content/resources/Tom & Jerry#1.png'];
+
+            // The ids of the command line are paths, which iconName does not admit.
+            const block = await importBlock({ iconName, blockProperties }, files);
+            expect(block.get('icon')).toEqual({ source: 'asset', value: 'asset://Tom & Jerry#1.png' });
+            expect(block.get('iconName')).toBe(iconName);
+            const properties = block.get('properties') as Y.Map<unknown>;
+            expect(properties.get('minimized')).toBe(true);
+            expect(properties.has('iconAsset')).toBe(false);
+
+            // The browser gives the file a new id.
+            const id = '22222222-2222-2222-2222-222222222222';
+            const browser: AssetHandler = {
+                storeAsset: async () => id,
+                extractAssetsFromZip: async () => new Map([[files[0], id]]),
+                convertContextPathToAssetRefs: text =>
+                    text.replace(`{{context_path}}/${files[0]}`, `asset://${id}.png`),
+            };
+            const inBrowser = await importBlock({ iconName, blockProperties }, files, browser);
+            expect(inBrowser.get('iconName')).toBe(`asset://${id}.png`);
+            expect(inBrowser.has('icon')).toBe(false);
+        });
+
+        it('should keep the icon of a block whose file is not in the package', async () => {
+            const iconName = 'asset://11111111-1111-1111-1111-111111111111.png';
+            const blockProperties =
+                '<odePagStructureProperty><key>iconAsset</key><value>{{context_path}}/content/resources/lost.png</value></odePagStructureProperty>';
+
+            for (const files of [[], ['content/resources/other.png']]) {
+                const block = await importBlock({ iconName, blockProperties }, files);
+                expect(block.get('iconName')).toBe(iconName);
+                expect(block.has('icon')).toBe(false);
+            }
+            const themeIcon = await importBlock({ iconName: 'activity' }, []);
+            expect(themeIcon.get('iconName')).toBe('activity');
         });
 
         it('should convert resources/ path by stripping prefix when asset stored at root', async () => {

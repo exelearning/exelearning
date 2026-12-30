@@ -203,7 +203,7 @@ class ComponentImporter {
 
     const blockId = this.getTextContent(pagStructure, 'odeBlockId') || this.generateId('block');
     const blockName = this.getTextContent(pagStructure, 'blockName') || '';
-    const iconName = this.getTextContent(pagStructure, 'iconName') || '';
+    let iconName = this.getTextContent(pagStructure, 'iconName') || '';
     const order = parseInt(this.getTextContent(pagStructure, 'odePagStructureOrder') || '0', 10);
 
     // Parse properties
@@ -215,6 +215,15 @@ class ComponentImporter {
       } catch (e) {
         // Properties might be in a different format, ignore parse errors
       }
+    }
+
+    // A custom icon is named by the id it had in the exported project. A repeated file gets
+    // another one here, so the package also says which file it is.
+    if (properties?.iconAsset) {
+      const { iconAsset, ...rest } = properties;
+      properties = rest;
+      const icon = this.convertAssetPathsInObject(iconAsset);
+      if (String(icon).startsWith('asset://')) iconName = icon;
     }
 
     const blockData = {

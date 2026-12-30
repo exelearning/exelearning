@@ -126,7 +126,7 @@ function component(id: string, type: string, content: string, properties: Record
     return { id, type, order: 0, content, properties };
 }
 
-/** Two pages that use every file in the HTML, and some of them also in properties. */
+/** Two pages that use every file in the HTML, and some of them also in properties and in an icon. */
 function createPages(): ExportPage[] {
     const html = PATHS.map(path =>
         path.endsWith('.pdf')
@@ -143,6 +143,7 @@ function createPages(): ExportPage[] {
                 {
                     id: 'block-1',
                     name: 'All the files',
+                    iconName: refTo('photo#1.png'),
                     order: 0,
                     components: [
                         component('text', 'text', html, { textTextarea: html }),
@@ -263,6 +264,14 @@ describe('Files with special characters in their name (#2966)', () => {
         expect(files['content/resources/unused.png']).toBeUndefined();
     });
 
+    it.each(eachFormat)('%s: shows the custom icon of a block', async (_name, Exporter) => {
+        const [home] = createPages();
+        home.blocks[0].components = [component('text', 'text', '<p>Text</p>')];
+        const files = unzipSync(await exportWith(Exporter, [home]));
+
+        expect(linkedFrom(files, pagesOf(files)[0]).map(([content]) => content)).toEqual(['bytes of photo#1.png']);
+    });
+
     it.each([
         ['SCORM 1.2', Scorm12Exporter, 'imsmanifest.xml'],
         ['SCORM 2004', Scorm2004Exporter, 'imsmanifest.xml'],
@@ -296,6 +305,8 @@ describe('Files with special characters in their name (#2966)', () => {
                     const after = path.endsWith('.pdf') ? '#page=2"' : '"';
                     expect(xml).toContain(`{{context_path}}/content/resources/${name}${after}`);
                 }
+                expect(xml).toContain(`<iconName>${refTo('photo#1.png')}</iconName>`);
+                expect(xml).toContain('<value>{{context_path}}/content/resources/photo#1.png</value>');
             },
         );
 
@@ -325,7 +336,7 @@ describe('Files with special characters in their name (#2966)', () => {
                 // The single page has never included them.
                 const hasHiddenPage = xml.includes('In a folder');
                 expect({ name, hasHiddenPage }).toEqual({ name, hasHiddenPage: Exporter !== PageExporter });
-                expect(xml).not.toContain('asset://');
+                expect(xml.replace(/<iconName>[^<]*/g, '')).not.toContain('asset://');
             }
         });
 
@@ -366,7 +377,7 @@ describe('Files with special characters in their name (#2966)', () => {
         );
     });
 
-    it('activity export: packs its files', async () => {
+    it('activity export: packs its files and the icon of its block', async () => {
         const assets = providerOf(PATHS.map(path => projectAsset(path)));
         const exporter = new ComponentExporter(documentOf(createPages()), resources, assets, new FflateZipProvider());
 
@@ -376,10 +387,11 @@ describe('Files with special characters in their name (#2966)', () => {
         const files = unzipSync(result.data as Uint8Array);
         expect(Object.keys(files).sort()).toEqual([
             'content.xml',
-            ...['a"b.png', 'photo%231.png'].map(path => `content/resources/${path}`),
+            ...['a"b.png', 'photo#1.png', 'photo%231.png'].map(path => `content/resources/${path}`),
         ]);
         const xml = contentXmlOf(files);
         expect(xml).toContain('{{context_path}}/content/resources/%61%22%62%2E%70%6E%67');
         expect(xml).toContain('{{context_path}}/content/resources/photo%231.png');
+        expect(xml).toContain('&quot;iconAsset&quot;:&quot;{{context_path}}/content/resources/photo#1.png&quot;');
     });
 });

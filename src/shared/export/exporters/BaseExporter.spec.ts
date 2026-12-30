@@ -3058,6 +3058,48 @@ describe('BaseExporter coverage of edge cases', () => {
             expect(properties.items[1]).toBe(`asset://${idOf(0)}.png`);
         });
 
+        it('points a custom icon to its file and keeps its id in content.xml', async () => {
+            const iconName = `asset://${idOf(0)}.png`;
+            const page = pageWithComponent({});
+            const icons: Array<Partial<ExportPage['blocks'][number]>> = [
+                { iconName },
+                { iconName, icon: { source: 'asset', value: iconName } },
+                // From the command line, where iconName is the id that the icon had in the original project.
+                { iconName: `asset://${idOf(99)}.png`, icon: { source: 'asset', value: iconName } },
+            ];
+            for (const icon of icons) {
+                Object.assign(page.blocks[0], { icon: undefined, properties: { minimized: 'true' }, ...icon });
+
+                const [inPage] = await exporter.preprocessPagesForExport([page]);
+                expect(inPage.blocks[0].icon).toEqual({ source: 'asset', value: inResources('photo%231.png') });
+                expect(inPage.blocks[0].properties).toEqual({ minimized: 'true' });
+
+                const [inXml] = await exporter.testPreprocessPagesForContentXml([page]);
+                expect(inXml.blocks[0].iconName).toBe(icon.iconName);
+                expect(inXml.blocks[0].properties).toEqual({
+                    minimized: 'true',
+                    iconAsset: inResources('photo#1.png'),
+                });
+            }
+        });
+
+        it('leaves the other icons alone', async () => {
+            for (const icon of [
+                { iconName: 'activity' },
+                { iconName: '' },
+                { icon: { source: 'theme', value: 'a' } },
+            ]) {
+                const page = pageWithComponent({});
+                Object.assign(page.blocks[0], icon);
+                for (const result of [
+                    await exporter.preprocessPagesForExport([page]),
+                    await exporter.testPreprocessPagesForContentXml([page]),
+                ]) {
+                    expect(result[0].blocks[0]).toEqual(page.blocks[0]);
+                }
+            }
+        });
+
         it('collects the ids that the icon, the HTML and the properties use', async () => {
             assets.addAsset('Unit 1/a.png', 'a.png', 'image/png', Buffer.from('a'), 'Unit 1');
             const page = pageWithComponent({

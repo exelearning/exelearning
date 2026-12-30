@@ -109,7 +109,7 @@ export class IdeviceRenderer {
             return `${basePath}${assetUrl.replace(/^\//, '')}`;
         }
 
-        if (!assetUrl.startsWith('asset://')) {
+        if (!assetUrl.startsWith('asset://') && !assetUrl.startsWith('{{context_path}}/')) {
             return assetUrl;
         }
 

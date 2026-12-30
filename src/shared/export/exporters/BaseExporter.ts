@@ -1054,6 +1054,17 @@ export abstract class BaseExporter {
 
     /** Point every asset reference of a cloned block to its file in the package. */
     protected async preprocessBlockAssets(block: ExportBlock, forContentXml = false): Promise<void> {
+        const icon = !block.icon ? block.iconName : block.icon.source === 'asset' ? block.icon.value : '';
+        if (icon?.startsWith('asset://')) {
+            const value = await this.addFilenamesToAssetUrls(icon, forContentXml);
+            if (forContentXml) {
+                // iconName keeps the id, the only thing released versions understand there. The id
+                // of a copied file is not kept on reopening, so its path goes along.
+                block.properties = { ...block.properties, iconAsset: value };
+            } else {
+                block.icon = { source: 'asset', value };
+            }
+        }
         for (const component of block.components || []) {
             if (component.content) {
                 component.content = await this.addFilenamesToAssetUrls(component.content, forContentXml);

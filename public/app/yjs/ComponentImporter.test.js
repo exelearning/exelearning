@@ -456,7 +456,7 @@ describe('ComponentImporter', () => {
     const escapeXml = (text) =>
       text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-    const parseBlock = ({ html = '', json = {} }, assetManager) => {
+    const parseBlock = ({ html = '', json = {}, iconName = '', properties = {} }, assetManager) => {
       const importer = new ComponentImporter(createMockDocumentManager(), assetManager);
       importer.assetMap = new Map(Object.entries(FILES).map(([name, id]) => [`content/resources/${name}`, id]));
       // happy-dom reads the HTML inside a <textarea> as elements. A browser reads it as text.
@@ -466,7 +466,9 @@ describe('ComponentImporter', () => {
         return textarea.value;
       });
       const xml = SAMPLE_COMPONENT_XML.replace('&lt;p&gt;Hello World&lt;/p&gt;', () => escapeXml(html))
-        .replace('{"textTextarea":"Hello World"}', () => escapeXml(JSON.stringify(json)));
+        .replace('{"textTextarea":"Hello World"}', () => escapeXml(JSON.stringify(json)))
+        .replace('<iconName></iconName>', () => `<iconName>${escapeXml(iconName)}</iconName>`)
+        .replace('<odePagStructureProperties>{}<', () => `<odePagStructureProperties>${escapeXml(JSON.stringify(properties))}<`);
       return importer.parseBlockFromXml(new DOMParser().parseFromString(xml, 'text/xml'));
     };
 
@@ -480,6 +482,30 @@ describe('ComponentImporter', () => {
       const expectedHtml = ids.map((url) => `<img src="${url}">`).join('');
       expect(component.htmlView).toBe(expectedHtml);
       expect(component.properties).toEqual({ textTextarea: expectedHtml, items: ids.map((img) => ({ img })) });
+    });
+
+    it('takes the icon from its file, because the id can be another one here', () => {
+      const iconName = 'asset://11111111-1111-1111-1111-111111111111.png';
+      const properties = { minimized: 'true', iconAsset: inResources('photo#1.png') };
+
+      const block = parseBlock({ iconName, properties }, new AssetManager('project'));
+
+      expect(block.iconName).toBe('asset://id-hash.png');
+      expect(block.properties).toEqual({ minimized: 'true' });
+    });
+
+    it('keeps the icon as it is when its file is not in the package', () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const iconName = 'asset://11111111-1111-1111-1111-111111111111.png';
+      for (const [properties, assetManager] of [
+        [{ iconAsset: inResources('lost.png') }, new AssetManager('project')],
+        [{ iconAsset: inResources('photo#1.png') }, null],
+        [{}, new AssetManager('project')],
+      ]) {
+        const block = parseBlock({ iconName, properties }, assetManager);
+        expect(block.iconName).toBe(iconName);
+        expect(block.properties).toEqual({});
+      }
     });
   });
 

@@ -130,6 +130,8 @@ export interface ExportBlockProperties {
     visibilityType?: string;
     cssClass?: string;
     allowToggle?: string | boolean;
+    /** Path in the package of a custom icon. Only content.xml uses it. */
+    iconAsset?: string;
 }
 
 /**
