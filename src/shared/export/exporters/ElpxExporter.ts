@@ -101,19 +101,19 @@ export class ElpxExporter extends Html5Exporter {
 
         try {
             this.logElpxExportDebugPhase('exporter:elpx:start');
-            let pages = this.buildPageList();
+            const sourcePages = this.buildPageList();
             this.logElpxExportDebugPhase('exporter:build-page-list:end', {
-                pages: pages.length,
+                pages: sourcePages.length,
             });
             const meta = this.getMetadata();
             // Theme priority: 1º parameter > 2º ELP metadata > 3º default
             const themeName = elpxOptions?.theme || meta.theme || 'base';
 
             // Check for ELPX download support (looks for download-source-file iDevice)
-            const needsElpxDownload = this.needsElpxDownloadSupport(pages);
+            const needsElpxDownload = this.needsElpxDownloadSupport(sourcePages);
 
             // Pre-process pages: add filenames to asset URLs
-            pages = await this.preprocessPagesForExport(pages);
+            const pages = await this.preprocessPagesForExport(sourcePages);
             this.logElpxExportDebugPhase('exporter:prepare-theme:start', {
                 theme: themeName,
             });
@@ -378,7 +378,7 @@ export class ElpxExporter extends Html5Exporter {
             // =========================================================================
 
             // 2.1 Generate content.xml with full ODE format (for re-import)
-            const contentXml = generateOdeXml(meta, pages);
+            const contentXml = generateOdeXml(meta, await this.preprocessPagesForContentXml(sourcePages));
 
             // Validate generated XML
             const validation = validateXml(contentXml);

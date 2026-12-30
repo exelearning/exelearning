@@ -26,6 +26,7 @@ import type {
 } from '../interfaces';
 import { BaseExporter } from './BaseExporter';
 import { GlobalFontGenerator } from '../utils/GlobalFontGenerator';
+import { encodeUrlPath } from '../utils/urlPath';
 import { ODE_DTD_FILENAME, ODE_DTD_CONTENT, PRERENDERED_LATEX_CSS } from '../constants';
 import { VOID_ELEMENTS } from '../../utils/html-constants';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
@@ -118,14 +119,14 @@ export class Epub3Exporter extends BaseExporter {
             this.spineItems = [];
             this.usedIds = new Set();
 
-            let pages = this.buildPageList();
+            const sourcePages = this.buildPageList();
             const meta = this.getMetadata();
             // Theme priority: 1º parameter > 2º ELP metadata > 3º default
             const themeName = epub3Options?.theme || meta.theme || 'base';
             const bookId = epub3Options?.bookId || this.generateBookId();
 
             // Pre-process pages: add filenames to asset URLs
-            pages = await this.preprocessPagesForExport(pages);
+            const pages = await this.preprocessPagesForExport(sourcePages);
             const { dataUris: materialIconDataUris } = await this.resolveMaterialIconDataUris(pages);
 
             // Build unique filename map for all pages (handles collisions)
@@ -390,7 +391,8 @@ export class Epub3Exporter extends BaseExporter {
             // 9.5. Add content.xml (ODE format for re-import) - only if exportSource is enabled
             if (this.shipsEditableSource(meta, options)) {
                 try {
-                    const contentXml = await this.getContentXml();
+                    const editablePages = await this.preprocessPagesForContentXml(sourcePages);
+                    const contentXml = await this.document.getContentXml?.(editablePages);
                     if (contentXml) {
                         // In EPUB, content.xml goes inside EPUB/ directory
                         this.zip.addFile('EPUB/content.xml', contentXml);
@@ -513,7 +515,7 @@ export class Epub3Exporter extends BaseExporter {
         for (const item of this.manifestItems) {
             const props = item.properties ? ` properties="${item.properties}"` : '';
             xml += `
-    <item id="${this.escapeXml(item.id)}" href="${this.escapeXml(item.href)}" media-type="${item.mediaType}"${props}/>`;
+    <item id="${this.escapeXml(item.id)}" href="${this.escapeXml(encodeUrlPath(item.href))}" media-type="${item.mediaType}"${props}/>`;
         }
 
         xml += `
@@ -1011,18 +1013,6 @@ td, th {
         this.ideviceRenderer.setThemeIconFiles(themeFilesMap);
 
         return { themeFilesMap, themeRootFiles, faviconInfo };
-    }
-
-    /**
-     * Get content.xml from the document for inclusion in EPUB package
-     * This allows the package to be re-edited in eXeLearning
-     */
-    protected async getContentXml(): Promise<string | null> {
-        // Try to get content.xml from the document adapter
-        if ('getContentXml' in this.document && typeof this.document.getContentXml === 'function') {
-            return (this.document as { getContentXml: () => Promise<string | null> }).getContentXml();
-        }
-        return null;
     }
 
     /**

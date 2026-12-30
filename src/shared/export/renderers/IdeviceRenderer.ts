@@ -19,6 +19,7 @@ import type {
 } from '../interfaces';
 import { getIdeviceConfig, getIdeviceExportFiles, isIdeviceJsModule } from '../../../services/idevice-config';
 import { isComponentVisible, isTeacherOnly } from '../utils/visibility';
+import { encodeUrlPath } from '../utils/urlPath';
 import { deriveBlockIcon, resolveRenamedThemeIcon } from '../../block-icon';
 import { HELP_ICON_FALLBACK_DATA_URI, MATERIAL_ICON_FALLBACK } from '../../material-icons/spriteParser';
 
@@ -456,15 +457,16 @@ ${contentHtml}
                     return _match; // Keep original, don't transform
                 }
 
-                // Check for new format: uuid.ext (no slash, has dot for extension)
-                // UUID pattern: 36 chars with hyphens, optionally followed by .extension
-                const newFormatMatch = fullPath.match(/^([a-f0-9-]{36})(?:\.([a-z0-9]+))?$/i);
+                // Check for new format: uuid, uuid.ext, or uuid.ext#fragment / ?query
+                // UUID pattern: 36 chars with hyphens, optionally followed by .extension and fragment/query
+                const newFormatMatch = fullPath.match(/^([a-f0-9-]{36})(?:\.([a-z0-9]+))?([?#].*)?$/i);
                 if (newFormatMatch) {
                     const uuid = newFormatMatch[1];
+                    const suffix = newFormatMatch[3] || '';
                     // Look up export path in map
                     if (assetExportPathMap?.has(uuid)) {
-                        const exportPath = assetExportPathMap.get(uuid);
-                        return `${basePath}content/resources/${exportPath}`;
+                        const exportPath = assetExportPathMap.get(uuid)!;
+                        return `${basePath}content/resources/${encodeUrlPath(exportPath)}${suffix}`;
                     }
                     // No map or UUID not found - keep original for now
                     return _match;
@@ -474,11 +476,11 @@ ${contentHtml}
                 const slashIndex = fullPath.indexOf('/');
                 if (slashIndex === -1) {
                     const exportPath = this.resolveAssetExportPath(fullPath, assetExportPathMap);
-                    return exportPath ? `${basePath}content/resources/${exportPath}` : _match;
+                    return exportPath ? `${basePath}content/resources/${encodeUrlPath(exportPath)}` : _match;
                 }
-                const exportPath =
-                    this.resolveAssetExportPath(fullPath, assetExportPathMap) || fullPath.substring(slashIndex + 1);
-                return `${basePath}content/resources/${exportPath}`;
+                const resolved = this.resolveAssetExportPath(fullPath, assetExportPathMap);
+                const exportPath = resolved ?? fullPath.substring(slashIndex + 1);
+                return `${basePath}content/resources/${resolved ? encodeUrlPath(exportPath) : exportPath}`;
             });
         }
 

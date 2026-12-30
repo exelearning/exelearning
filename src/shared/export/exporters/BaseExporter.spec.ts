@@ -987,6 +987,20 @@ describe('BaseExporter', () => {
                 expect(result).toBe('<img src="{{context_path}}/content/resources/images/photo.jpg">');
             });
 
+            it('should keep a folder whose name is also the start of the filename', async () => {
+                const id = 'e5f6a7b8-c9d0-1234-ef01-234567890123';
+                assets.addAsset(id, 'Unit 1 map.png', 'image/png', Buffer.from(''), 'Unit 1');
+
+                const content = `<img src="asset://${id}.png">`;
+
+                expect(await exporter.addFilenamesToAssetUrls(content)).toBe(
+                    '<img src="{{context_path}}/content/resources/Unit%201/Unit%201%20map.png">',
+                );
+                expect(await exporter.addFilenamesToAssetUrls(content, true)).toBe(
+                    '<img src="{{context_path}}/content/resources/Unit 1/Unit 1 map.png">',
+                );
+            });
+
             it('should handle root-level assets correctly (empty folderPath)', async () => {
                 assets.addAsset(
                     'd4e5f6a7-b8c9-0123-def0-123456789012',
@@ -2275,6 +2289,14 @@ describe('BaseExporter coverage of edge cases', () => {
         testShipsEditableSource(meta: ExportMetadata, options?: ExportOptions): boolean {
             return this.shipsEditableSource(meta, options);
         }
+
+        testPreprocessPagesForContentXml(pages: ExportPage[]): Promise<ExportPage[]> {
+            return this.preprocessPagesForContentXml(pages);
+        }
+
+        testGetReferencedAssetIds(pages: ExportPage[]): Promise<Set<string>> {
+            return this.getReferencedAssetIds(pages.flatMap(page => page.blocks));
+        }
     }
 
     let resources: MockResourceProvider;
@@ -2921,6 +2943,149 @@ describe('BaseExporter coverage of edge cases', () => {
 
             expect(result).toBe('<img src="{{context_path}}/content/resources/missing/file.png">');
             expect(exporter.getUnresolvedAssetRefs()).toEqual([]);
+        });
+
+        it('resolves the paths of the command line, literal or percent-encoded, before the bare names', async () => {
+            assets.addAsset('cover.png', 'cover.png', 'image/png', Buffer.from('one'), 'Unit 1');
+            assets.addAsset('Unit 2/cover.png', 'cover.png', 'image/png', Buffer.from('two'), 'Unit 2');
+            assets.addAsset('Live Well.png', 'Live Well.png', 'image/png', Buffer.from('space'));
+            assets.addAsset('Live%20Well.png', 'Live%20Well.png', 'image/png', Buffer.from('percent'));
+            assets.addAsset('guide#1.pdf', 'guide#1.pdf', 'application/pdf', Buffer.from('pdf'));
+            assets.addAsset('a"b.png', 'a"b.png', 'image/png', Buffer.from('quote'));
+
+            const cases = {
+                'Unit 2/cover.png': 'Unit%202/cover.png',
+                'Unit%202/cover.png': 'Unit%202/cover.png',
+                'Live Well.png': 'Live%20Well.png',
+                'Live%20Well.png': 'Live%2520Well.png',
+                'guide#1.pdf#page=2': 'guide%231.pdf#page=2',
+                '%61%22%62%2E%70%6E%67': 'a%22b.png',
+            };
+            for (const [reference, url] of Object.entries(cases)) {
+                expect(await exporter.addFilenamesToAssetUrls(`url(asset://${reference})`)).toBe(
+                    `url({{context_path}}/content/resources/${url})`,
+                );
+            }
+        });
+    });
+
+    describe('special characters in asset names (#2966)', () => {
+        /** Name of the file, how a page writes it and how content.xml does. */
+        const NAMES: Array<[filename: string, url: string, inXml: string]> = [
+            ['photo#1.png', 'photo%231.png', 'photo#1.png'],
+            ['what?.png', 'what%3F.png', 'what?.png'],
+            ['Live%20Well.png', 'Live%2520Well.png', 'Live%20Well.png'],
+            ['100%.png', '100%25.png', '100%.png'],
+            ['photo&copy;.png', 'photo%26copy%3B.png', 'photo&copy;.png'],
+            ['a"b.png', 'a%22b.png', '%61%22%62%2E%70%6E%67'],
+            ['Tom & Jerry.png', 'Tom%20%26%20Jerry.png', 'Tom & Jerry.png'],
+            ["l'ete.png", 'l%27ete.png', "l'ete.png"],
+        ];
+        const idOf = (index: number) => `00000000-0000-0000-0000-${String(index).padStart(12, '0')}`;
+        const inResources = (name: string) => `{{context_path}}/content/resources/${name}`;
+
+        beforeEach(() => {
+            NAMES.forEach(([filename], index) =>
+                assets.addAsset(idOf(index), filename, 'image/png', Buffer.from(filename)),
+            );
+        });
+
+        it('writes a URL in the pages and the name of the file in content.xml', async () => {
+            for (const [index, [, url, inXml]] of NAMES.entries()) {
+                const html = `<img src="asset://${idOf(index)}.png" alt="x">`;
+                expect(await exporter.addFilenamesToAssetUrls(html)).toBe(`<img src="${inResources(url)}" alt="x">`);
+                expect(await exporter.addFilenamesToAssetUrls(html, true)).toBe(
+                    `<img src="${inResources(inXml)}" alt="x">`,
+                );
+            }
+        });
+
+        it('keeps what follows the reference: fragment, query, separators and entities', async () => {
+            const url = inResources('photo%231.png');
+            for (const after of ['#page=2"', '?v=1"', ', ', ')', '&quot;', '\\"', ' 2x']) {
+                expect(await exporter.addFilenamesToAssetUrls(`asset://${idOf(0)}.png${after}`)).toBe(url + after);
+                expect(await exporter.addFilenamesToAssetUrls(`asset://${idOf(0)}${after}`)).toBe(url + after);
+            }
+        });
+
+        it('replaces the whole id/filename form, whatever the file is called now', async () => {
+            for (const written of ['photo#1.png', 'photo%231.png', 'old name.png']) {
+                expect(await exporter.addFilenamesToAssetUrls(`"asset://${idOf(0)}/${written}" x.png`)).toBe(
+                    `"${inResources('photo%231.png')}" x.png`,
+                );
+            }
+        });
+
+        it('encodes in content.xml a name that would be read as another file', async () => {
+            assets.addAsset(idOf(20), 'a.pdf', 'application/pdf', Buffer.from('1'));
+            assets.addAsset(idOf(21), 'a.pdf#1.pdf', 'application/pdf', Buffer.from('2'));
+
+            const link = (id: string, after = '') => exporter.addFilenamesToAssetUrls(`"asset://${id}${after}"`, true);
+            expect(await link(idOf(20), '.pdf#1.pdf')).toBe(`"${inResources('%61%2E%70%64%66#1.pdf')}"`);
+            expect(await link(idOf(20), '.pdf#page=2')).toBe(`"${inResources('a.pdf#page=2')}"`);
+            expect(await link(idOf(21), '.pdf#page=2')).toBe(`"${inResources('a.pdf#1.pdf#page=2')}"`);
+        });
+
+        it('rewrites the properties one by one, so that a quote in a name does not break them', async () => {
+            const quote = `asset://${idOf(5)}.png`;
+            const properties = {
+                textTextarea: `<p><img src="${quote}"></p>`,
+                items: [{ img: quote }, `asset://${idOf(0)}.png`, 42, null],
+                visible: true,
+            };
+            const page = pageWithComponent({ content: `<img src="${quote}">`, properties });
+
+            const [inPage] = await exporter.preprocessPagesForExport([page]);
+            expect(inPage.blocks[0].components[0]).toMatchObject({
+                content: `<img src="${inResources('a%22b.png')}">`,
+                properties: {
+                    textTextarea: `<p><img src="${inResources('a%22b.png')}"></p>`,
+                    items: [{ img: inResources('a%22b.png') }, inResources('photo%231.png'), 42, null],
+                    visible: true,
+                },
+            });
+
+            const [inXml] = await exporter.testPreprocessPagesForContentXml([page]);
+            const encoded = inResources('%61%22%62%2E%70%6E%67');
+            expect(inXml.blocks[0].components[0]).toMatchObject({
+                content: `<img src="${encoded}">`,
+                properties: {
+                    textTextarea: `<p><img src="${encoded}"></p>`,
+                    items: [{ img: encoded }, inResources('photo#1.png'), 42, null],
+                },
+            });
+            expect(page.blocks[0].components[0].properties).toBe(properties);
+            expect(properties.items[1]).toBe(`asset://${idOf(0)}.png`);
+        });
+
+        it('collects the ids that the icon, the HTML and the properties use', async () => {
+            assets.addAsset('Unit 1/a.png', 'a.png', 'image/png', Buffer.from('a'), 'Unit 1');
+            const page = pageWithComponent({
+                content: `<img src="asset://${idOf(1)}.png"><img src="asset://${idOf(98)}.png">`,
+                properties: {
+                    questions: [{ text: `<img src='asset://${idOf(2)}/Live%20Well.png'>` }, 'asset://Unit 1/a.png'],
+                },
+            });
+            page.blocks[0].iconName = `asset://${idOf(0)}.png`;
+
+            expect(await exporter.testGetReferencedAssetIds([page])).toEqual(
+                new Set([idOf(0), idOf(1), idOf(98), idOf(2), 'Unit 1/a.png']),
+            );
+            expect(await exporter.testGetReferencedAssetIds([pageWithComponent({})])).toEqual(new Set());
+        });
+
+        it('reports a missing asset once, though the pages and content.xml resolve the same references', async () => {
+            const warn = silenceConsole('warn');
+            const page = pageWithComponent({ content: `<img src="asset://${idOf(98)}.png">` });
+
+            const [inPage] = await exporter.preprocessPagesForExport([page]);
+            const [inXml] = await exporter.testPreprocessPagesForContentXml([page]);
+
+            const expected = `<img src="${inResources(`${idOf(98)}.png`)}">`;
+            expect(inPage.blocks[0].components[0].content).toBe(expected);
+            expect(inXml.blocks[0].components[0].content).toBe(expected);
+            expect(exporter.getUnresolvedAssetRefs()).toEqual([idOf(98)]);
+            expect(warn).toHaveBeenCalledTimes(1);
         });
     });
 });
