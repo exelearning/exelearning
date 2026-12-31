@@ -90,12 +90,29 @@ export class AssetPathReader<T> {
 
     /** The same in a page, where the path is part of a URL: `#` ends it and `%20` is a space. */
     readUrl(text: string): AssetPathMatch<T> | null {
-        return this.readEncoded(text, 0) ?? this.read(text);
+        return this.readEncoded(text, 0, true) ?? this.read(text);
+    }
+
+    /** A viewer parameter can hold either a filename or a URL that has its own escapes and fragment. */
+    readParameter(text: string): (AssetPathMatch<T> & { nestedUrl?: boolean }) | null {
+        const direct = this.readUrl(text);
+        // Keep the PDF query or fragment in the caller's text, exactly as written.
+        const [path] = text.slice(0, this.reach * 2).split(/%23|%3f|[\s"'<>\\?#&]/i, 1);
+        const nestedUrl = /^%(?:23|3f)/i.test(text.slice(path.length)) || /%25[\da-f]{2}/i.test(path);
+        if (direct && (!nestedUrl || direct.length > path.length)) return direct;
+
+        // A space can also be "+" in a parameter
+        const url = decodeUrlPath(path.replaceAll('+', ' '));
+        const match = this.match(decodeUrlPath(url), path.length);
+        return match ? { ...match, nestedUrl } : direct;
     }
 
     /** The longest path that starts `text` as part of a URL, if it takes more than `shortest`. */
-    private readEncoded(text: string, shortest: number): AssetPathMatch<T> | null {
-        const [encoded] = /^[^\s"<>\\?#]*/.exec(text.slice(0, this.reach))!;
+    private readEncoded(text: string, shortest: number, inUrl = false): AssetPathMatch<T> | null {
+        // Old HTML can contain literal spaces, even when a shorter attachment ends at the first one.
+        // Query and fragment delimiters still end the URL path.
+        const token = inUrl ? /^[^"<>\\?#\r\n\t]*/ : /^[^\s"<>\\?#]*/;
+        const [encoded] = token.exec(text.slice(0, this.reach))!;
         for (let end = encoded.length; end > shortest; end--) {
             if (!endsPath(text, end)) continue;
             // Only remove the disambiguating segment on the encoded lookup. The literal
@@ -140,42 +157,164 @@ const SINGLE_QUOTE = `(?:'|&(?:amp;)*(?:apos|#0*39|#x0*27);)`;
 const DOUBLE_QUOTE = `(?:"|&(?:amp;)*(?:quot|#0*34|#x0*22);)`;
 const QUOTE = `(?:${SINGLE_QUOTE}|${DOUBLE_QUOTE})`;
 
-const REMOTE_START = String.raw`(?!asset:)(?:(?:[a-z][\w+.-]*:)?//|mailto:)`;
-
-/** What ends a URL besides its quote: markup, a line break, an escape of JSON or a reference to a file of the project. */
-const URL_END = String.raw`[<>\\\r\n]|&(?:amp;)*[lg]t;|asset://|\{\{context_path\}\}`;
-
-/** The rest of a URL after a quote that is part of it: "?q='a'&b=1". */
-const URL_REST = String.raw`(?:[\w.%/]|&(?:amp;)*[\w.-]+=)`;
-const BARE_URL_END = String.raw`["\s]|${QUOTE}(?!${URL_REST})|${URL_END}`;
+const SLASH = `(?:/|&(?:amp;)*(?:sol|#0*47|#x0*2f);)`;
+const COLON = `(?::|&(?:amp;)*(?:colon|#0*58|#x0*3a);)`;
+/** An e-mail, a message or a call. In "{tel:'...'}" it is only the name of a property. */
+const CONTACT = String.raw`(?:mailto|sms|tel)${COLON}(?!\s|${QUOTE})`;
+const REMOTE_START = String.raw`(?!asset:)(?:(?:[a-z][\w+.-]*${COLON})?${SLASH}${SLASH}|${CONTACT})`;
 
 /**
- * The longest URL to expect. The data of an audio can look like one ("base64,//uQx..."), and the engine of Safari and
- * Bun finds nothing else in a text when a match goes on for that long.
- */
-const URL_LENGTH = '{0,5000}';
-
-/**
- * The whole URL of another website, or of an e-mail. A path inside it is not a file of the project, although there can
- * be one with the same path: "https://example.com/viewer.html?file=content/resources/guide.pdf". As the first option of
- * a marker, `replaceReferences` leaves these URLs alone. A lookbehind in the marker would do the same, but Safari 16.3
- * and earlier could not load any exporter then.
+ * The start of the URL of another website, or of a message. A path inside that URL is not a file of the project,
+ * although there can be one with the same path: "https://example.com/viewer.html?file=content/resources/guide.pdf".
+ * It has to be the first option of a marker, and `referenceMatches` skips the rest of the URL. A lookbehind in the
+ * marker would do the same, but Safari 16.3 and earlier could not load any exporter then.
  */
 export const REMOTE_URL = `(?<remote>${[
-    // In double quotes it goes on to the same quote, with spaces and all. A quote with more backslashes before it is
-    // part of the URL: the text is JSON.
-    String.raw`(?<escape>\\{0,15})(?<quote>${DOUBLE_QUOTE})${REMOTE_START}` +
-        String.raw`(?:\k<escape>\\+${QUOTE}|(?!\k<quote>|"|${URL_END})[\s\S])${URL_LENGTH}`,
-    // The same in single quotes. But it can be an apostrophe that nothing closes ("l'https://example.com"), so a double
-    // quote also ends the URL, unless the rest of a URL follows it.
-    String.raw`\\{0,15}(?<apostrophe>${SINGLE_QUOTE})${REMOTE_START}` +
-        String.raw`(?:(?:\\+${QUOTE}|${DOUBLE_QUOTE})(?=,?${URL_REST})|(?!\k<apostrophe>|'|${DOUBLE_QUOTE}|${URL_END})[\s\S])${URL_LENGTH}`,
-    // As a parameter of a URL of the project it goes on to the next parameter
-    String.raw`[?&;#"'][\w.-]+=${REMOTE_START}(?:(?!${BARE_URL_END})[^&])${URL_LENGTH}`,
-    // Anywhere else, such as the list of a srcset, it goes on to a space or to the parenthesis that closes url()
-    String.raw`(?:(?:\w:|^|[\s=,(>;]|\\[nrt])//|mailto:|srcset(?:\\{0,15}${QUOTE})?\s*[=:]\s*\\{0,15}${QUOTE}${REMOTE_START})` +
-        String.raw`(?:\((?:(?!${BARE_URL_END})[^()]){0,200}\)|(?!${BARE_URL_END})[^)])${URL_LENGTH}`,
+    // In the list of a srcset a space ends each URL, although the whole list is in quotes
+    String.raw`srcset(?:\\{0,15}${QUOTE})?\s*[=:]\s*\\{0,15}${QUOTE}\s*${REMOTE_START}`,
+    // After a letter it is an apostrophe: "l'https://example.com"
+    String.raw`\w${SINGLE_QUOTE}${REMOTE_START}`,
+    // What comes before a quote tells whether it opens a value: href="https://...", {"url": "https://..."}
+    String.raw`(?:(?<before>[=:,([]\s*)|\\[nrt])?(?<backslashes>\\{0,15})(?<quote>${QUOTE})(?<space>\s*)${REMOTE_START}`,
+    String.raw`(?<parenthesis>\(\s*)${REMOTE_START}`,
+    String.raw`(?<parameter>[?&;#"'][\w.%+\[\]-]+=)${REMOTE_START}`,
+    String.raw`(?:\w${COLON}|^|[\s=,>;]|\\[nrt])${SLASH}${SLASH}|(?:\b|\\[nrt])${CONTACT}`,
 ].join('|')})`;
+
+const LESS_THAN = String.raw`(?:<|&(?:amp;)*(?:lt|#0*60|#x0*3c);|\\+u003c)`;
+const GREATER_THAN = String.raw`(?:>|&(?:amp;)*gt;|\\+u003e)`;
+
+/** The last tag of a text and what follows it, unless the tag opens a script or a style sheet: that is code. */
+const LAST_TAG = new RegExp(
+    // The values of its attributes can hold any character, even other tags
+    String.raw`${LESS_THAN}(?!script|style)/?[a-z](?:(\\{0,15}${QUOTE})(?:(?!\1)[\s\S])*\1|` +
+        String.raw`(?!\\{0,15}${QUOTE}|${GREATER_THAN})[\s\S])*${GREATER_THAN}` +
+        String.raw`(?<words>(?:(?!${LESS_THAN}[a-z/])[\s\S])*)$`,
+    'i',
+);
+
+/**
+ * What follows a tag and is not words: the rest of a URL that has the tag inside, "?title=<b>x</b>&file=", or a quote
+ * that opens a value and that nothing closes, {"url": "viewer.html?file=
+ */
+const NOT_WORDS = new RegExp(
+    String.raw`^&(?:amp;)*[\w-]+=|[\s=(,:[{+](\\{0,15}(?:${QUOTE}|\x60))(?:(?!\1)(?:\\+[^\\]|[^\\]))*$`,
+    'i',
+);
+
+/**
+ * Whether a text ends among the words that a page shows: after a complete tag and out of any quotes. The data of an
+ * activity can also be the content of an element, but its values are in quotes. Give it a few thousand characters at
+ * most: Safari stops matching a group that is repeated more than that, without an error.
+ */
+export function endsInWords(text: string): boolean {
+    const words = LAST_TAG.exec(text)?.groups?.words;
+    return words !== undefined && !NOT_WORDS.test(words);
+}
+
+/**
+ * What can end a URL in quotes: a quote, with the backslashes before it. And if nothing closes the URL, the next tag
+ * with attributes, the next line or the end of a comment. A URL can hold a "<" that starts no tag ("?filter=score<3").
+ * The other backslashes are here to go over a long series of them only once.
+ */
+const QUOTED_END = new RegExp(
+    String.raw`(\\*)(${QUOTE})|(${LESS_THAN}[a-z][\w:-]*(?:\s|\\+[nrt])[^<>=&]*=)|([\r\n]|\*/)|\\+`,
+    'gi',
+);
+
+/** What can end a URL without quotes. As the parameter of another URL, it also ends where the next one starts. */
+const BARE_END = new RegExp(String.raw`[\s"\\()]|${LESS_THAN}(?=[a-z/!])|(${QUOTE}|\x60)`, 'gi');
+const PARAMETER_END = new RegExp(`&|${BARE_END.source}`, 'gi');
+
+const IS_SINGLE = new RegExp(SINGLE_QUOTE, 'i');
+/** The rest of a URL after a quote that is part of it: "?q='a'&b=1". */
+const URL_REST = /[\w.%]|&(?:amp;)*[\w.-]+=/iy;
+/** What follows the quote that ends a value: the rest of a tag, of a script or of JSON, or the quote around it. */
+const afterValue = (outer: string) =>
+    new RegExp(
+        String.raw`\s*(?:$|[,;:?+|)\]}<>]|/>|&(?:amp;)*[lg]t;|\\+u003[ce])|(?:\s+[\w:-]+){1,9}\s*(?:=|/?>)|\\*${outer}`,
+        'iy',
+    );
+const AFTER_SINGLE = afterValue(DOUBLE_QUOTE);
+const AFTER_DOUBLE = afterValue(SINGLE_QUOTE);
+
+function continuesWith(pattern: RegExp, text: string, index: number): boolean {
+    pattern.lastIndex = index;
+    return pattern.test(text);
+}
+
+/** How many times a quote is escaped as an entity: 0 for ", 1 for &quot; and 2 for &amp;quot;. */
+function countEscapes(quote: string): number {
+    return quote.startsWith('&') ? quote.split('amp;').length : 0;
+}
+
+/** The length of the rest of a URL in quotes. `before` is what tells that they hold a value, unlike those of a text. */
+function quotedLength(text: string, quote: string, backslashes: string, before?: string): number {
+    const isSingle = IS_SINGLE.test(quote);
+    // In a text it can be an apostrophe, which nothing closes: "<p>'https://example.com</p>"
+    const isApostrophe = isSingle && !before;
+    // What looks like the end, unless the quote that closes the URL comes later
+    let end: number | undefined;
+    for (const { 0: token, 1: slashes, 2: mark, 3: tag, 4: limit, index } of text.matchAll(QUOTED_END)) {
+        if (tag || (limit && isApostrophe)) return end ?? index;
+        if (limit) end ??= index;
+        if (!mark) continue;
+
+        const next = index + token.length;
+        const isMarkSingle = IS_SINGLE.test(mark);
+        const endsValue = continuesWith(isMarkSingle ? AFTER_SINGLE : AFTER_DOUBLE, text, next);
+        if (isMarkSingle === isSingle) {
+            const escapes = countEscapes(mark) - countEscapes(quote) || slashes.length - backslashes.length;
+            // A quote that is escaped more times is part of the URL
+            if (escapes > 0) continue;
+            // It can also open the next value: title='a="https://example.com' alt="..."
+            return end === undefined || (escapes === 0 && endsValue) ? index : end;
+        }
+        if (isApostrophe && !continuesWith(URL_REST, text, next)) return index;
+        if (endsValue) end ??= index;
+    }
+    return end ?? text.length;
+}
+
+/** The length of the rest of a URL without quotes around it. */
+function bareLength(text: string, isInParentheses: boolean, isParameter: boolean): number {
+    let depth = 0;
+    // The first quote of a text in the URL: "?list='a','b'"
+    let opened = '';
+    for (const { 0: token, 1: mark, index } of text.matchAll(isParameter ? PARAMETER_END : BARE_END)) {
+        if (token === '(') depth++;
+        else if (token === ')' && (depth || !isInParentheses)) depth--;
+        else if (mark && mark === opened) opened = '';
+        else if (!mark || !continuesWith(URL_REST, text, index + token.length)) return index;
+        else opened = mark;
+    }
+    return text.length;
+}
+
+/** The matches of a marker, without those in the URL of another website. */
+export function* referenceMatches(text: string, marker: RegExp): Generator<RegExpExecArray> {
+    const context = '{{context_path}}/';
+    let end = 0;
+    for (const match of text.matchAll(marker)) {
+        const { 0: found, index, groups } = match;
+        const start = index + found.length;
+        if (index < end && start <= end) {
+            // A viewer of another website can show a file of the project, when the text says that it is one
+            if (groups?.scheme || found.startsWith(context) || text.endsWith(context, index)) yield match;
+        } else if (groups?.remote) {
+            const { before, backslashes = '', quote, space, parenthesis, parameter } = groups;
+            const following = text.slice(start);
+            // In running text, a quote with a space after it closes something else: "5' https://example.com"
+            const length =
+                quote && (before || !space)
+                    ? quotedLength(following, quote, backslashes, before)
+                    : bareLength(following, !!parenthesis, !!parameter);
+            end = start + length;
+        } else {
+            yield match;
+        }
+    }
+}
 
 /**
  * Replace every reference that starts with `marker`, except in a `REMOTE_URL`. `resolve` gets the text after the
@@ -188,10 +327,10 @@ export function replaceReferences(
 ): string {
     let result = '';
     let position = 0;
-    for (const match of text.matchAll(marker)) {
+    for (const match of referenceMatches(text, marker)) {
+        if (match.index < position) continue;
         const start = match.index + match[0].length;
-        const isOurs = match.index >= position && !match.groups?.remote;
-        const found = isOurs ? resolve(text.slice(start), match) : null;
+        const found = resolve(text.slice(start), match);
         if (!found) continue;
         result += text.slice(position, match.index) + found.value;
         position = start + found.length;

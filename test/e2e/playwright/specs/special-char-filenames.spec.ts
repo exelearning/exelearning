@@ -145,7 +145,7 @@ test('shows them in the preview without Service Worker', async ({ authenticatedP
     await expectEveryDocument(page, getPreviewFrame(page));
 });
 
-test('print preview keeps links to other courses with matching filenames', async ({
+test('print preview keeps the texts and the links to other courses that name a file', async ({
     authenticatedPage: page,
     createProject,
 }) => {
@@ -154,25 +154,43 @@ test('print preview keeps links to other courses with matching filenames', async
         'https://other.example/course/content/resources/photo%231.png',
         'https://other.example/content/resources/guide%231.pdf#page=2',
         'https://other.example/files?list=intro.pdf,content/resources/guide%231.pdf#page=2',
+        'https://other.example/viewer?filter=score&lt;3&amp;file=content/resources/guide%231.pdf#page=2',
+        'https:&#47;&#47;other.example/viewer?file=content/resources/guide%231.pdf',
+        'sms:+1234?body=content/resources/guide%231.pdf',
+        `https://other.example/viewer?text=${'a'.repeat(5100)}&amp;file=content/resources/guide%231.pdf`,
     ];
-    await page.evaluate(links => {
+    const paths = ['guide#1.pdf', 'Unit 1/cover.png', 'photo%231.png'].map(name => `content/resources/${name}`);
+    const text = `See ${paths[0]}. The cover (${paths[1]}), viewer.html?file=${paths[2]} and more: ${paths[0]}`;
+    const contents = [text, ...links];
+    await page.evaluate(([text, ...links]) => {
         const app = (window as any).eXeLearning.app;
         const bridge = app.project._yjsBridge;
         const pageId = bridge.documentManager.getNavigation().get(0).get('id');
         const blockId = bridge.structureBinding.createBlock(pageId, 'Other courses');
-        const html = links.map((url, i) => `<a href="${url}">Other course ${i}</a>`).join(' ');
+        const pdf = 'content/resources/guide%231.pdf#page=2';
+        const html = [
+            ...links.map((url, i) => `<a href="${url}">Other course ${i}</a>`),
+            `<a href="viewer.html?base%5B0%5D=https://other.example/&amp;file=${pdf}">Local viewer</a>`,
+            `<a href="viewer.html?file=${encodeURIComponent(pdf)}">Encoded PDF</a>`,
+            `<p id="paths">${text}</p>`,
+        ].join(' ');
         bridge.structureBinding.createComponent(pageId, blockId, 'text', {
             htmlContent: html,
             jsonProperties: { textTextarea: html },
         });
         return app.modals.printpreview.show();
-    }, links);
+    }, contents);
     await expect(page.locator('#printPreviewOverlay')).toHaveAttribute('data-busy', 'false', { timeout: 30000 });
     const preview = page.frameLocator('.print-preview-iframe');
     await expectEveryImage(preview);
+    await expect(preview.locator('#paths')).toHaveText(text);
     for (const [i, url] of links.entries()) {
-        await expect(preview.getByRole('link', { name: `Other course ${i}` })).toHaveAttribute('href', url);
+        const href = url.replaceAll('&lt;', '<').replaceAll('&amp;', '&').replaceAll('&#47;', '/');
+        await expect(preview.getByRole('link', { name: `Other course ${i}` })).toHaveAttribute('href', href);
     }
+    await expect(preview.getByRole('link', { name: 'Local viewer' })).toHaveAttribute('href', /file=blob:.*#page=2$/);
+    const encoded = await preview.getByRole('link', { name: 'Encoded PDF' }).getAttribute('href');
+    expect(new URL(encoded!, 'https://course.example/').searchParams.get('file')).toMatch(/^blob:.*#page=2$/);
 });
 
 test('keeps them when the project is exported and opened again', async ({ authenticatedPage: page, createProject }) => {

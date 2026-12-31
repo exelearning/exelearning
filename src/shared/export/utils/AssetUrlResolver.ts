@@ -11,25 +11,28 @@
 import { blobFromBytes } from '../../utils/blob';
 import type { AssetProvider, ExportAsset } from '../interfaces';
 import { AssetReferenceReader } from './AssetReferenceReader';
-import { AssetPathReader, REMOTE_URL, replaceReferences } from './urlPath';
+import { AssetPathReader, endsInWords, REMOTE_URL, referenceMatches, replaceReferences } from './urlPath';
 
 /**
  * The start of both reference styles: the scheme, or the folder with the relative prefix it can have.
  * Other sites can also have a content/resources/ directory: never replace part of a remote URL with a blob.
  */
 const ASSET_REFERENCE = new RegExp(
-    `${REMOTE_URL}|(?<scheme>asset://)|` + String.raw`(?:(?:\.\.?/){1,20}|/|\{\{context_path\}\}/)?content/resources/`,
+    `${REMOTE_URL}|(?<scheme>asset://)|` +
+        String.raw`(?<encodedPath>(?:(?:\.\.?%2F){1,20}|%2F)?content%2Fresources%2F)|` +
+        String.raw`(?:(?:\.\.?/){1,20}|/|\{\{context_path\}\}/)?content/resources/`,
     'gi',
 );
 
 /**
- * What can come before a path of the project: the start of a value, the separator of a list or the name of a
- * parameter, as in "viewer.html?file=". After anything else it is part of a longer path: "other/content/resources/".
+ * What can come before a path of the project: the start of a value, "url(", the name of a parameter, as in
+ * "viewer.html?file=", the separator of a list, or another file, as in "a.png content/resources/b.png". After anything
+ * else it is part of a longer path, "other/content/resources/", or of a sentence, "see content/resources/guide.pdf".
  */
-const BEFORE_PATH = /(?:^|[\s"'`(,=:|[{]|\\[nrt]|&(?:amp;)*(?:quot|apos|#\w+);)$/i;
+const BEFORE_PATH = /(?:^|["'`,=|]|url\(|\\[nrt]|&(?:amp;)*(?:quot|apos|#\w+);|[/.]\w+\s)\s*$/i;
 
-/** The most characters before a path to look at: a quote inside data that is inside other data several times. */
-const BEFORE_LENGTH = 40;
+/** The most characters before a path to look at. */
+const BEFORE_LENGTH = 2000;
 
 /** Everything needed to find the asset a reference names. */
 interface AssetIndex {
@@ -67,7 +70,7 @@ export class AssetUrlResolver {
         if (this.complete || !this.assets) return;
 
         const blobUrls = (this.blobUrls ??= new Map<string, string>());
-        if (content !== undefined && !/asset:\/\/|content\/resources\//i.test(content)) return;
+        if (content !== undefined && !/asset:\/\/|content(?:\/resources\/|%2Fresources%2F)/i.test(content)) return;
 
         try {
             this.index ??= await this.indexAssets(this.assets);
@@ -117,7 +120,10 @@ export class AssetUrlResolver {
         return replaceReferences(content, ASSET_REFERENCE, (text, match) => {
             const asset = this.index && this.readReference(match, text, this.index);
             const blobUrl = asset && this.blobUrls?.get(asset.id);
-            if (blobUrl) return { value: blobUrl, length: asset.length };
+            if (blobUrl) {
+                const value = match.groups?.encodedPath ? encodeURIComponent(blobUrl) : blobUrl;
+                return { value, length: asset.length };
+            }
             if (!match.groups?.scheme) return null;
 
             const [reference] = /^[^"'\s\\]*/.exec(text)!;
@@ -128,7 +134,7 @@ export class AssetUrlResolver {
     /** The assets that some content references and that are not mapped yet. */
     private referencedIds(content: string, index: AssetIndex): Set<string> {
         const ids = new Set<string>();
-        for (const match of content.matchAll(ASSET_REFERENCE)) {
+        for (const match of referenceMatches(content, ASSET_REFERENCE)) {
             const id = this.readReference(match, content.slice(match.index + match[0].length), index)?.id;
             if (id !== undefined && !this.blobUrls?.has(id)) ids.add(id);
         }
@@ -141,9 +147,13 @@ export class AssetUrlResolver {
         text: string,
         index: AssetIndex,
     ): { id: string; length: number } | null {
-        const { remote, scheme } = groups!;
+        const { scheme, encodedPath } = groups!;
         const before = input.slice(Math.max(0, position - BEFORE_LENGTH), position);
-        if (remote || (!scheme && !BEFORE_PATH.test(before))) return null;
+        if (!scheme && (!(encodedPath ? /=$/ : BEFORE_PATH).test(before) || endsInWords(before))) return null;
+        if (encodedPath) {
+            const asset = index.paths.readParameter(text);
+            return asset && { id: asset.value, length: asset.length };
+        }
         const byId = () => index.references.read(text);
         const byPath = () => {
             const asset = index.paths.readUrl(text);

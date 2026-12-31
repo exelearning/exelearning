@@ -4,6 +4,7 @@ import {
     decodeUrlPath,
     encodeEveryByte,
     encodeUrlPath,
+    endsInWords,
     endsPath,
     REMOTE_URL,
     replaceReferences,
@@ -171,6 +172,34 @@ describe('AssetPathReader', () => {
         expect(reader.readUrl('unknown.png"')).toBeNull();
     });
 
+    it('allows legacy spaces in a URL without consuming a query or a PDF fragment', () => {
+        const reader = readerOf(['Tom', 'Tom & Jerry.png', 'Tom & Jerry.png#part', 'Tom & Jerry.png?v=2']);
+        for (const suffix of ['#part', '?v=2', '"', ' 2x']) {
+            expect(reader.readUrl('Tom & Jerry.png' + suffix)?.path).toBe('Tom & Jerry.png');
+            expect(reader.readUrl('Tom %26 Jerry.png' + suffix)?.path).toBe('Tom & Jerry.png');
+        }
+        expect(reader.readUrl('Tom 1x,other.png 2x')?.path).toBe('Tom');
+    });
+
+    it('reads a viewer parameter that holds a name, or a URL with its own escapes and fragment', () => {
+        const reader = readerOf(['Unit 1.pdf', 'guide#1.pdf', 'C++.pdf', '50 a', '50%20a b.pdf']);
+        for (const [text, path, length, nestedUrl] of [
+            ['Unit%201.pdf&amp;page=2', 'Unit 1.pdf', 12, undefined],
+            ['Unit%25201.pdf%23page%3D2', 'Unit 1.pdf', 14, true],
+            ['guide%25231.pdf%3Fv%3D1"', 'guide#1.pdf', 15, true],
+            // A space can also be "+", unless there is a file with that name
+            ['Unit+1.pdf"', 'Unit 1.pdf', 10, false],
+            ['Unit+1.pdf%23page%3D2', 'Unit 1.pdf', 10, true],
+            ['C++.pdf"', 'C++.pdf', 7, undefined],
+            // The longest name wins here too
+            ['50%2520a b.pdf"', '50%20a b.pdf', 14, undefined],
+        ] as const) {
+            const { nestedUrl: isNested, ...found } = reader.readParameter(text)!;
+            expect({ ...found, isNested }).toEqual({ path, value: path, length, isNested: nestedUrl });
+        }
+        expect(reader.readParameter('Unit+2.pdf%23page%3D2')).toBeNull();
+    });
+
     it('prefers a percent-encoded path when it takes more of the text', () => {
         expect(readerOf(['Unit', 'Unit 2/a.png']).read('Unit%202/a.png')?.path).toBe('Unit 2/a.png');
         expect(readerOf(['photo.png']).read('%70hoto.png')?.path).toBe('photo.png');
@@ -279,6 +308,57 @@ describe('replaceReferences', () => {
     });
 });
 
+describe('endsInWords', () => {
+    const PATH = 'content/resources/guide.pdf';
+    const inAttribute = (data: object) => {
+        const value = JSON.stringify(data).replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+        return `<div data-json="${value.replaceAll('<', '&lt;').replaceAll('>', '&gt;')}">`;
+    };
+    /** What comes before the path in a page, and in the data of an activity that holds that page in several ways. */
+    const beforePath = (html: string) =>
+        [
+            html,
+            JSON.stringify({ html }),
+            JSON.stringify({ html }).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e'),
+            inAttribute({ html }),
+            inAttribute({ html: inAttribute({ html }) }),
+        ].map(text => text.slice(0, text.indexOf(PATH)));
+
+    it.each([
+        `<p>See ${PATH}.</p>`,
+        `<p>See</p>\n(${PATH})`,
+        `<p class="a" title='b "c" > d'>Open viewer.html?file=${PATH}</p>`,
+        `<p><b>File</b> &gt; Open, if 2 < 3<!-- or not -->: ${PATH}</p>`,
+        `<p>"Unit 1", 'Unit 2', l'ete, 5" and the parents' folder: ${PATH}</p>`,
+        `<style>p{color:red}</style>Path: ${PATH}`,
+        `<p title="${'x'.repeat(200)}">${'word '.repeat(300)}: ${PATH}</p>`,
+    ])('takes what follows a tag for words: %s', html => {
+        for (const text of beforePath(html)) expect([text, endsInWords(text)]).toEqual([text, true]);
+    });
+
+    it.each([' ', '=', '(', ',', ':', '[', '{', '+'])('knows a quote that opens a value after "%s"', opening => {
+        for (const text of beforePath(`<b>Unit</b>${opening}"viewer.html?file=${PATH}`)) {
+            expect([text, endsInWords(text)]).toEqual([text, false]);
+        }
+    });
+
+    it.each([
+        `Path: ${PATH}`,
+        `<p>Text</p><img src="${PATH}">`,
+        `<img alt="a > b" srcset="a.png 1x, ${PATH} 2x">`,
+        `<img srcset="viewer.html?filter=score>3 1x, ${PATH} 2x">`,
+        `<iframe src="viewer.html?title=<b>Unit</b>&file=${PATH}">`,
+        `<div>{"text":"a > b","url":"viewer.html?file=${PATH}"}</div>`,
+        `<div>{"html":"<p>Text</p>","css":"font:\\"Arial\\";background:url(${PATH})"}</div>`,
+        `<div>{"text":"${'\\n'.repeat(700)}${PATH}"}</div>`,
+        `<p>Text</p><style>ul > li{background:url(${PATH})}</style>`,
+        `<script>a = "<b>Unit</b>"; b = \`viewer.html?file=${PATH}\`</script>`,
+        `<script>if (a > b) load(${PATH})</script>`,
+    ])('does not take a value for words: %s', html => {
+        for (const text of beforePath(html)) expect([text, endsInWords(text)]).toEqual([text, false]);
+    });
+});
+
 describe('REMOTE_URL', () => {
     const PATH = 'content/resources/guide.pdf';
     const marker = new RegExp(`${REMOTE_URL}|content/resources/`, 'gi');
@@ -294,11 +374,19 @@ describe('REMOTE_URL', () => {
         `//other.example/files?list=intro.pdf,${PATH},${PATH}`,
         `https://other.example/files?list='intro.pdf','${PATH}'`,
         `https://other.example/photo 2x, ${PATH}, ${PATH}`,
+        `https://other.example/files?list=first.pdf,\n${PATH}`,
         `https://other.example/search?q="unit 1",${PATH}`,
         `https://other.example/viewer.html?title="Unit"&file=${PATH}`,
         `https://other.example/unit(1)/files(${PATH})`,
         `https://other.example/my files/viewer.html?file=${PATH}`,
         `https://other.example/files;list=a|${PATH};v=2`,
+        `https://other.example/search?q=<b>unit</b>&score=>3&file=${PATH}`,
+        `https://other.example/search?q="unit 1" 'b', ${PATH}`,
+        // What follows these quotes looks like the rest of a tag
+        `https://other.example/search?q='a' b='c'&file=${PATH}`,
+        `https://other.example/search?q="a" b="c"&file=${PATH}`,
+        `https://other.example/search?q='a'>3&file=${PATH}`,
+        `https://web.archive.example/web/*/other.example/${PATH}`,
         `mailto:someone@other.example?subject=Guide&body=Look at ${PATH}`,
     ])('holds the paths of another website: %s', url => {
         const attributes = `${inAttribute(url)}<a href='${url.replaceAll('&', '&amp;').replaceAll("'", '&#39;')}'>`;
@@ -316,24 +404,137 @@ describe('REMOTE_URL', () => {
         "<a href=https://other.example/><img src='PATH'>",
         '<img srcset="https://other.example/a.png 1x, PATH 2x">',
         '<img srcset="https://other.example/a.png, PATH 2x">',
+        '<p style="background:url(https://other.example/a(b(c)).png),url(PATH)">',
         '<p style="background:url(//other.example/a(1).png),url(PATH)">',
         '&quot;https://other.example/a.png&quot;,&quot;PATH&quot;',
         '&lt;b&gt;https://other.example/&lt;/b&gt;PATH',
         '<a href="viewer.html?from=https://other.example/&amp;file=PATH">',
         "open('https://other.example/','PATH')",
+        '[a](https://other.example/)![b](PATH)',
+        '<div data-html="https://other.example/ &lt;img src=&quot;PATH&quot;&gt;">',
         '{"srcset":"https://other.example/a.png 1x, PATH 2x"}',
         // An apostrophe, or a quote that nobody closes, is not the start of a URL that goes on to the next one
         '<img title="Visita l\'https://other.example/ ara" src="PATH">',
         '<img title="Visita l&#39;https://other.example/" src="PATH">',
+        '<p>Visita l\'https://other.example/</p><img src="PATH">',
+        '&lt;p&gt;Visita l&#39;https://other.example/&lt;/p&gt;&lt;img src=&quot;PATH&quot;&gt;',
         '{"text":"Visita l\'https://other.example/","file":"PATH"}',
         '{"text":"See \\"https://other.example/","file":"PATH"}',
         "&quot;l'https://other.example/&quot;,&quot;file&quot;:&quot;PATH&quot;",
         "/* l'https://other.example/ */\nurl(PATH)",
+        '/* "https://other.example/ */ url(PATH)',
+        '<p>\'https://other.example/</p><img src="PATH">',
+        "<p>'https://other.example/\nThe next line, url(PATH)</p>",
+        "<img title='See \"https://other.example/' src='PATH'>",
+        '{"html":"<img alt=\\"\'https://other.example/\\" src=\\"PATH\\">"}',
+        '{"html":"<img alt=\\"&quot;https://other.example/\\" src=\\"PATH\\">"}',
+        '{"text":"\'https://other.example/a.png\\n\'https://other.example/b","file":"PATH"}',
+        '{"html":"<p>\'https://other.example/</p><img\\n src=\\"PATH\\">"}',
+        '{"html":"\\u003cp\\u003eSee \'https://other.example/\\u003c/p\\u003e\\u003cimg src=\\"PATH\\"\\u003e"}',
+        '{title:"See \'https://other.example/",width:100,src:"PATH"}',
+        "{title:'See \"https://other.example/',width:100,src:'PATH'}",
+        "Visita l'https://other.example/ ![b](PATH)",
+        '<img title="\'https://other.example/" src="PATH" alt="the parents\'">',
+        "&quot;See https://other.example/l'ete&quot;,&quot;file&quot;:&quot;PATH&quot;",
+        // The next quote of the same kind opens another value
+        "<img title='a=\"https://other.example/' src='PATH' alt=\"\">",
+        "<img title='a=\"https://other.example/' src='PATH'><p class=\"b\">",
+        '<img title="Link: \'https://other.example/" src="PATH" alt=\'b\'>',
+        '{"html":"<img title=\'a=\\"https://other.example/\' src=\'PATH\'>"}',
+        '// a="https://other.example/\nb = \'PATH\'; c = "d"',
+        '/* See: "https://other.example/ */ .a{content:"";background:url("PATH")}',
+        "/* 'https://other.example/ */ .a{background:url(PATH)} /* The parents', */",
+        // A quote with a space after it closes something else
+        "The parents' https://other.example/ ![b](PATH)",
+        'var a = "https://other.example/?q=" // https://other.example/\n, b = "PATH"',
+        '<p>The parents\' https://other.example/</p><img src="PATH">',
+        "<img title='5\" https://other.example/' src='PATH'>",
+        "<img title='&quot;a&quot; https://other.example/' src='PATH'>",
+        "var a = 'x' // comment\n, b = 'PATH'",
+        "a='See https://other.example/',b='PATH'",
+        '[`https://other.example/`,`PATH`]',
+        // The name of a property, or the end of another word
+        "{tel:'PATH'}",
+        "{hotel:'PATH'}",
+        'hotel:PATH',
         '"See https://other.example/\\nPATH"',
         '<iframe src="https://docs.example/viewer?url={{context_path}}/PATH">',
     ])('ends before a file of the project: %s', text => {
         expect(replace(text.replace('PATH', PATH))).toBe(text.replace('PATH', 'FOUND/guide.pdf'));
     });
+
+    it.each([
+        `https://other.example/viewer.html?title=&quot;x&quot;&amp;file=${PATH}`,
+        `https://other.example/viewer.html?filter=score&lt;3&amp;file=${PATH}`,
+        `https://other.example/files?list='a','${PATH}'`,
+        `https://other.example/a\`b/viewer.html?file=${PATH}`,
+        `sms:+1234?body=${PATH}`,
+    ])('separates the URLs of a srcset: %s', url => {
+        expect(replace(`<img srcset="${PATH} 1x, ${url} 2x,\n${PATH} 3x">`)).toBe(
+            `<img srcset="FOUND/guide.pdf 1x, ${url} 2x,\nFOUND/guide.pdf 3x">`,
+        );
+    });
+
+    it.each([
+        // The spaces before an address, a character escaped in JSON, and an e-mail after a tab
+        `{"url":"  https://other.example/files?list=a, ${PATH}"}`,
+        `{"url":"https://other.example/\\u00e1rea/viewer.html?file=${PATH}"}`,
+        `{"srcset":"a.png 1x,\\n\\tmailto:me@other.example?body=${PATH} 2x"}`,
+        // Quotes at the start of a line
+        `{"text":"See\\n'https://other.example/my files/?file=${PATH}'"}`,
+        `{"text":"'https://other.example/a\\n'mailto:me@other.example?body=${PATH}'"}`,
+        `{"text":"See 'https://other.example/?q=\\"a\\"&file=${PATH}' now"}`,
+    ])('leaves the URL of another website in JSON: %s', text => {
+        expect(replace(text)).toBe(text);
+    });
+
+    it.each([
+        ['a script', [',', ';', ' : ', ' ? ', ' + ', ' || ', ')', ']', '}', '']],
+        ['a tag', ['<', '>', ' />', '&gt;', '\\u003e', ' alt=', ' download>', ' controls loop/>']],
+    ])('finds the quote that closes a URL with other quotes in it, before the rest of %s', (_, following) => {
+        const link = `x="https://other.example/?q='a' b='c'&file=${PATH}"`;
+        for (const start of [link, link.replace(/['"]/g, quote => (quote === '"' ? "'" : '"'))]) {
+            for (const after of following) {
+                const end = after && `${after} url(${PATH})`;
+                expect(replace(start + end)).toBe(start + end.replace(PATH, 'FOUND/guide.pdf'));
+            }
+        }
+    });
+
+    it.each(['a = ', 'a: ', 'a(', '[', '1, '])('knows that a quote opens a value after %s', before => {
+        const link = `${before}'https://other.example/?q="a" b&file=${PATH}'`;
+        expect(replace(link)).toBe(link);
+    });
+
+    it('finds the quote that closes a URL inside another value', () => {
+        for (const link of [
+            `<a onclick="x='https://other.example/?q=&quot;a&quot;, ${PATH}'" href=`,
+            `<a onclick='x="https://other.example/?q=&#39;a&#39;, ${PATH}"' href=`,
+        ]) {
+            expect(replace(`${link}"${PATH}">`)).toBe(`${link}"FOUND/guide.pdf">`);
+        }
+    });
+
+    it.each([`l'ete?file=${PATH}`, `Foo_(bar)?file=${PATH}`])(
+        'keeps apostrophes and parentheses inside unquoted CSS URLs and recognizes the next URL: %s',
+        path => {
+            const remote = `url(https://other.example/${path})`;
+            expect(replace(remote + ',url(' + PATH + ')')).toBe(remote + ',url(FOUND/guide.pdf)');
+        },
+    );
+
+    it('skips an entire long link but reads the next local URL', () => {
+        const link = inAttribute(`https://other.example/?text=${'x'.repeat(25000)}&file=${PATH}`);
+        expect(replace(link + inAttribute(PATH))).toBe(link + inAttribute('FOUND/guide.pdf'));
+    });
+
+    it.each(['https:&#47;&#47;', 'https:&sol;&sol;', '&#x2f;&#x2f;', 'HTTPS&colon;//', 'mailto&#58;'])(
+        'recognizes an external address starting with %s',
+        start => {
+            const link = `<a href="${start}other.example/?file=${PATH}">`;
+            expect(replace(link + inAttribute(PATH))).toBe(link + inAttribute('FOUND/guide.pdf'));
+        },
+    );
 
     it('gets through a long text that looks like a URL', () => {
         const start = performance.now();

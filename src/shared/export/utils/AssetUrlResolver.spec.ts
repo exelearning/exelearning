@@ -245,8 +245,30 @@ describe('AssetUrlResolver', () => {
             ['<p style="background:url(&#39;URL&#39;)"></p>', true],
             ['&lt;p style=\\&quot;background:url(&amp;quot;URL&amp;quot;)\\&quot;&gt;', true],
             ['<iframe src="libs/viewer.html?from=https://other.example/&amp;file=URL"></iframe>', true],
-            ['{"files":"a.pdf|URL","html":"<ul>\\n\\tURL"}', true],
+            ['<iframe src="viewer.html?base%5B0%5D=https://other.example/&amp;file=URL"></iframe>', true],
+            ['<a href="viewer.html?base[0]=https://other.example/&file=URL">', true],
+            ['<a href="https://other.example/?filter=score&lt;3&amp;file=URL">', false],
+            ['<a href="https:&#47;&#47;other.example/?file=URL">', false],
+            ['<a href="sms:+1234?body=URL">', false],
+            ['<a href="  https://other.example/files?list=intro.pdf, URL">', false],
+            ['<a href="https://other.example/files?list=intro.pdf,\nURL">', false],
+            ['<img srcset="https://other.example/img)?file=URL 1x">', false],
+            ['<img srcset=" https://other.example/first.png 1x,URL 2x">', true],
+            ['{"files":"a.pdf|URL","html":"<img srcset=\\"URL 1x,\\n\\tURL 2x\\">"}', true],
+            [`<img srcset="a.png 1x,\n${' '.repeat(60)}URL 2x">`, true],
+            ['<img src=\'URL\' data-src=&apos;URL&apos; onclick="show(`URL`)">', true],
+            ['<p style="background: #fff url( URL )"></p>', true],
+            ['{"html":"<p>Text</p>","url":"URL","pdf":"viewer.html?file=URL"}', true],
+            ['<iframe src="viewer.html?title=&lt;b&gt;Unit&lt;/b&gt;&amp;file=URL"></iframe>', true],
+            ['<p>See URL.</p>', false],
+            [`<p>The photo (URL), viewer.html?file=URL ${'and more '.repeat(200)}, URL</p>`, false],
+            ['<p>https://other.example/?q="unit 1"&amp;file=URL</p>', false],
+            ['{"html":"<p class=\\"a\\">Path: URL</p>"}', false],
+            ['{"question":"See URL.","answers":["The photo (URL)","It is\\n(URL)","File: URL"]}', false],
             ['<img title="Visita l\'https://other.example/" src="URL">', true],
+            ['<p>The parents\' https://other.example/</p><img src="URL">', true],
+            ['<p>\'https://other.example/</p><img src="URL">', true],
+            ['<img srcset="https://other.example/?title=&quot;x&quot;&amp;file=URL 1x">', false],
             ['<iframe src="https://other.example/view?a=1&amp;file=URL"></iframe>', false],
             ['<iframe src=//other.example/view?file=URL></iframe>', false],
             ['<p style="background:url(&quot;//other.example/view?file=URL&quot;)"></p>', false],
@@ -290,7 +312,8 @@ describe('AssetUrlResolver', () => {
 
         it('finds a file of the project in the URL of another website that shows it', async () => {
             const resolver = new AssetUrlResolver(providerOf([assetOf({ id: 'asset-1', filename: 'a.pdf' })]));
-            const viewer = '<iframe src="https://docs.example/viewer?url=asset://asset-1&amp;embedded=true">';
+            const viewer =
+                '<iframe src="https://docs.example/viewer?url=asset://asset-1&amp;file=content/resources/a.pdf">';
             await resolver.build(viewer);
 
             expect(resolver.resolve(viewer)).toBe(viewer.replace('asset://asset-1', 'blob:http://localhost/1'));
@@ -309,6 +332,21 @@ describe('AssetUrlResolver', () => {
             await resolver.build(space);
             expect(resolver.resolve(percent)).toBe('blob:http://localhost/1');
             expect(resolver.resolve(space)).toBe('blob:http://localhost/2');
+        });
+
+        it('resolves an encoded PDF URL only inside a local viewer and keeps its page', async () => {
+            const resolver = new AssetUrlResolver(
+                providerOf([assetOf({ filename: 'guide#1.pdf', mime: 'application/pdf' })]),
+            );
+            const file = encodeURIComponent('../content/resources/guide%231.pdf#page=2');
+            const local = 'viewer.html?file=' + file;
+            const remote = 'https://other.example/' + local;
+            await resolver.build(remote);
+            expect(resolver.resolve(local)).toBe(local);
+            await resolver.build(local);
+            const blobUrl = 'blob:http://localhost/1';
+            expect(resolver.resolve(local)).toBe('viewer.html?file=' + encodeURIComponent(blobUrl + '#page=2'));
+            for (const other of [remote, file, `<p>Open ${local}</p>`]) expect(resolver.resolve(other)).toBe(other);
         });
 
         it('keeps the PDF page when converting UUID references to blob URLs for printing', async () => {

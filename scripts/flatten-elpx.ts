@@ -21,10 +21,12 @@
  * This script flattens **only** the legacy UUID subfolders. User folders
  * are preserved verbatim. It also merges each of those files with the
  * byte-identical ones that have the same name, resolves name conflicts
- * with `_2`, `_3` suffixes (for the folder instead of the file if
- * another file has the name of that folder), and rewrites every
+ * with `_2`, `_3` suffixes (on a folder when a file blocks that
+ * folder or embedded files need to stay together), and rewrites every
  * reference inside the textual files of the package (`content.xml`,
- * `index.html`, `html/*.html` and the download manifest).
+ * `index.html`, `html/*.html` and the download manifest). If the only
+ * directory keeping an embedded page and its dependencies together is
+ * the ODE folder itself, a conflicting name leaves that folder intact.
  *
  * Usage:
  *   bun run scripts/flatten-elpx.ts <input.elpx> [output.elpx]
@@ -60,6 +62,7 @@ interface Source {
     path: string;
     folder: string;
     target: string;
+    key: string;
     hash: string;
 }
 
@@ -175,8 +178,13 @@ function analyze(unzipped: Unzipped): {
     // exporter does for packages extracted on Windows.
     const files = new Map<string, { name: string; hash: string }[]>();
     const folders = new Set<string>();
+    const parents = (key: string) => {
+        const result: string[] = [];
+        for (let end = key.indexOf('/'); end >= 0; end = key.indexOf('/', end + 1)) result.push(key.slice(0, end));
+        return result;
+    };
     const addFolders = (key: string) => {
-        for (let end = key.indexOf('/'); end >= 0; end = key.indexOf('/', end + 1)) folders.add(key.slice(0, end));
+        for (const parent of parents(key)) folders.add(parent);
     };
     const addFile = (name: string, hash: string) => {
         const key = getKey(name);
@@ -195,9 +203,12 @@ function analyze(unzipped: Unzipped): {
         if (!p.startsWith(RESOURCES)) continue;
         const hash = sha256(data);
         const m = p.match(firstLevelSubfolder);
-        if (m && ODE_ID_FOLDER.test(m[1])) sources.push({ path: p, folder: m[1], target: m[2], hash });
-        // Root files and user folders keep their names regardless of ZIP order.
-        else addFile(p.slice(RESOURCES.length), hash);
+        if (m && ODE_ID_FOLDER.test(m[1])) {
+            sources.push({ path: p, folder: m[1], target: m[2], key: getKey(m[2]), hash });
+        } else {
+            // Root files and user folders keep their names regardless of ZIP order.
+            addFile(p.slice(RESOURCES.length), hash);
+        }
     }
 
     // The text of a reference does not always tell "a&b.png" from "a&amp;b.png": it depends on how many times
@@ -211,24 +222,101 @@ function analyze(unzipped: Unzipped): {
         groups.set(last, [...(groups.get(last) ?? []), source]);
     }
 
-    // A generated suffix must never take another group's original target, and a file never takes
-    // the name of a folder.
-    const targets = new Set(sources.map(source => getKey(source.target)));
-    for (const key of targets) addFolders(key);
-    /** Which folder of a path has the name of a file, or -1. */
-    const findFile = (key: string) => {
-        const parents = key.split('/').slice(0, -1);
-        return parents.findIndex((_, index) => files.has(parents.slice(0, index + 1).join('/')));
+    // Do not change HTML, CSS or other embedded files to patch their relative links. When a
+    // dependency collides, keep the files of the same ODE together under their common parent.
+    const packages = new Map<string, string[]>();
+    for (const { folder, key } of sources) {
+        if (/\.(?:x?html?|css|svg|m?js)$/.test(key)) packages.set(folder, []);
+    }
+    for (const { folder, target } of sources) packages.get(folder)?.push(target);
+    const linked = new Map<string, string>();
+    const atRoot = new Map<string, Source[][]>();
+    for (const [folder, names] of packages) {
+        if (names.length < 2) continue;
+        // The names as they are: "a&b" and "a&amp;b" are two folders, although they have the same key
+        const common = parents(names[0])
+            .reverse()
+            .find(parent => names.every(name => name.startsWith(parent + '/')));
+        if (common) linked.set(folder, getKey(common));
+        else atRoot.set(folder, []);
+    }
+
+    // Reserve original targets before assigning suffixes. A bundle with no common subdirectory
+    // may need to stay inside its ODE folder. Never move a different file into that folder.
+    const reserved = new Set([...atRoot.keys()].map(folder => folder.toLowerCase()));
+    const targets = new Set(sources.map(source => source.key));
+    for (const folder of reserved) folders.add(folder);
+    const blocksDirectory = (key: string) => files.has(key) || reserved.has(key);
+    const hasFileParent = (key: string) => parents(key).some(blocksDirectory);
+    const collides = ({ key, target, hash }: Source) =>
+        folders.has(key) ||
+        hasFileParent(key) ||
+        files.get(key)?.some(file => file.name !== target || file.hash !== hash);
+    for (const source of sources) {
+        if (!atRoot.has(source.folder)) addFolders(source.key);
+    }
+
+    // Plan the moves before writing any file. A file can also block an entire folder even
+    // when it contains no embedded document. In either case all siblings need the same move.
+    const blocked = new Set<string>();
+    const claimed = new Map<string, Source>();
+    for (const source of sources) {
+        const { key, folder } = source;
+        if (atRoot.has(folder)) continue;
+        const previous = claimed.get(key);
+        if (!previous) claimed.set(key, source);
+        const taken =
+            previous &&
+            previous.folder !== folder &&
+            (previous.hash !== source.hash || previous.target !== source.target);
+        if (!taken && !collides(source)) continue;
+        const parent = parents(key).find(name => blocksDirectory(name) || linked.get(folder) === name);
+        if (parent !== undefined) blocked.add(folder + '/' + parent);
+    }
+
+    const directories = new Map<string, string>();
+    const directoryRename = (source: Source): Move['rename'] => {
+        const parent = parents(source.key).find(name => blocked.has(source.folder + '/' + name));
+        if (parent === undefined) return name => name;
+
+        const id = source.folder + '/' + parent;
+        let suffix = directories.get(id);
+        if (!suffix) {
+            let number = 2;
+            do {
+                suffix = '_' + number++;
+            } while (files.has(parent + suffix) || folders.has(parent + suffix) || targets.has(parent + suffix));
+            directories.set(id, suffix);
+            folders.add(parent + suffix);
+        }
+        const index = parent.split('/').length - 1;
+        return name => addSuffix(name, suffix, index);
     };
+
+    // Reserve all relocated paths before assigning any file suffixes, regardless of ZIP order.
+    const relocate = new Map<Source, Move['rename']>();
+    for (const source of sources) {
+        if (atRoot.has(source.folder)) continue;
+        const rename = directoryRename(source);
+        relocate.set(source, rename);
+        const key = getKey(rename(source.target));
+        targets.add(key);
+        addFolders(key);
+    }
 
     const moves = new Map<string, Move>();
     const renamed = new Set<string>();
     let duplicates = 0;
     for (const group of groups.values()) {
+        const pending = atRoot.get(group[0].folder);
+        if (pending) {
+            pending.push(group);
+            continue;
+        }
         const hasTwin = group.length > 1;
-        const original = getKey(group[0].target);
-        const folder = findFile(original);
-        let rename: Move['rename'] = name => name;
+        const inFolder = relocate.get(group[0])!;
+        const original = getKey(inFolder(group[0].target));
+        let rename = inFolder;
         /** The same file, if it is already there. Another copy would only take up space. */
         const findCopy = ({ target, hash }: Source) => {
             const name = rename(target);
@@ -242,11 +330,11 @@ function analyze(unzipped: Unzipped): {
             const names = group.map(source => rename(source.target));
             const key = getKey(names[0]);
             const existing = files.get(key);
-            if (!existing) return !folders.has(key) && findFile(key) < 0 && (key === original || !targets.has(key));
+            if (!existing) return !folders.has(key) && !hasFileParent(key) && (key === original || !targets.has(key));
             const spellings = names.map(name => name.toLowerCase());
             return group.every(findCopy) && existing.every(file => spellings.includes(file.name.toLowerCase()));
         };
-        for (let suffix = 2; !isFree(); suffix++) rename = name => addSuffix(name, `_${suffix}`, folder);
+        for (let suffix = 2; !isFree(); suffix++) rename = name => addSuffix(inFolder(name), `_${suffix}`, -1);
 
         for (const source of group) {
             const copy = findCopy(source);
@@ -255,6 +343,19 @@ function analyze(unzipped: Unzipped): {
             else addFile(name, source.hash);
             if (rename(source.target) !== source.target) renamed.add(source.target);
             moves.set(source.path, { name, rename, hasTwin });
+        }
+    }
+
+    // A page directly under the ODE has no directory we can suffix. Flatten it only if
+    // all its files can keep their exact names after the other moves, regardless of ZIP order.
+    for (const bundle of atRoot.values()) {
+        if (bundle.some(group => group.some(collides))) continue;
+        for (const group of bundle) {
+            for (const { path, target, key, hash } of group) {
+                if (files.get(key)?.some(file => file.name === target && file.hash === hash)) duplicates++;
+                else addFile(target, hash);
+                moves.set(path, { name: target, rename: name => name, hasTwin: group.length > 1 });
+            }
         }
     }
 
@@ -276,14 +377,14 @@ function makeReferenceUpdater(moves: Map<string, Move>, entries: string[]) {
     const targets = new AssetPathReader(files.map(([path, move]) => [move?.name ?? path, true] as const));
 
     /** The file that a text starts with, however many times the text is escaped. */
-    const find = (text: string, isUrl: boolean, isEscaped: boolean) => {
+    const find = (text: string, isPage: boolean, isEscaped: boolean, isParameter: boolean) => {
         // Each level of escaping makes the name longer
         const readings = getReadings(text.slice(0, paths.reach * 4));
         // No program reads an escaped text as it is. It comes last, for a name that nobody escaped.
         if (isEscaped) readings.push(readings.shift()!);
-        let best: AssetPathMatch<Move | undefined> | null = null;
+        let best: (AssetPathMatch<Move | undefined> & { nestedUrl?: boolean }) | null = null;
         for (const { text, starts } of readings) {
-            const match = isUrl ? paths.readUrl(text) : paths.read(text);
+            const match = isParameter ? paths.readParameter(text) : isPage ? paths.readUrl(text) : paths.read(text);
             const length = match ? starts[match.length] : 0;
             if (match && length > (best?.length ?? 0)) best = { ...match, length };
         }
@@ -316,7 +417,7 @@ function makeReferenceUpdater(moves: Map<string, Move>, entries: string[]) {
             replaceReferences(part, marker, (text, [prefix]) => {
                 const isParameter = /%2F$/i.test(prefix);
                 const isUrl = isPage || isParameter;
-                const found = find(text, isUrl, isEscaped);
+                const found = find(text, isPage, isEscaped, isParameter);
                 if (!found) return null;
 
                 const { path, value: move, length } = found;
@@ -329,7 +430,8 @@ function makeReferenceUpdater(moves: Map<string, Move>, entries: string[]) {
                 if (move?.hasTwin && isEscapedName) {
                     written = withoutFolder();
                 } else if (isUrl) {
-                    const url = encodeUrlPath(name);
+                    const pathUrl = encodeUrlPath(name);
+                    const url = found.nestedUrl ? encodeUrlPath(pathUrl) : pathUrl;
                     if (move) written = isParameter ? url.replaceAll('/', '%2F') : url;
                 } else {
                     // It has every byte encoded if the text could not hold the name

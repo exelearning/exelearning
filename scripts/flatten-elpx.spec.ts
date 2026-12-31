@@ -295,7 +295,12 @@ describe('flatten-elpx', () => {
         ['mailto:someone@other.example?body=PATH', false],
         ['viewer.html?file=PATH', true],
         ['viewer.html?base=https://other.example/&file=PATH', true],
+        ['viewer.html?base%5B0%5D=https://other.example/&file=PATH', true],
+        ['viewer.html?base[0]=https://other.example/&file=PATH', true],
+        ['https://other.example/viewer?filter=score<3&file=PATH', false],
+        ['sms:+1234?body=PATH', false],
         ['viewer.html?file=ENCODED&page=2', true],
+        ['https://other.example/viewer?title="x" y&file=PATH', false],
     ])('only changes the links of the project: %s', async (url, isLocal) => {
         const path = `content/resources/${FOLDER_A}/guide.pdf`;
         const link = url.replace('PATH', path).replace('ENCODED', encodeURIComponent(path));
@@ -327,6 +332,30 @@ describe('flatten-elpx', () => {
         );
 
         expect(files['content.xml']).toBe(`<iframe src="${viewer}guide.pdf&embedded=true">`);
+    });
+
+    it.each([
+        "<p>The parents' https://other.example/info</p>",
+        "<p>See 'https://other.example/info</p>",
+        "<script>var title = 'x' // a comment\n;</script>",
+    ])('updates the image after a text with quotes: %s', async text => {
+        const page = (folder: string) => `${text}<img src="content/resources/${folder}cover.png">`;
+        const { files } = await flatten(
+            { [`${FOLDER_A}/cover.png`]: 'picture' },
+            { 'content.xml': `<x><![CDATA[${page(FOLDER_A + '/')}]]></x>`, 'index.html': page(FOLDER_A + '/') },
+        );
+        expect(files['index.html']).toBe(page(''));
+        expect(files['content.xml']).toBe(`<x><![CDATA[${page('')}]]></x>`);
+    });
+
+    it('keeps the single parameter encoding of a literal percent sequence', async () => {
+        const name = 'Live%20Well.pdf';
+        const url = (folder: string) => 'viewer.html?file=' + encodeURIComponent('content/resources/' + folder + name);
+        const { files } = await flatten(
+            { [`${FOLDER_A}/${name}`]: 'document' },
+            { 'content.xml': '', 'index.html': holders.image.write(url(FOLDER_A + '/')) },
+        );
+        expect(holders.image.read(files['index.html']!)).toBe(url(''));
     });
 
     it('encodes in a parameter what would end the attribute', async () => {
@@ -361,6 +390,276 @@ describe('flatten-elpx', () => {
         );
 
         expect(files['content.xml']).toBe(write(encodeEveryByte('Tom & Jerry.png')));
+    });
+
+    it.each(['Tom', 'Tom & Jerry.png'])('reads the whole legacy image name when the root has %s', async root => {
+        const name = 'Tom & Jerry.png';
+        const folder = `${FOLDER_A}/`;
+        const url = `content/resources/${folder}Tom &amp; Jerry.png`;
+        const { files } = await flatten(
+            { [root]: 'unrelated', [folder + 'Tom']: 'attachment', [folder + name]: 'image' },
+            {
+                'content.xml': '',
+                'index.html': `<img src="${url}">`,
+                'html/other.html': holders.data.write(holders.image.write('../content/resources/' + folder + name)),
+            },
+        );
+        const nested = holders.data.read(files['html/other.html']!);
+        for (const html of [files['index.html']!, nested]) {
+            const path = decodeURIComponent(holders.image.read(html)).replace(/^\.\.\//, '');
+            expect(files[path]).toBe('image');
+        }
+    });
+
+    it.each([[true], [false]])('moves embedded files together (page first: %s)', async first => {
+        const items = [
+            [`${FOLDER_A}/unit/notes/index.html`, '<img src="images/cover.png">'],
+            [`${FOLDER_A}/unit/notes/images/cover.png`, 'inside'],
+        ];
+        const resources = {
+            'unit/notes': 'attachment',
+            'unit/notes_2/images/cover.png': 'outside',
+            [`${FOLDER_B}/unit/notes_3/other.png`]: 'reserved',
+            ...Object.fromEntries(first ? items : items.reverse()),
+        };
+        const { files } = await flatten(resources, {
+            'content.xml': '',
+            'index.html': `<iframe src="content/resources/${FOLDER_A}/unit/notes/index.html"></iframe>`,
+        });
+        const page = parseElement(files['index.html']!).attributes.src;
+        expect(page).toBe('content/resources/unit/notes_4/index.html');
+        const cover = new URL(holders.image.read(files[page]!), 'https://course.example/' + page);
+        expect(files[cover.pathname.slice(1)]).toBe('inside');
+        expect(files['content/resources/unit/notes_2/images/cover.png']).toBe('outside');
+    });
+
+    it.each(['notes/cover.png', 'notes/images', 'notes/index.html'])(
+        'keeps embedded content intact when only a child collides with %s',
+        async existing => {
+            const image = existing === 'notes/images' ? 'images/cover.png' : 'cover.png';
+            const { files } = await flatten(
+                {
+                    [existing]: 'author',
+                    [`${FOLDER_A}/notes/${image}`]: 'embedded',
+                    [`${FOLDER_A}/notes/index.html`]: holders.image.write(image),
+                },
+                {
+                    'content.xml': '',
+                    'index.html': holders.image.write(`content/resources/${FOLDER_A}/notes/index.html`),
+                },
+            );
+            const page = holders.image.read(files['index.html']!);
+            const cover = new URL(holders.image.read(files[page]!), 'https://course.example/' + page);
+            expect(files[cover.pathname.slice(1)]).toBe('embedded');
+            expect(files['content/resources/' + existing]).toBe('author');
+        },
+    );
+
+    it.each([
+        ['index.html', 'cover.png', 'cover.png'],
+        ['index.html', 'notes/cover.png', 'notes/style.css'],
+        ['notes/sub/index.html', '../cover.png', 'notes/cover.png'],
+    ])('preserves links from %s to %s on a conflict with %s', async (document, link, conflict) => {
+        const image = new URL(link, 'https://course.example/' + document).pathname.slice(1);
+        const html = holders.image.write(link);
+        const { files } = await flatten(
+            {
+                [conflict]: 'author',
+                [`${FOLDER_B}/other.png`]: 'unrelated',
+                [`${FOLDER_A}/${document}`]: html,
+                ...(conflict === image ? {} : { [`${FOLDER_A}/${conflict}`]: 'embedded' }),
+                [`${FOLDER_A}/${image}`]: 'picture',
+            },
+            {
+                'content.xml': '',
+                'index.html': holders.image.write(`content/resources/${FOLDER_A}/${document}`),
+            },
+        );
+        const page = holders.image.read(files['index.html']!);
+        expect(files[page]).toBe(html);
+        const cover = new URL(link, 'https://course.example/' + page);
+        expect(files[cover.pathname.slice(1)]).toBe('picture');
+        expect(files['content/resources/' + conflict]).toBe('author');
+        if (document === 'index.html') expect(page).toBe(`content/resources/${FOLDER_A}/index.html`);
+        else expect(page).toBe('content/resources/notes_2/sub/index.html');
+        expect(files['content/resources/other.png']).toBe('unrelated');
+    });
+
+    it.each([[true], [false]])('retains only the conflicting ODE bundle (bundle first: %s)', async first => {
+        const bundle = {
+            [`${FOLDER_A}/index.html`]: '<img src="photo%231.png">',
+            [`${FOLDER_A}/photo#1.png`]: 'inside',
+        };
+        const other = { [`${FOLDER_B}/photo#1.png`]: 'outside' };
+        const resources = first ? { ...bundle, ...other } : { ...other, ...bundle };
+        const entries = Object.keys(resources).map(name => 'content/resources/' + name);
+        const manifest = 'window.__ELPX_MANIFEST__=';
+        const { files } = await flatten(resources, {
+            'content.xml': entries.map(name => `{{context_path}}/${name}`).join('\n'),
+            'index.html': entries.map(name => holders.image.write(encodeUrlPath(name))).join('\n'),
+            'libs/elpx-manifest.js': manifest + JSON.stringify({ files: entries }),
+        });
+        const expected = entries.map(name => name.replace(FOLDER_B + '/', ''));
+        expect(files['content.xml']).toBe(expected.map(name => `{{context_path}}/${name}`).join('\n'));
+        expect(files['index.html']).toBe(expected.map(name => holders.image.write(encodeUrlPath(name))).join('\n'));
+        const listed = JSON.parse(files['libs/elpx-manifest.js']!.slice(manifest.length).replace(/;\s*$/, ''));
+        expect(listed.files).toEqual(expected);
+        expect(expected.map(name => files[name])).toEqual(Object.values(resources));
+
+        const pathOut = path.join(dir, 'output.elpx');
+        const bytes = fs.readFileSync(pathOut);
+        await flattenFile(pathOut, pathOut);
+        expect(fs.readFileSync(pathOut)).toEqual(bytes);
+    });
+
+    // "A", "B" and "C" are ODE folders, and "a" is the name of the first one in lower case
+    const odeFolders: Record<string, string> = {
+        A: FOLDER_A,
+        B: FOLDER_B,
+        C: '20251009090603ABCDEF',
+        a: FOLDER_A.toLowerCase(),
+    };
+    const inFolders = (name: string) => name.replace(/(?<=^|\/)[ABCa](?=_|\/|$)/g, letter => odeFolders[letter]);
+
+    it.each([
+        // The documents that can hold relative links stay with their files
+        ...['css', 'svg', 'js', 'mjs', 'htm', 'xhtml'].map(extension => [
+            { 'cover.png': 'author', [`A/page.${extension}`]: 'document', 'A/cover.png': 'image' },
+            ['cover.png', `A/page.${extension}`, 'A/cover.png'],
+        ]),
+        [{ 'index.html': 'author', 'A/index.html': 'alone' }, ['index.html', 'index_2.html']],
+        // A file cannot have the name of a folder
+        [
+            { 'notes/cover.png': 'author', 'A/notes': 'file', 'A/index.html': 'page' },
+            ['notes/cover.png', 'A/notes', 'A/index.html'],
+        ],
+        [
+            { 'A/notes/images': 'file', 'B/notes/images/cover.png': 'image', 'A/notes/index.html': 'page' },
+            ['notes_2/images', 'notes/images/cover.png', 'notes_2/index.html'],
+        ],
+        [{ notes: 'author', 'A/notes_2': 'file', 'B/notes/a.png': 'image' }, ['notes', 'notes_2', 'notes_3/a.png']],
+        [
+            { 'Notes/cover.png': 'author', 'A/Notes/index.html': 'page', 'A/Notes/cover.png': 'image' },
+            ['Notes/cover.png', 'Notes_2/index.html', 'Notes_2/cover.png'],
+        ],
+        [
+            {
+                'A/notes/index.html': 'one',
+                ...{ 'B/notes/index.html': 'two', 'B/notes/cover.png': 'image' },
+                ...{ 'C/notes/index.html': 'two', 'C/notes/photo.png': 'other image' },
+            },
+            ['notes/index.html', 'notes_2/index.html', 'notes_2/cover.png', 'notes_3/index.html', 'notes_3/photo.png'],
+        ],
+        // The same image with another letter case is another name for the page
+        [
+            { 'Cover.png': 'same', 'A/cover.png': 'same', 'A/index.html': 'page' },
+            ['Cover.png', 'A/cover.png', 'A/index.html'],
+        ],
+        [
+            { 'A/notes/Cover.png': 'same', 'B/notes/cover.png': 'same', 'B/notes/index.html': 'page' },
+            ['notes/Cover.png', 'notes_2/cover.png', 'notes_2/index.html'],
+        ],
+        // Two folders that only differ in how many times the name is escaped
+        [{ 'A/a&b/x.js': 'one', 'A/a&amp;b/x.js': 'two' }, ['a&b/x.js', 'a&amp;b/x.js']],
+        [{ 'A/x/a&b.js': 'one', 'A/x/a&amp;b.js': 'two' }, ['x/a&b.js', 'x/a&amp;b.js']],
+        [
+            { 'a&amp;b/x.css': 'author', 'A/a&amp;b/x.css': 'style', 'A/a&b/index.html': 'page' },
+            ['a&amp;b/x.css', 'A/a&amp;b/x.css', 'A/a&b/index.html'],
+        ],
+        // Nothing else enters an ODE folder that stays, and what stays takes no name from the others
+        ...['A/photo.png', 'a/photo.png', 'A'].map(name => [
+            { 'x.png': 'author', 'A/x.png': 'image', 'A/index.html': 'page', [`B/${name}`]: 'photo' },
+            ['x.png', 'A/x.png', 'A/index.html', name.replace(/^./, '$&_2')],
+        ]),
+        ...[['notes'], ['notes/index.html', 'notes/cover.png']].map(names => [
+            {
+                ...{ 'x.png': 'author', 'A/x.png': 'image', 'A/notes/index.html': 'page' },
+                ...Object.fromEntries(names.map(name => ['B/' + name, 'other ' + name])),
+            },
+            ['x.png', 'A/x.png', 'A/notes/index.html', ...names],
+        ]),
+    ] as [Record<string, string>, string[]][])('decides where the files of %j go', async (resources, expected) => {
+        const { files } = await flatten(
+            Object.fromEntries(Object.entries(resources).map(([name, data]) => [inFolders(name), data])),
+            {
+                'content.xml': '',
+                'index.html': Object.keys(resources)
+                    .map(name => holders.image.write(encodeUrlPath('content/resources/' + inFolders(name))))
+                    .join('\n'),
+            },
+        );
+        const paths = files['index.html']!.split('\n').map(html => decodeURIComponent(holders.image.read(html)));
+        expect(paths).toEqual(expected.map(name => 'content/resources/' + inFolders(name)));
+        expect(paths.map(name => files[name])).toEqual(Object.values(resources));
+    });
+
+    it('tells apart two names that are the same with their escapes undone, next to an embedded page', async () => {
+        const names = ['a&b.png', 'a&amp;b.png'];
+        const { files } = await flatten(
+            Object.fromEntries([...names, 'index.html'].map(name => [`${FOLDER_A}/${name}`, name])),
+            {
+                'content.xml': '',
+                'index.html': names
+                    .map(name => holders.data.write(holders.image.write(`content/resources/${FOLDER_A}/${name}`)))
+                    .join('\n'),
+            },
+        );
+        const paths = files['index.html']!.split('\n').map(html => holders.image.read(holders.data.read(html)));
+        expect(paths.map(name => files[name])).toEqual(names);
+    });
+
+    it('still flattens an embedded page without a conflict and reuses an identical image', async () => {
+        const { files, stats } = await flatten(
+            {
+                'cover.png': 'same',
+                [`${FOLDER_A}/cover.png`]: 'same',
+                [`${FOLDER_A}/index.html`]: '<img src="cover.png">',
+            },
+            { 'content.xml': '' },
+        );
+        expect(files['content/resources/index.html']).toBe('<img src="cover.png">');
+        expect(files['content/resources/cover.png']).toBe('same');
+        expect(stats.duplicates).toBe(1);
+    });
+
+    it('keeps the relative links of two embedded pages with the same names', async () => {
+        const { files } = await flatten(
+            {
+                [`${FOLDER_A}/notes/index.html`]: '<img src="cover.png">',
+                [`${FOLDER_B}/notes/index.html`]: '<img src="cover.png">',
+                [`${FOLDER_A}/notes/cover.png`]: 'first',
+                [`${FOLDER_B}/notes/cover.png`]: 'second',
+            },
+            {
+                'content.xml': '',
+                'index.html': [FOLDER_A, FOLDER_B]
+                    .map(folder => holders.image.write(`content/resources/${folder}/notes/index.html`))
+                    .join('\n'),
+            },
+        );
+        const pages = files['index.html']!.split('\n').map(holders.image.read);
+        const images = pages.map(page => new URL(holders.image.read(files[page]!), 'https://course.example/' + page));
+        expect(images.map(url => files[url.pathname.slice(1)])).toEqual(['first', 'second']);
+    });
+
+    it.each([
+        ['guide#1.pdf', '#page=2'],
+        ['guide.pdf', '#page=2'],
+        ['100% guide.pdf', '?v=1&mode=read#page=3'],
+        ['Unit 1/Live%20Well.pdf', ''],
+        ['what?.pdf', '#page=4'],
+    ])('keeps the URL of %s inside a viewer parameter', async (name, suffix) => {
+        const source = `content/resources/${FOLDER_A}/${encodeUrlPath(name)}${suffix}`;
+        const link = `viewer.html?file=${encodeURIComponent(source)}&mode=full`;
+        const { files } = await flatten(
+            { [name]: 'other', [`${FOLDER_A}/${name}`]: 'document' },
+            { 'content.xml': '', 'index.html': holders.image.write(link) },
+        );
+        const viewer = new URL(holders.image.read(files['index.html']!), 'https://course.example/');
+        expect(viewer.searchParams.get('mode')).toBe('full');
+        const pdf = new URL(viewer.searchParams.get('file')!, viewer);
+        expect(pdf.search + pdf.hash).toBe(suffix);
+        expect(files[decodeURIComponent(pdf.pathname.slice(1))]).toBe('document');
     });
 
     it('updates only the files of the download manifest with the final ZIP paths, once per file', async () => {
