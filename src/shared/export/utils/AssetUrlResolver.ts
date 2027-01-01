@@ -11,6 +11,7 @@
 import { blobFromBytes } from '../../utils/blob';
 import type { AssetProvider, ExportAsset } from '../interfaces';
 import { AssetReferenceReader } from './AssetReferenceReader';
+import { getReadings, readLongest } from './escapedText';
 import { AssetPathReader, endsInWords, REMOTE_URL, referenceMatches, replaceReferences } from './urlPath';
 
 /**
@@ -30,9 +31,6 @@ const ASSET_REFERENCE = new RegExp(
  * else it is part of a longer path, "other/content/resources/", or of a sentence, "see content/resources/guide.pdf".
  */
 const BEFORE_PATH = /(?:^|["'`,=|]|url\(|\\[nrt]|&(?:amp;)*(?:quot|apos|#\w+);|[/.]\w+\s)\s*$/i;
-
-/** The most characters before a path to look at. */
-const BEFORE_LENGTH = 2000;
 
 /** Everything needed to find the asset a reference names. */
 interface AssetIndex {
@@ -117,8 +115,8 @@ export class AssetUrlResolver {
     resolve(content: string): string {
         if (!content || !this.blobUrls) return content;
 
-        return replaceReferences(content, ASSET_REFERENCE, (text, match) => {
-            const asset = this.index && this.readReference(match, text, this.index);
+        return replaceReferences(content, ASSET_REFERENCE, (text, match, before) => {
+            const asset = this.index && this.readReference(match, before, text, this.index);
             const blobUrl = asset && this.blobUrls?.get(asset.id);
             if (blobUrl) {
                 const value = match.groups?.encodedPath ? encodeURIComponent(blobUrl) : blobUrl;
@@ -134,8 +132,8 @@ export class AssetUrlResolver {
     /** The assets that some content references and that are not mapped yet. */
     private referencedIds(content: string, index: AssetIndex): Set<string> {
         const ids = new Set<string>();
-        for (const match of referenceMatches(content, ASSET_REFERENCE)) {
-            const id = this.readReference(match, content.slice(match.index + match[0].length), index)?.id;
+        for (const { match, before, following } of referenceMatches(content, ASSET_REFERENCE)) {
+            const id = this.readReference(match, before, following, index)?.id;
             if (id !== undefined && !this.blobUrls?.has(id)) ids.add(id);
         }
         return ids;
@@ -143,20 +141,20 @@ export class AssetUrlResolver {
 
     /** The asset that a reference names, and how much of the text after its start does so. */
     private readReference(
-        { groups, index: position = 0, input = '' }: RegExpMatchArray,
+        { groups }: RegExpMatchArray,
+        before: string,
         text: string,
         index: AssetIndex,
     ): { id: string; length: number } | null {
         const { scheme, encodedPath } = groups!;
-        const before = input.slice(Math.max(0, position - BEFORE_LENGTH), position);
         if (!scheme && (!(encodedPath ? /=$/ : BEFORE_PATH).test(before) || endsInWords(before))) return null;
-        if (encodedPath) {
-            const asset = index.paths.readParameter(text);
-            return asset && { id: asset.value, length: asset.length };
-        }
         const byId = () => index.references.read(text);
         const byPath = () => {
-            const asset = index.paths.readUrl(text);
+            // Each level of escaping makes the name longer
+            const readings = getReadings(text.slice(0, index.paths.reach * 4));
+            const asset = readLongest(readings, reading =>
+                encodedPath ? index.paths.readParameter(reading) : index.paths.readUrl(reading),
+            );
             return asset && { id: asset.value, length: asset.length };
         };
         return scheme ? (byId() ?? byPath()) : (byPath() ?? byId());

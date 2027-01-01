@@ -42,8 +42,8 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { unzipSync, zipSync, type Unzipped } from 'fflate';
-import { parseFragment } from 'parse5';
 import { escapeXml } from '../src/shared/export/generators/OdeXmlGenerator';
+import { getReadings, readLongest } from '../src/shared/export/utils/escapedText';
 import {
     AssetPathReader,
     encodeEveryByte,
@@ -51,7 +51,6 @@ import {
     REMOTE_URL,
     replaceReferences,
     writeAssetPath,
-    type AssetPathMatch,
 } from '../src/shared/export/utils/urlPath';
 
 const RESOURCES = 'content/resources/';
@@ -75,12 +74,6 @@ interface Move {
     hasTwin: boolean;
 }
 
-/** What a program can read in a text, and where each of its characters starts in that text. */
-interface Reading {
-    text: string;
-    starts: number[];
-}
-
 interface FlattenStats {
     resourceFiles: number;
     duplicates: number;
@@ -90,49 +83,6 @@ interface FlattenStats {
 
 function sha256(data: Uint8Array): string {
     return createHash('sha256').update(data).digest('hex');
-}
-
-/** An entity, with the rules of an attribute ("?a=1&copy=2" has none), or an escape of JSON. */
-const ESCAPE =
-    /(&(?:#\d+;?|#[xX][\dA-Fa-f]+;?|[A-Za-z][A-Za-z\d]*(?:;|(?![A-Za-z\d=])))|\\(?:["\\/bfnrt]|u[\dA-Fa-f]{4}))/;
-const entities = new Map<string, string>();
-
-/** What an escape stands for. An entity that does not exist, such as "&foo;", is plain text. */
-function undoEscape(escaped: string): string {
-    if (escaped.startsWith('\\')) return JSON.parse(`"${escaped}"`);
-    let text = entities.get(escaped);
-    if (text === undefined) {
-        const [element] = parseFragment(`<p title="${escaped}">`).childNodes;
-        text = 'attrs' in element ? element.attrs[0].value : escaped;
-        entities.set(escaped, text);
-    }
-    return text;
-}
-
-/**
- * Everything that a program can read in a text: the text as it is, and with its escapes undone once,
- * twice... until there are none left. HTML in the JSON of an attribute, for example, is escaped twice.
- */
-function getReadings(text: string): Reading[] {
-    let last: Reading = { text, starts: Array.from({ length: text.length + 1 }, (_, index) => index) };
-    const readings = [last];
-    for (;;) {
-        const next: Reading = { text: '', starts: [] };
-        let position = 0;
-        // The odd parts are the escapes
-        for (const [index, part] of last.text.split(ESCAPE).entries()) {
-            const value = index % 2 ? undoEscape(part) : part;
-            for (let i = 0; i < value.length; i++) {
-                next.starts.push(last.starts[value === part ? position + i : position]);
-            }
-            next.text += value;
-            position += part.length;
-        }
-        if (next.text === last.text) return readings;
-        next.starts.push(last.starts[position]);
-        readings.push(next);
-        last = next;
-    }
 }
 
 /** A name with nothing left to undo and in lower case: two names that a program can mix up have the same key. */
@@ -382,13 +332,9 @@ function makeReferenceUpdater(moves: Map<string, Move>, entries: string[]) {
         const readings = getReadings(text.slice(0, paths.reach * 4));
         // No program reads an escaped text as it is. It comes last, for a name that nobody escaped.
         if (isEscaped) readings.push(readings.shift()!);
-        let best: (AssetPathMatch<Move | undefined> & { nestedUrl?: boolean }) | null = null;
-        for (const { text, starts } of readings) {
-            const match = isParameter ? paths.readParameter(text) : isPage ? paths.readUrl(text) : paths.read(text);
-            const length = match ? starts[match.length] : 0;
-            if (match && length > (best?.length ?? 0)) best = { ...match, length };
-        }
-        return best;
+        return readLongest(readings, reading =>
+            isParameter ? paths.readParameter(reading) : isPage ? paths.readUrl(reading) : paths.read(reading),
+        );
     };
 
     /** Whether the importer, which only undoes the escapes of XML, reads this file or none, but not another one. */

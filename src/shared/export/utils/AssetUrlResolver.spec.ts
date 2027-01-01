@@ -274,6 +274,19 @@ describe('AssetUrlResolver', () => {
             ['<p style="background:url(&quot;//other.example/view?file=URL&quot;)"></p>', false],
             ['<img srcset="https://other.example/URL 1x,https://other.example/URL 2x">', false],
             ['<a href="https://other.example/files?list=intro.pdf,URL#page=2"></a>', false],
+            ['<img srcset="URL 1x, https://other.example/?q=&lt;b&gt;x&lt;/b&gt;&amp;file=">', true],
+            // The tags in the address of another website are not those of the page
+            ['<img srcset="https://other.example/?list=&lt;li&gt;a&lt;/li&gt;,b 1x, URL 2x">', true],
+            ['<p style="background:url(https://other.example/&lt;b&gt;/a.png),url(URL)"></p>', true],
+            [
+                '<img srcset="https://other.example/&lt;b&gt;/a.png, https://other.example/?q=&lt;i&gt;&amp;file=URL">',
+                false,
+            ],
+            ['<a href="https://other.example/?q=&lt;b class=&quot;a&quot;&gt;c&lt;/b&gt;&amp;file=URL"></a>', false],
+            ['<iframe src="viewer.html?title=a&lt;br&gt;b&amp;file=URL"></iframe>', true],
+            ['<p>Open "URL" and "viewer.html?file=URL".</p>', false],
+            ['<img srcset="a.png 1x, https://other.example/?q=&lt;b&gt;x&lt;/b&gt;&amp;file=URL 2x">', false],
+            ['<p style="background:url(https://other.example/?q=&lt;b&gt;x&lt;/b&gt;&amp;file=URL)"></p>', false],
             ['<a href="https://other.example/files?list=intro.pdf, URL"></a>', false],
             ["<a href=\"https://other.example/files?list='intro.pdf','URL'\"></a>", false],
             ['<a href="https://other.example/unit (1)/my files/URL"></a>', false],
@@ -312,11 +325,12 @@ describe('AssetUrlResolver', () => {
 
         it('finds a file of the project in the URL of another website that shows it', async () => {
             const resolver = new AssetUrlResolver(providerOf([assetOf({ id: 'asset-1', filename: 'a.pdf' })]));
-            const viewer =
-                '<iframe src="https://docs.example/viewer?url=asset://asset-1&amp;file=content/resources/a.pdf">';
-            await resolver.build(viewer);
+            for (const url of ['asset://asset-1', '{{context_path}}/content/resources/a.pdf']) {
+                const viewer = `<iframe src="https://docs.example/?list='${url}'&amp;file=content/resources/a.pdf">`;
+                await resolver.build(viewer);
 
-            expect(resolver.resolve(viewer)).toBe(viewer.replace('asset://asset-1', 'blob:http://localhost/1'));
+                expect(resolver.resolve(viewer)).toBe(viewer.replace(url, 'blob:http://localhost/1'));
+            }
         });
 
         it('loads the space variant even after a previous pass cached the literal percent sequence', async () => {
@@ -394,6 +408,34 @@ describe('AssetUrlResolver', () => {
                 url: 'blob:http://localhost/2',
                 reference: 'blob:http://localhost/1',
             });
+        });
+
+        it.each([
+            ['<img src="content/resources/Tom &amp; Jerry.png">', 1],
+            ['<img src="content/resources/Tom &#38; Jerry.png#page=2">', 1],
+            ["<img src='content/resources/l&#39;ete (1).png'>", 2],
+            ["<img src='{{context_path}}/content/resources/l&#x27;ete%20(1).png'>", 2],
+            ["<iframe src='viewer.html?file=content%2Fresources%2Fl&#39;ete%20(1).png&amp;page=2'></iframe>", 2],
+            ['<iframe srcdoc="<embed src=\'viewer.html?file=content%2Fresources%2Fl&amp;apos;ete%20(1).png\'>">', 2],
+            ['<div data-json="{&quot;image&quot;:&quot;content/resources/Tom &amp;amp; Jerry.png&quot;}">', 1],
+            [JSON.stringify({ html: '<img src="content/resources/a&quot;b.png">' }), 3],
+            [JSON.stringify({ image: 'content/resources/a"b.png' }), 3],
+            // A name that nobody escaped
+            ['<img src="content/resources/photo&copy;.png">', 4],
+        ])('finds a name with some of its characters escaped: %s', async (html, number) => {
+            const names = ['Tom & Jerry.png', "l'ete (1).png", 'a"b.png', 'photo&copy;.png', 'photo©.png', 'Tom'];
+            const resolver = new AssetUrlResolver(
+                providerOf(names.map(filename => assetOf({ id: filename, filename }))),
+            );
+            await resolver.build();
+
+            const blobUrl = `blob:http://localhost/${number}`;
+            const resolved = resolver.resolve(html);
+            expect(resolved).toBe(
+                html
+                    .replace(/(?:\{\{context_path\}\}\/)?content\/resources\/.*?\.png/, blobUrl)
+                    .replace(/content%2Fresources%2F.*?\.png/, encodeURIComponent(blobUrl)),
+            );
         });
 
         it('takes a URL for a path and an asset:// reference for an id', async () => {
