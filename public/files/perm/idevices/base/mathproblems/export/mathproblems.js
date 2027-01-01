@@ -368,47 +368,10 @@ var $eXeMathProblems = {
                     solutions.push(solution);
                 }
             }
-            let wronganswer = [];
-            if (solutions.length == 0) {
-                solutions = '0';
-            } else {
-                for (let j = 0; j < solutions.length; j++) {
-                    let option = $eXeMathProblems.getOptionsArray(
-                        solutions[j],
-                        4,
-                        false
-                    );
-                    wronganswer.push(option);
-                }
-                solutions = solutions.join('|');
-            }
-            options.questions[i].wronganswer = wronganswer;
-            options.questions[i].solution = solutions;
+            options.questions[i].solution =
+                solutions.length == 0 ? '0' : solutions.join('|');
             options.questions[i].wording = text;
         }
-    },
-
-    getOptionsArray: function (num, numdatos) {
-        let array = [num];
-        let rango = Math.abs(num) * 0.3;
-        while (array.length < numdatos) {
-            let valor = Math.random() * (rango * 2) + num - rango;
-            valor = parseFloat(valor.toFixed(2));
-            if (valor !== num && !array.includes(valor)) {
-                array.push(valor);
-            }
-        }
-        let currentIndex = array.length,
-            temporaryValue,
-            randomIndex;
-        while (0 !== currentIndex) {
-            randomIndex = Math.floor(Math.random() * currentIndex);
-            currentIndex -= 1;
-            temporaryValue = array[currentIndex];
-            array[currentIndex] = array[randomIndex];
-            array[randomIndex] = temporaryValue;
-        }
-        return array.slice(0, numdatos);
     },
 
     checkValuesFormule: function (formule, text, values, options, num) {

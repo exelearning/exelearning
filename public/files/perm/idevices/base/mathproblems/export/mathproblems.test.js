@@ -118,6 +118,85 @@ describe('mathproblems iDevice export', () => {
         });
     });
 
+    // Saving an iDevice, opening its page or finishing a game draws the numbers
+    // of every problem. That used to look for three wrong answers within 30% of
+    // the solution, in a loop that never ended when there were not three to be
+    // found: the page froze with nothing in the console (#2983).
+    describe('drawing the problems', () => {
+        // Far more draws than any of these problems needs. Failing at the limit
+        // reports an endless loop, which would hang the test run instead.
+        const MAX_DRAWS = 1000;
+
+        beforeEach(() => {
+            const random = Math.random;
+            let draws = 0;
+            vi.spyOn(Math, 'random').mockImplementation(() => {
+                if (++draws > MAX_DRAWS) throw new Error('Endless loop drawing the problems');
+                return random();
+            });
+        });
+
+        function drawProblem(formula, overrides) {
+            const question = Object.assign(
+                { formula, wordingseg: `<p>${formula}</p>`, min: 1, max: 10, decimals: 0 },
+                overrides
+            );
+            $eXeMathProblems.loadProblems({ questions: [question] });
+            return question;
+        }
+
+        it.each([
+            ['zero', '{a}-{a}', '0'],
+            ['zero without variables', '5-5', '0'],
+            ['a positive number close to zero', '{a}/{a}/50', '0.02'],
+            ['a negative number close to zero', '{a}/{a}/-20', '-0.05'],
+            ['several numbers, one of them zero', '{a}-{a}|{a}/{a}', '0|1'],
+            ['any other number', '{a}/{a}*12', '12'],
+        ])('finishes when the solution is %s', (_case, formula, solution) => {
+            expect(drawProblem(formula).solution).toBe(solution);
+        });
+
+        it('finishes when the formula divides by zero', () => {
+            expect(drawProblem('{a}/({a}-{a})').solution).toBe('Infinity');
+        });
+
+        it('finishes when the domain of the variables gives zero', () => {
+            const question = drawProblem('{a}*{b}', {
+                definedVariables: true,
+                domains: [
+                    { name: 'a', value: '0' },
+                    { name: 'b', value: '1 - 5' },
+                ],
+            });
+
+            expect(question.solution).toBe('0');
+        });
+
+        // The problems of the issue: the imaginary part of a product and a
+        // difference of squares are zero for some of the numbers drawn, so the
+        // more problems there were, the sooner one of them froze the page.
+        it('draws an activity whose problems may or may not give zero', () => {
+            const formulas = ['{a}*{c}+{b}*{d}', '{b}*{c}-{a}*{d}', '{a}*{a}-{b}*{b}', '{a}**2-{b}**2', '{a}-{b}'];
+
+            for (let round = 0; round < 20; round++) {
+                for (const formula of formulas) {
+                    const question = drawProblem(formula, { max: 2 });
+
+                    expect(question.wording).not.toContain('{');
+                    expect(Number.isFinite(Number(question.solution))).toBe(true);
+                }
+            }
+        });
+
+        it('accepts zero as the answer of a problem whose solution is zero', () => {
+            const question = drawProblem('{a}-{a}');
+            $eXeMathProblems.options[0] = { questions: [question], activeQuestion: 0, errorType: 0 };
+
+            expect($eXeMathProblems.validateAnswers('0', 0)).toBe(true);
+            expect($eXeMathProblems.validateAnswers('1', 0)).toBe(false);
+        });
+    });
+
     // The editor never reloads the document between pages, and a game's ids
     // are numbered by position: the next page's first game takes the ids this
     // one had. The clock used to find that game by id and run it, counting
