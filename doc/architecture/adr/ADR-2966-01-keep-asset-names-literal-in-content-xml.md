@@ -8,7 +8,7 @@ deciders:
   - "eXeLearning maintainers"
 reviewers: []
 related:
-  prs: []
+  prs: [2984]
   changes: ["2966-exported-asset-paths"]
   adrs: []
 supersedes: []

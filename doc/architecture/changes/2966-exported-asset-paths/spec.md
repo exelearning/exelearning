@@ -7,7 +7,7 @@ authors:
   - "Codex"
   - "Claude Code"
 reviewers: []
-implementation_prs: []
+implementation_prs: [2984]
 related_adrs: ["ADR-2966-01"]
 supersedes: []
 superseded_by: []
