@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { buildAnswerBoxes, selectCards, selectQuestions } from './questionSelection';
+import { buildAnswerBoxes, selectCards, selectQuestions, shuffleWith } from './questionSelection';
 
 /** A randomness source that walks a fixed list, so outcomes are pinned. */
 function sequence(values: number[]): () => number {
@@ -11,6 +11,37 @@ function sequence(values: number[]): () => number {
 function render(groups: (string | null)[][]): string {
     return groups.map(group => group.map(box => box ?? '.').join('')).join(' ');
 }
+
+describe('shuffleWith', () => {
+    it('reshuffles when the draw leaves the items in their stored order', () => {
+        // The stored order is the solution, so printing it unchanged would hand over the answer.
+        // Fisher-Yates walks i from 2 down to 1: two draws of 0.9 keep each item in place (the
+        // identity), then two draws of 0 move them, so the guard retries and returns a new order.
+        const result = shuffleWith(['a', 'b', 'c'], sequence([0.9, 0.9, 0, 0]));
+
+        expect([...result].sort()).toEqual(['a', 'b', 'c']);
+        expect(result).not.toEqual(['a', 'b', 'c']);
+    });
+
+    it('leaves the original list untouched', () => {
+        const original = ['a', 'b', 'c'];
+        shuffleWith(original, () => 0);
+
+        expect(original).toEqual(['a', 'b', 'c']);
+    });
+
+    it('returns a short list as it is, there being nothing to reorder', () => {
+        expect(shuffleWith(['only'], () => 0)).toEqual(['only']);
+        expect(shuffleWith([], () => 0)).toEqual([]);
+    });
+
+    it('gives up rather than loop when no reorder is possible', () => {
+        // Every item is identical, so no draw can change the order; the guard stops at its cap.
+        const result = shuffleWith(['x', 'x', 'x'], () => 0.9);
+
+        expect(result).toEqual(['x', 'x', 'x']);
+    });
+});
 
 describe('selectQuestions', () => {
     const questions = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'];
