@@ -39,13 +39,13 @@ export class PageExporter extends Html5Exporter {
         const exportFilename = options?.filename || this.buildFilename();
 
         try {
-            let pages = this.buildPageList();
+            const sourcePages = this.buildPageList();
             const meta = this.getMetadata();
             // Theme priority: 1º parameter > 2º ELP metadata > 3º default
             const themeName = options?.theme || meta.theme || 'base';
 
             // Pre-process pages: add filenames to asset URLs
-            pages = await this.preprocessPagesForExport(pages);
+            let pages = await this.preprocessPagesForExport(sourcePages);
 
             // Filter out hidden pages (visibility: false)
             pages = pages.filter(p => this.isPageVisible(p, pages));
@@ -117,7 +117,8 @@ export class PageExporter extends Html5Exporter {
 
             // 3. Add content.xml (ODE format for re-import) - only if exportSource is enabled
             if (this.shipsEditableSource(meta, options)) {
-                const contentXml = this.generateContentXml(pages);
+                const visiblePages = sourcePages.filter(p => this.isPageVisible(p, sourcePages));
+                const contentXml = this.generateContentXml(await this.preprocessPagesForContentXml(visiblePages));
                 this.zip.addFile('content.xml', contentXml);
             }
 

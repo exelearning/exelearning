@@ -41,7 +41,8 @@ export class Scorm12Exporter extends Html5Exporter {
         const exportFilename = options?.filename || this.buildFilename();
 
         try {
-            let pages = this.buildPageList();
+            // The complete page list: content.xml keeps the hidden pages, as in IMS.
+            const sourcePages = this.buildPageList();
             const meta = this.getMetadata();
             // Theme priority: 1º parameter > 2º ELP metadata > 3º default
             const themeName = options?.theme || meta.theme || 'base';
@@ -54,7 +55,7 @@ export class Scorm12Exporter extends Html5Exporter {
             const projectId = this.getBareProjectIdentifier();
 
             // Pre-process pages: add filenames to asset URLs
-            pages = await this.preprocessPagesForExport(pages);
+            let pages = await this.preprocessPagesForExport(sourcePages);
 
             // Filter out hidden pages (visibility: false)
             pages = pages.filter(p => this.isPageVisible(p, pages));
@@ -321,7 +322,8 @@ export class Scorm12Exporter extends Html5Exporter {
             // that was not written.
             if (this.shipsEditableSource(meta, options)) {
                 try {
-                    const contentXml = await this.getContentXml();
+                    const editablePages = await this.preprocessPagesForContentXml(sourcePages);
+                    const contentXml = await this.document.getContentXml?.(editablePages);
                     if (contentXml) {
                         addFile('content.xml', contentXml);
                         commonFiles.push('content.xml');
@@ -531,17 +533,5 @@ export class Scorm12Exporter extends Html5Exporter {
     getScormHeadScripts(basePath: string): string {
         return `<script src="${basePath}libs/SCORM_API_wrapper.js"></script>
 <script src="${basePath}libs/SCOFunctions.js"></script>`;
-    }
-
-    /**
-     * Get content.xml from the document for inclusion in SCORM package
-     * This allows the package to be re-edited in eXeLearning
-     */
-    protected async getContentXml(): Promise<string | null> {
-        // Try to get content.xml from the document adapter
-        if ('getContentXml' in this.document && typeof this.document.getContentXml === 'function') {
-            return (this.document as { getContentXml: () => Promise<string | null> }).getContentXml();
-        }
-        return null;
     }
 }

@@ -40,7 +40,11 @@ export class ImsExporter extends Html5Exporter {
         const exportFilename = options?.filename || this.buildFilename();
 
         try {
-            let pages = this.buildPageList();
+            // The complete page list, for the re-editable content.xml. Hidden pages
+            // (drafts / teacher-only) must survive an IMS export -> re-import round
+            // trip; only the rendered HTML and the imsmanifest organization below
+            // exclude them.
+            const sourcePages = this.buildPageList();
             const meta = this.getMetadata();
             // Theme priority: 1º parameter > 2º ELP metadata > 3º default
             const themeName = options?.theme || meta.theme || 'base';
@@ -52,15 +56,7 @@ export class ImsExporter extends Html5Exporter {
             const projectId = this.getBareProjectIdentifier();
 
             // Pre-process pages: add filenames to asset URLs
-            pages = await this.preprocessPagesForExport(pages);
-
-            // Keep the complete (pre-visibility-filter) page list for the
-            // re-editable content.xml. Hidden pages (drafts / teacher-only) must
-            // survive an IMS export -> re-import round trip; only the rendered
-            // HTML and the imsmanifest organization below exclude them. The
-            // SCORM exporters get this for free via getContentXml(); IMS builds
-            // content.xml from `pages`, so it must retain the full list here.
-            const allPagesForContentXml = pages;
+            let pages = await this.preprocessPagesForExport(sourcePages);
 
             // Filter out hidden pages (visibility: false)
             pages = pages.filter(p => this.isPageVisible(p, pages));
@@ -316,14 +312,14 @@ export class ImsExporter extends Html5Exporter {
 
             // 8b. Add content.xml (ODE format) and content.dtd for re-editing.
             // Use the full page list (incl. hidden pages) so nothing is lost on
-            // re-import — see allPagesForContentXml above. Skipped when the
+            // re-import — see sourcePages above. Skipped when the
             // author disabled the "Editable export" project property
             // (`exportSource`), which the website and ePub exporters already
             // honour (#2415). Both the files and their manifest entries are
             // skipped together, so the manifest never references a file that
             // was not written.
             if (this.shipsEditableSource(meta, options)) {
-                const contentXml = generateOdeXml(meta, allPagesForContentXml);
+                const contentXml = generateOdeXml(meta, await this.preprocessPagesForContentXml(sourcePages));
                 addFile('content.xml', contentXml);
                 addFile(ODE_DTD_FILENAME, ODE_DTD_CONTENT);
                 commonFiles.push('content.xml', ODE_DTD_FILENAME);

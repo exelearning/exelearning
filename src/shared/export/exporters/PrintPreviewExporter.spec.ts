@@ -179,6 +179,54 @@ describe('PrintPreviewExporter', () => {
         });
 
         describe('copying only the assets the document uses', () => {
+            it('keeps external image and PDF URLs when a project has files with the same names', async () => {
+                const pages = mockDocument.getNavigation();
+                const image = 'https://other.example/course/content/resources/cover%201.png';
+                const pdf = 'https://other.example/content/resources/guide.pdf#page=2';
+                pages[0].blocks[0].components[0].content = `<img src="${image}"><a href="${pdf}">PDF</a><img src="content/resources/cover%201.png">`;
+                const assets = createAssets([imageAsset('a1', 'cover 1.png', 3), imageAsset('a2', 'guide.pdf', 5)]);
+                const result = await new PrintPreviewExporter(
+                    createMockDocument(pages),
+                    mockResourceProvider,
+                    assets,
+                ).generatePreview({ baseUrl: 'https://editor.example' });
+                result.dispose?.();
+                expect(result.html).toContain(image);
+                expect(result.html).toContain(pdf);
+                expect(result.html).toContain('<img src="blob:mock-url-3">');
+                expect(revoked).toEqual(['blob:mock-url-3']);
+            });
+
+            it('finds the files named with entities, and keeps the tags in an external URL', async () => {
+                const pages = mockDocument.getNavigation();
+                const external = 'https://other.example/?q=&lt;b&gt;x&lt;/b&gt;&amp;file=content/resources/cover.png';
+                pages[0].blocks[0].components[0].content = [
+                    "<iframe src='viewer.html?file=content%2Fresources%2Fl&#39;ete.pdf&amp;page=2'></iframe>",
+                    `<img srcset="${external} 1x, content/resources/cover.png 2x">`,
+                    `<p style="background:url(${external})"></p>`,
+                    `<script>// See 'https://other.example/\nshow("content/resources/Tom & Ann.png");</script>`,
+                ].join('');
+                const assets = createAssets([
+                    imageAsset('a1', "l'ete.pdf", 3),
+                    imageAsset('a2', 'cover.png', 5),
+                    imageAsset('a3', 'Tom & Ann.png', 7),
+                    imageAsset('a4', 'unused.png', 9),
+                ]);
+                const result = await new PrintPreviewExporter(
+                    createMockDocument(pages),
+                    mockResourceProvider,
+                    assets,
+                ).generatePreview({ baseUrl: 'https://editor.example' });
+                result.dispose?.();
+
+                const viewer = `viewer.html?file=${encodeURIComponent('blob:mock-url-3')}&amp;page=2`;
+                expect(result.html).toContain(`<iframe src='${viewer}'></iframe>`);
+                expect(result.html).toContain(`<img srcset="${external} 1x, blob:mock-url-5 2x">`);
+                expect(result.html).toContain(`<p style="background:url(${external})"></p>`);
+                expect(result.html).toContain('show("blob:mock-url-7");');
+                expect(revoked.sort()).toEqual(['blob:mock-url-3', 'blob:mock-url-5', 'blob:mock-url-7']);
+            });
+
             it('leaves out one nothing points at, and one only a hidden page does', async () => {
                 const pages = mockDocument.getNavigation();
                 pages[0].blocks[0].components[0].content = '<img src="asset://a1">';

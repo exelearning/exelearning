@@ -1575,6 +1575,24 @@ describe('PreviewPanelManager', () => {
   });
 
   describe('_findFileContent', () => {
+    it('prefers the decoded full path to literal percent sequences or matching basenames', () => {
+      const files = {
+        'content/resources/Unit 1/cover.png': 'first',
+        'content/resources/Unit 2/cover.png': 'second',
+        'content/resources/Live Well.png': 'space',
+        'content/resources/Live%20Well.png': 'percent',
+      };
+      expect(manager._findFileContent(files, '../content/resources/Unit%202/cover.png')).toBe('second');
+      expect(manager._findFileContent(files, 'content/resources/Live%20Well.png')).toBe('space');
+      expect(manager._findFileContent(files, 'content/resources/Live%2520Well.png')).toBe('percent');
+    });
+
+    it('reads a percent sign that does not encode anything as part of the name', () => {
+      const files = { 'content/resources/100%.png': 'ok' };
+      expect(manager._findFileContent(files, 'content/resources/100%.png')).toBe('ok');
+      expect(manager._findFileContent(files, 'content/resources/100%25.png')).toBe('ok');
+    });
+
     it('should resolve leading ../ segments', () => {
       const files = { 'content/style.css': 'ok' };
       expect(manager._findFileContent(files, '../content/style.css')).toBe('ok');
@@ -1835,6 +1853,35 @@ describe('PreviewPanelManager', () => {
       const result = manager._replacePdfEmbedsForBlob(html, files);
 
       expect(result).toContain('data-exe-pdf-src');
+    });
+
+    it('resolves percent-encoded PDF embeds with #page fragment in blob URL mode (#2966)', () => {
+      const html = '<html><body><object data="content/resources/guide%231.pdf#page=2">x</object></body></html>';
+      const files = { 'content/resources/guide#1.pdf': new Uint8Array([0x25, 0x50, 0x44, 0x46]) };
+
+      const result = manager._replacePdfEmbedsForBlob(html, files);
+
+      expect(result).toContain('data-exe-pdf-page="2"');
+      expect(result).toContain('data-exe-pdf-name="guide%231.pdf"');
+      expect(result).toContain('data-exe-pdf-src');
+    });
+
+    it('finds and inlines percent-encoded image assets with special characters (#2966)', () => {
+      const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+      const files = {
+        'content/resources/photo#1.png': pngBytes,
+        'content/resources/100%.png': pngBytes,
+        'content/resources/a"b.png': pngBytes,
+      };
+      const html =
+        '<img src="content/resources/photo%231.png">' +
+        '<img src="content/resources/100%25.png">' +
+        '<img src="content/resources/a%22b.png">';
+
+      const result = manager._inlineResources(html, files);
+
+      expect(result).not.toContain('content/resources/');
+      expect((result.match(/data:image\/png;base64,/g) || []).length).toBe(3);
     });
   });
 
@@ -2311,15 +2358,43 @@ describe('PreviewPanelManager', () => {
 
   describe('exe-blob-open-document message handling', () => {
     let mockOpen;
+    let messageHandler;
 
     beforeEach(() => {
       mockOpen = vi.fn();
       global.open = mockOpen;
+      const listen = vi.spyOn(window, 'addEventListener');
       manager.bindEvents();
+      messageHandler = listen.mock.calls.find(([type]) => type === 'message')[1];
+      listen.mockRestore();
       manager._blobUrlFiles = {
         'index.html': '<html></html>',
         'content/resources/document.pdf': new Uint8Array([0x25, 0x50, 0x44, 0x46]),
       };
+    });
+
+    afterEach(() => {
+      window.removeEventListener('message', messageHandler);
+    });
+
+    it.each([
+      ['guide%231.pdf#page=2', 'guide#1.pdf', 2],
+      ['100%25%20guide.pdf', '100% guide.pdf', 1],
+      ['a%22b%2520.pdf#page=invalid', 'a"b%20.pdf', 1],
+    ])('opens %s as a PDF and preserves the download name and requested page', async (href, filename, page) => {
+      window.eXeLearning.app.getBasePath = () => '/';
+      manager._blobUrlFiles['content/resources/' + filename] = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
+      window.dispatchEvent(new MessageEvent('message', {
+        source: mockElements['preview-iframe'].contentWindow,
+        data: { type: 'exe-blob-open-document', href: '../content/resources/' + href, currentPage: 'html/next.html' },
+      }));
+      const [[pdf], [wrapper]] = global.URL.createObjectURL.mock.calls;
+      expect(pdf.type).toBe('application/pdf');
+      expect(wrapper.type).toBe('text/html');
+      const html = await wrapper.text();
+      expect(html).toContain(new URL('/libs/pdfjs/pdf.min.js', document.baseURI).href);
+      expect(html).toContain('var page=' + page + ';');
+      expect(html).toContain('a.download=' + JSON.stringify(filename) + ';');
     });
 
     it('should open PDF in PDF.js viewer wrapper', async () => {

@@ -511,6 +511,31 @@ describe('OdeXmlGenerator', () => {
             expect(xml).toContain('<key>allowToggle</key>');
         });
 
+        it('keeps the file of a custom icon next to its id (#2966)', () => {
+            const xml = generateOdeXml(partialMeta({ title: 'Test' }), [
+                {
+                    id: 'page-1',
+                    title: 'Page 1',
+                    parentId: null,
+                    order: 0,
+                    blocks: [
+                        {
+                            id: 'block-1',
+                            name: 'Block 1',
+                            order: 0,
+                            components: [],
+                            iconName: 'asset://uuid.png',
+                            properties: { iconAsset: '{{context_path}}/content/resources/Tom & Jerry.png' },
+                        },
+                    ],
+                },
+            ]);
+
+            expect(xml).toContain('<iconName>asset://uuid.png</iconName>');
+            expect(xml).toContain('<key>iconAsset</key>');
+            expect(xml).toContain('<value>{{context_path}}/content/resources/Tom &amp; Jerry.png</value>');
+        });
+
         it('should include component structure properties', () => {
             const meta = partialMeta({ title: 'Test' });
             const pages: ExportPage[] = [

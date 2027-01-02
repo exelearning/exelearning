@@ -9,6 +9,7 @@
 import type {
     ExportDocument,
     ExportPage,
+    ExportBlock,
     ExportMetadata,
     ExportAsset,
     ResourceProvider,
@@ -21,6 +22,8 @@ import type {
 import { IdeviceRenderer } from '../renderers/IdeviceRenderer';
 import { PageRenderer } from '../renderers/PageRenderer';
 import { LibraryDetector } from '../utils/LibraryDetector';
+import { AssetReferenceReader } from '../utils/AssetReferenceReader';
+import { AssetPathReader, encodeUrlPath, replaceReferences, writeAssetPath } from '../utils/urlPath';
 import { JSON_PROPERTY_LIBRARY_EXCLUSIONS, iterateJsonPropertyStrings } from '../utils/jsonPropertyContent';
 import { generateOdeXml, generateOdeId } from '../generators/OdeXmlGenerator';
 import { ELPX_DOWNLOAD_ONCLICK, formatLicenseText } from '../constants';
@@ -30,6 +33,19 @@ import {
     buildStandaloneSvg,
     resolveMaterialIconSymbol,
 } from '../../material-icons/spriteParser';
+
+/** The start of a reference to a project asset. */
+const ASSET_SCHEME = /asset:\/\//gi;
+
+/** Everything needed to rewrite the asset references. */
+interface AssetIndex {
+    /** Export path of each asset id */
+    paths: Map<string, string>;
+    /** Finds the asset that a reference names */
+    references: AssetReferenceReader;
+    /** Export paths, to tell when a name could be read as another file */
+    byPath: AssetPathReader<string>;
+}
 
 /** Path of the single vendored Material Symbols sprite, relative to `libs/`. */
 const MATERIAL_ICON_SPRITE_PATH = 'material-icons/material-icons.svg';
@@ -187,6 +203,8 @@ export abstract class BaseExporter {
     protected assetFilenameMap: Map<string, string> | null = null;
     // Cache for asset export path lookups (folderPath-based)
     protected assetExportPathMap: Map<string, string> | null = null;
+    // Cache of what is needed to find the asset each reference names
+    private assetIndex: AssetIndex | null = null;
 
     // UUID-format asset references that could not be resolved to a bundled file.
     // These produce a dangling `content/resources/<uuid>` URL with no binary behind
@@ -997,69 +1015,135 @@ export abstract class BaseExporter {
         return `${filename}${ext}`;
     }
 
+    private async getAssetIndex(): Promise<AssetIndex> {
+        const paths = await this.buildAssetExportPathMap();
+        if (this.assetIndex?.paths !== paths) {
+            const filenames = await this.buildAssetFilenameMap();
+            this.assetIndex = {
+                paths,
+                references: new AssetReferenceReader(
+                    new Map(Array.from(paths.keys(), id => [id, filenames.get(id) ?? ''] as const)),
+                ),
+                byPath: new AssetPathReader(Array.from(paths.values(), path => [path, path] as const)),
+            };
+        }
+        return this.assetIndex;
+    }
+
+    /** Ids of the assets that some blocks use, in their icons, their HTML or their properties. */
+    protected async getReferencedAssetIds(blocks: ExportBlock[]): Promise<Set<string>> {
+        const { references } = await this.getAssetIndex();
+        const ids = new Set<string>();
+        const collect = (text: string) => {
+            for (const match of text.matchAll(ASSET_SCHEME)) {
+                const reference = text.slice(match.index + match[0].length);
+                const id = references.read(reference)?.id;
+                // The provider may stream an asset that it does not list: keep whatever id is there.
+                ids.add(id ?? /^[^\s"'<>\\./?#)]*/.exec(reference)![0]);
+            }
+        };
+        for (const block of blocks) {
+            collect(block.icon?.source === 'asset' ? block.icon.value : block.iconName || '');
+            for (const component of block.components || []) {
+                if (component.content) collect(component.content);
+                for (const value of iterateJsonPropertyStrings(component.properties)) collect(value);
+            }
+        }
+        return ids;
+    }
+
+    /** Point every asset reference of a cloned block to its file in the package. */
+    protected async preprocessBlockAssets(block: ExportBlock, forContentXml = false): Promise<void> {
+        const icon = !block.icon ? block.iconName : block.icon.source === 'asset' ? block.icon.value : '';
+        if (icon?.startsWith('asset://')) {
+            const value = await this.addFilenamesToAssetUrls(icon, forContentXml);
+            if (forContentXml) {
+                // iconName keeps the id, the only thing released versions understand there. The id
+                // of a copied file is not kept on reopening, so its path goes along.
+                block.properties = { ...block.properties, iconAsset: value };
+            } else {
+                block.icon = { source: 'asset', value };
+            }
+        }
+        for (const component of block.components || []) {
+            if (component.content) {
+                component.content = await this.addFilenamesToAssetUrls(component.content, forContentXml);
+            }
+            if (component.properties) await this.rewriteAssetProperties(component.properties, forContentXml);
+        }
+    }
+
+    /** Rewrite each string on its own: a name with quotes would break the serialized properties. */
+    private async rewriteAssetProperties(properties: object, forContentXml: boolean): Promise<void> {
+        for (const [key, value] of Object.entries(properties)) {
+            if (typeof value === 'string') {
+                (properties as Record<string, unknown>)[key] = await this.addFilenamesToAssetUrls(value, forContentXml);
+            } else if (value && typeof value === 'object') {
+                await this.rewriteAssetProperties(value, forContentXml);
+            }
+        }
+    }
+
     /**
-     * Convert asset:// URLs directly to {{context_path}}/content/resources/ format
-     * for XML export. This is the single transformation step.
+     * Convert asset:// references to {{context_path}}/content/resources/ paths.
+     * This is the single transformation step.
      *
      * Supported input formats:
      * - asset://uuid.ext (new format with extension)
      * - asset://uuid (simple UUID without extension)
+     * - asset://uuid/filename (older projects)
+     * - asset://path/filename (command line)
      *
-     * Output: {{context_path}}/content/resources/{exportPath}
+     * The pages get a URL. content.xml gets the name that the file has in the ZIP, because that is
+     * what every version looks for when it opens the project (ADR-2966-01).
      *
      * Also fixes duplicated filename patterns that may exist in content
      * (e.g., content/resources/file.pdf/file.pdf → content/resources/file.pdf)
      */
-    async addFilenamesToAssetUrls(content: string): Promise<string> {
+    async addFilenamesToAssetUrls(content: string, forContentXml = false): Promise<string> {
         if (!content) return '';
 
-        const assetMap = await this.buildAssetExportPathMap();
+        const index = await this.getAssetIndex();
 
-        // Transform asset://uuid or asset://uuid.ext to {{context_path}}/content/resources/path
-        // Pattern matches: asset:// + 36-char UUID + optional extension
-        let result = content.replace(/asset:\/\/([a-f0-9-]{36})(\.[a-z0-9]+)?/gi, (_match, uuid, ext) => {
-            const exportPath = assetMap.get(uuid);
-            if (exportPath) {
-                // Resolved: use the proper export path from metadata
-                return `{{context_path}}/content/resources/${exportPath}`;
-            }
-            // Unresolved: preserve UUID as filename for debugging.
-            // Log so the export side surfaces the mismatch -- downstream
-            // platforms (e.g. Moodle mod_exeweb / mod_exescorm,
-            // exelearning/mod_exeweb#42 and exelearning/mod_exescorm#55)
-            // will 404 on this URL because the ZIP has no file at that
-            // literal path. addAssetsToZipWithResourcePath() writes a
-            // matching fallback entry whenever the asset metadata is known,
-            // so this branch should only be hit for genuinely missing
-            // assets at this point.
-            console.warn(
-                `[BaseExporter] Unresolved asset reference in HTML; falling back to literal UUID URL: asset://${uuid}${ext || ''}`,
-            );
-            this.unresolvedAssetRefs.add(uuid);
-            return `{{context_path}}/content/resources/${uuid}${ext || ''}`;
-        });
+        // Fix duplicated filename patterns in existing content
+        // Pattern: content/resources/{filename}/{filename} where both filenames are identical
+        // This handles cases where the duplication is already in the source content.xml. The paths
+        // written below stay out of it: a folder can start like its file ("Unit 1/Unit 1 map.png").
+        const source = content.replace(/content\/resources\/([^/"]+)\/\1(?=["'\s>])/g, 'content/resources/$1');
 
-        // Transform asset://filename or asset://path/filename to {{context_path}}/content/resources/path
-        // Pattern matches: asset:// + filename with optional path (NOT a 36-char UUID)
-        // This handles filename-based asset IDs from legacy ELP imports
-        result = result.replace(/asset:\/\/([^"'\s]+)/g, (_match, assetPath) => {
-            // Skip if already processed (UUID format was already transformed)
-            if (assetPath.includes('{{context_path}}')) {
-                return _match;
+        return replaceReferences(source, ASSET_SCHEME, text => {
+            const asset = index.references.read(text);
+            if (asset) {
+                const path = index.paths.get(asset.id)!;
+                const name = forContentXml
+                    ? writeAssetPath(path, text.slice(asset.length), index.byPath)
+                    : encodeUrlPath(path);
+                return { value: `{{context_path}}/content/resources/${name}`, length: asset.length };
             }
 
-            // Look up in asset map using different key formats
-            const exportPath = assetMap.get(assetPath) || assetMap.get(`resources/${assetPath}`);
-            if (exportPath) {
-                return `{{context_path}}/content/resources/${exportPath}`;
+            const [uuidName, uuid] = /^([a-f0-9-]{36})(?:\.[a-z0-9]+)?/i.exec(text) ?? [];
+            if (uuidName) {
+                // Unresolved: preserve UUID as filename for debugging.
+                // Log so the export side surfaces the mismatch -- downstream
+                // platforms (e.g. Moodle mod_exeweb / mod_exescorm,
+                // exelearning/mod_exeweb#42 and exelearning/mod_exescorm#55)
+                // will 404 on this URL because the ZIP has no file at that
+                // literal path. addAssetsToZipWithResourcePath() writes a
+                // matching fallback entry whenever the asset metadata is known,
+                // so this branch should only be hit for genuinely missing
+                // assets at this point. The pages and content.xml resolve the same
+                // references, so each asset is reported once.
+                if (!this.unresolvedAssetRefs.has(uuid)) {
+                    console.warn(
+                        `[BaseExporter] Unresolved asset reference in HTML; falling back to literal UUID URL: asset://${uuidName}`,
+                    );
+                }
+                this.unresolvedAssetRefs.add(uuid);
+                return { value: `{{context_path}}/content/resources/${uuidName}`, length: uuidName.length };
             }
 
-            // For simple filenames, try direct lookup and use as-is
-            const filename = assetPath.includes('/') ? assetPath.split('/').pop() : assetPath;
-            const filenameExportPath = assetMap.get(filename);
-            if (filenameExportPath) {
-                return `{{context_path}}/content/resources/${filenameExportPath}`;
-            }
+            const [assetPath] = /^[^"'\s]*/.exec(text)!;
+            if (!assetPath || assetPath.includes('{{context_path}}')) return null;
 
             // Unresolved: use the asset path as-is. A legacy filename-form
             // `.srt` subtitle reference must still point at the `.vtt` name the
@@ -1068,15 +1152,8 @@ export abstract class BaseExporter {
             const asIs = this.isSrtSubtitleAsset(assetPath, undefined)
                 ? this.toWebVttExportFilename(assetPath)
                 : assetPath;
-            return `{{context_path}}/content/resources/${asIs}`;
+            return { value: `{{context_path}}/content/resources/${asIs}`, length: assetPath.length };
         });
-
-        // Fix duplicated filename patterns in existing content
-        // Pattern: content/resources/{filename}/{filename} where both filenames are identical
-        // This handles cases where the duplication is already in the source content.xml
-        result = result.replace(/content\/resources\/([^/"]+)\/\1(?=["'\s>])/g, 'content/resources/$1');
-
-        return result;
     }
 
     /**
@@ -1091,15 +1168,16 @@ export abstract class BaseExporter {
     /**
      * Pre-process pages to add filenames to asset URLs in all component content.
      *
-     * This only performs XML-safe rewrites: asset URLs become {{context_path}}/... which
-     * is reversed on import, so the persisted content.xml stays re-importable.
+     * This only performs rewrites that are reversed on import: asset URLs become
+     * {{context_path}}/..., with the name of the file as a URL needs it. Pages that go to
+     * content.xml have to come from {@link preprocessPagesForContentXml} instead.
      *
      * Note: exe-node: internal links and the exe-package:elp protocol are NOT rewritten
      * here. Both are transformed at render time (PageRenderer.renderPageContent /
      * renderSinglePage) so the XML keeps the original references and survives an
      * export → re-import round trip (#1927).
      */
-    async preprocessPagesForExport(pages: ExportPage[]): Promise<ExportPage[]> {
+    async preprocessPagesForExport(pages: ExportPage[], forContentXml = false): Promise<ExportPage[]> {
         const componentCount = pages.reduce((total, page) => {
             const blocks = page.blocks || [];
             return total + blocks.reduce((blockTotal, block) => blockTotal + (block.components?.length || 0), 0);
@@ -1115,18 +1193,7 @@ export abstract class BaseExporter {
 
         for (const page of clonedPages) {
             for (const block of page.blocks || []) {
-                for (const component of block.components || []) {
-                    if (component.content) {
-                        // Add filenames to asset URLs in content
-                        component.content = await this.addFilenamesToAssetUrls(component.content);
-                    }
-                    // Also process properties (jsonProperties may contain asset URLs)
-                    if (component.properties && Object.keys(component.properties).length > 0) {
-                        const propsStr = JSON.stringify(component.properties);
-                        const processedStr = await this.addFilenamesToAssetUrls(propsStr);
-                        component.properties = JSON.parse(processedStr);
-                    }
-                }
+                await this.preprocessBlockAssets(block, forContentXml);
             }
         }
         this.logElpxExportDebugPhase('exporter:preprocess-pages:end', {
@@ -1134,6 +1201,11 @@ export abstract class BaseExporter {
             components: componentCount,
         });
         return clonedPages;
+    }
+
+    /** The original pages, with every asset reference as content.xml stores it. */
+    protected preprocessPagesForContentXml(pages: ExportPage[]): Promise<ExportPage[]> {
+        return this.preprocessPagesForExport(pages, true);
     }
 
     /**
@@ -1436,7 +1508,7 @@ window.__ELPX_MANIFEST__=${JSON.stringify(manifest, null, 2)};
      * Generate content.xml from document structure
      * Uses unified OdeXmlGenerator for consistent output across all exporters
      *
-     * @param preprocessedPages - Optional preprocessed pages (with asset URLs already transformed).
+     * @param preprocessedPages - Optional pages from {@link preprocessPagesForContentXml}.
      *                            If not provided, uses raw navigation from document.
      */
     generateContentXml(preprocessedPages?: ExportPage[]): string {

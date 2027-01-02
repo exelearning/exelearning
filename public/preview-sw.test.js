@@ -40,7 +40,7 @@ describe('Preview Service Worker', () => {
 
     describe('Constants', () => {
         it('should have SW_VERSION defined', () => {
-            expect(SW_VERSION).toBe('1.2.1');
+            expect(SW_VERSION).toBe('1.2.2');
         });
 
         it('should report the app version as unversioned when no version query is present', () => {
@@ -292,6 +292,17 @@ describe('Preview Service Worker', () => {
         it('should decode URL-encoded characters', () => {
             expect(extractFilePath('/viewer/file%20with%20spaces.html', 0)).toBe('file with spaces.html');
             expect(extractFilePath('/viewer/content/%C3%A1%C3%A9%C3%AD.html', 0)).toBe('content/áéí.html');
+            expect(extractFilePath('/viewer/content/resources/photo%231.png', 0)).toBe('content/resources/photo#1.png');
+            expect(extractFilePath('/viewer/content/resources/what%3F.png', 0)).toBe('content/resources/what?.png');
+            expect(extractFilePath('/viewer/content/resources/Live%2520Well.png', 0)).toBe(
+                'content/resources/Live%20Well.png',
+            );
+            expect(extractFilePath('/viewer/content/resources/100%25%20guide.pdf', 0)).toBe(
+                'content/resources/100% guide.pdf',
+            );
+            expect(extractFilePath('/viewer/content/resources/a%22b.png', 0)).toBe('content/resources/a"b.png');
+            // Malformed percent sequence should not throw
+            expect(extractFilePath('/viewer/content/resources/100%.pdf', 0)).toBe('content/resources/100%.pdf');
         });
 
         it('should handle subdirectory installations', () => {
@@ -661,10 +672,33 @@ describe('Preview Service Worker', () => {
             expect(text).toContain('<title>my-report.pdf</title>');
         });
 
-        it('should decode URL-encoded filenames in title', async () => {
-            const response = createPdfViewerResponse('content/resources/my%20doc.pdf', '/viewer/content/resources/my%20doc.pdf', '/');
-            const text = await response.text();
-            expect(text).toContain('<title>my doc.pdf</title>');
+        it('should preserve already-decoded filenames without double-decoding (%) (#2966)', async () => {
+            const pdfWithPercent = createPdfViewerResponse(
+                'content/resources/100% guide.pdf',
+                '/viewer/content/resources/100%25%20guide.pdf',
+                '/',
+            );
+            const percentText = await pdfWithPercent.text();
+            expect(percentText).toContain('<title>100% guide.pdf</title>');
+            expect(percentText).toContain('a.download="100% guide.pdf"');
+
+            const pdfWithEncodedSpace = createPdfViewerResponse(
+                'content/resources/Live%20Well.pdf',
+                '/viewer/content/resources/Live%2520Well.pdf',
+                '/',
+            );
+            const liveWellText = await pdfWithEncodedSpace.text();
+            expect(liveWellText).toContain('<title>Live%20Well.pdf</title>');
+            expect(liveWellText).toContain('a.download="Live%20Well.pdf"');
+
+            const pdfWithQuote = createPdfViewerResponse(
+                'content/resources/a"b.pdf',
+                '/viewer/content/resources/a%22b.pdf',
+                '/',
+            );
+            const quoteText = await pdfWithQuote.text();
+            expect(quoteText).toContain('<title>a"b.pdf</title>');
+            expect(quoteText).toContain('a.download="a\\"b.pdf"');
         });
 
         it('should escape HTML special characters in filename', async () => {

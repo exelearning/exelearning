@@ -791,6 +791,55 @@ describe('exe_elpx_download', () => {
             expect(global.URL.createObjectURL).toHaveBeenCalled();
         });
 
+        it('percent-encodes special filenames when fetching while keeping raw paths in the ZIP (#2966)', async () => {
+            document.body.innerHTML = `<p class="exe-download-package-link"><a href="#">Download</a></p>`;
+
+            const specialFiles = [
+                'content/resources/photo#1.png',
+                'content/resources/what?.png',
+                'content/resources/Live%20Well.png',
+                'content/resources/100%.png',
+                'content/resources/photo&copy;.png',
+                'content/resources/a"b.png',
+                'content/resources/Tom & Jerry.png',
+                'content/resources/guide#1.pdf',
+                'content/resources/100% guide.pdf',
+            ];
+
+            window.__ELPX_MANIFEST__ = {
+                version: 1,
+                files: ['content.xml', ...specialFiles],
+                projectTitle: 'Special Files',
+                basePath: '../',
+            };
+
+            global.fetch.mockResolvedValue({
+                ok: true,
+                arrayBuffer: () => Promise.resolve(new ArrayBuffer(4)),
+            });
+
+            runScript();
+            await window.downloadElpx();
+
+            const fetchedUrls = global.fetch.mock.calls.map((call) => call[0]);
+            expect(fetchedUrls).toContain('../content.xml');
+            expect(fetchedUrls).toContain('../content/resources/photo%231.png');
+            expect(fetchedUrls).toContain('../content/resources/what%3F.png');
+            expect(fetchedUrls).toContain('../content/resources/Live%2520Well.png');
+            expect(fetchedUrls).toContain('../content/resources/100%25.png');
+            expect(fetchedUrls).toContain('../content/resources/photo%26copy%3B.png');
+            expect(fetchedUrls).toContain('../content/resources/a%22b.png');
+            expect(fetchedUrls).toContain('../content/resources/Tom%20%26%20Jerry.png');
+            expect(fetchedUrls).toContain('../content/resources/guide%231.pdf');
+            expect(fetchedUrls).toContain('../content/resources/100%25%20guide.pdf');
+
+            // ZIP entries must preserve the original unencoded paths so re-import finds them
+            const zipInput = global.fflate.zip.mock.calls[0][0];
+            for (const rawPath of specialFiles) {
+                expect(zipInput).toHaveProperty(rawPath);
+            }
+        });
+
         it('shows alert when manifest is missing', async () => {
             const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 

@@ -29,61 +29,6 @@ import { GlobalFontGenerator } from '../utils/GlobalFontGenerator';
 import { PRERENDERED_LATEX_CSS } from '../constants';
 
 export class Html5Exporter extends BaseExporter {
-    protected addAssetReferenceCandidates(assetPath: string, assetIds: Set<string>): void {
-        if (!assetPath) return;
-
-        assetIds.add(assetPath);
-
-        const basename = assetPath.includes('/') ? assetPath.split('/').pop() || assetPath : assetPath;
-        assetIds.add(basename);
-
-        const withoutExtension = basename.replace(/\.[a-z0-9]+$/i, '');
-        if (withoutExtension && withoutExtension !== basename) {
-            assetIds.add(withoutExtension);
-        }
-
-        const fullWithoutExtension = assetPath.replace(/\.[a-z0-9]+$/i, '');
-        if (fullWithoutExtension && fullWithoutExtension !== assetPath) {
-            assetIds.add(fullWithoutExtension);
-        }
-    }
-
-    private getReferencedAssetIds(pages: ExportPage[]): Set<string> {
-        const assetIds = new Set<string>();
-        const assetPattern = /asset:\/\/([^"')\s>]+)/gi;
-
-        for (const page of pages) {
-            for (const block of page.blocks || []) {
-                const blockIconValue = block.icon?.source === 'asset' ? block.icon.value : block.iconName || '';
-                if (typeof blockIconValue === 'string' && blockIconValue.startsWith('asset://')) {
-                    const matches = blockIconValue.matchAll(assetPattern);
-                    for (const match of matches) {
-                        this.addAssetReferenceCandidates(match[1], assetIds);
-                    }
-                }
-
-                for (const component of block.components || []) {
-                    if (component.content) {
-                        const matches = component.content.matchAll(assetPattern);
-                        for (const match of matches) {
-                            this.addAssetReferenceCandidates(match[1], assetIds);
-                        }
-                    }
-
-                    if (component.properties && Object.keys(component.properties).length > 0) {
-                        const propsStr = JSON.stringify(component.properties);
-                        const matches = propsStr.matchAll(assetPattern);
-                        for (const match of matches) {
-                            this.addAssetReferenceCandidates(match[1], assetIds);
-                        }
-                    }
-                }
-            }
-        }
-
-        return assetIds;
-    }
-
     private getBrowserLatexPreRenderer(): {
         preRender: (
             html: string,
@@ -178,17 +123,17 @@ export class Html5Exporter extends BaseExporter {
         const html5Options = options as Html5ExportOptions | undefined;
 
         try {
-            let pages = this.buildPageList();
+            const sourcePages = this.buildPageList();
             const meta = this.getMetadata();
             // Theme priority: 1º parameter > 2º ELP metadata > 3º default
             const themeName = html5Options?.theme || meta.theme || 'base';
 
             // Check for ELPX download support (looks for exe-package:elp in content)
-            const needsElpxDownload = this.needsElpxDownloadSupport(pages);
+            const needsElpxDownload = this.needsElpxDownloadSupport(sourcePages);
 
             // Pre-process pages: add filenames to asset URLs, convert internal links
             // Note: exe-package:elp transformation now happens in PageRenderer.renderPageContent()
-            pages = await this.preprocessPagesForExport(pages);
+            const pages = await this.preprocessPagesForExport(sourcePages);
 
             // Build unique filename map for all pages (handles collisions)
             const pageFilenameMap = this.buildPageFilenameMap(pages);
@@ -292,7 +237,7 @@ export class Html5Exporter extends BaseExporter {
             }
 
             // 3. Add content.xml (ODE format for re-import) - only when editable source is enabled
-            this.addEditableContentXml(pages, meta, addFile, options);
+            await this.addEditableContentXml(sourcePages, meta, addFile, options);
 
             // 4. Add base CSS (fetch from content/css) and pre-rendered LaTeX/Mermaid CSS
             const contentCssFiles = await this.resources.fetchContentCss();
@@ -617,18 +562,20 @@ export class Html5Exporter extends BaseExporter {
      * re-importable. During preview the file is registered through `addFile`,
      * so it is automatically listed in `libs/elpx-manifest.js` when a
      * download-source-file iDevice is present.
+     *
+     * @param sourcePages - Pages before preprocessPagesForExport(), whose references are URLs
      */
-    protected addEditableContentXml(
-        pages: ExportPage[],
+    protected async addEditableContentXml(
+        sourcePages: ExportPage[],
         meta: ExportMetadata,
         addFile: (path: string, content: string) => void,
         options?: ExportOptions,
-    ): void {
+    ): Promise<void> {
         if (!this.shipsEditableSource(meta, options)) {
             return;
         }
 
-        addFile('content.xml', this.generateContentXml(pages));
+        addFile('content.xml', this.generateContentXml(await this.preprocessPagesForContentXml(sourcePages)));
     }
 
     /**
@@ -645,20 +592,20 @@ export class Html5Exporter extends BaseExporter {
         const files = new Map<string, ArrayBuffer>();
 
         try {
-            let pages = this.buildPageList();
+            const sourcePages = this.buildPageList();
             const meta = this.getMetadata();
             // Theme priority: 1º parameter > 2º ELP metadata > 3º default
             const themeName = options?.theme || meta.theme || 'base';
 
             // Check for ELPX download support (looks for exe-package:elp in content)
-            const needsElpxDownload = this.needsElpxDownloadSupport(pages);
+            const needsElpxDownload = this.needsElpxDownloadSupport(sourcePages);
 
             // Collect asset:// references before preprocessing rewrites them to
             // {{context_path}}/content/resources/... paths the collector cannot see.
-            const referencedAssetIds = this.getReferencedAssetIds(pages);
+            const referencedAssetIds = await this.getReferencedAssetIds(sourcePages.flatMap(page => page.blocks || []));
 
             // Pre-process pages: add filenames to asset URLs, convert internal links
-            pages = await this.preprocessPagesForExport(pages);
+            const pages = await this.preprocessPagesForExport(sourcePages);
 
             // Build unique filename map for all pages (handles collisions)
             const pageFilenameMap = this.buildPageFilenameMap(pages);
@@ -748,7 +695,7 @@ export class Html5Exporter extends BaseExporter {
 
             // 3. Add content.xml (ODE format for re-import) when editable source is enabled.
             // Registered via addFile, so it is automatically listed in the ELPX manifest below.
-            this.addEditableContentXml(pages, meta, addFile, options);
+            await this.addEditableContentXml(sourcePages, meta, addFile, options);
 
             // 4. Add base CSS (fetch from content/css) and pre-rendered LaTeX/Mermaid CSS
             const contentCssFiles = await this.resources.fetchContentCss();

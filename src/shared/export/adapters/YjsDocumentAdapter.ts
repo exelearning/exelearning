@@ -444,13 +444,12 @@ export class YjsDocumentAdapter implements ExportDocument {
     /**
      * Generate content.xml from Yjs document structure
      * This enables SCORM exports to include the ODE XML for re-editing
+     * @param pages - Pages whose asset references already point to the package. By default, the
+     *                stored pages, whose references only this document understands.
      * @returns ODE-format XML string with DOCTYPE declaration
      */
-    async getContentXml(): Promise<string> {
-        const metadata = this.getMetadata();
-        const pages = this.getNavigation();
-
+    async getContentXml(pages: ExportPage[] = this.getNavigation()): Promise<string> {
         // Use unified ODE XML generator
-        return generateOdeXml(metadata, pages);
+        return generateOdeXml(this.getMetadata(), pages);
     }
 }

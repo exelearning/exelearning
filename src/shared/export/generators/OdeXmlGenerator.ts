@@ -241,7 +241,14 @@ function generateOdePagStructureXml(block: ExportBlock, pageId: string, order: n
     // Block-level properties
     xml += '      <odePagStructureProperties>\n';
     if (block.properties) {
-        const blockPropKeys = ['visibility', 'teacherOnly', 'allowToggle', 'minimized', 'cssClass'] as const;
+        const blockPropKeys = [
+            'visibility',
+            'teacherOnly',
+            'allowToggle',
+            'minimized',
+            'cssClass',
+            'iconAsset',
+        ] as const;
         for (const key of blockPropKeys) {
             if (block.properties[key] !== undefined) {
                 xml += generatePagStructurePropertyEntry(key, String(block.properties[key]));

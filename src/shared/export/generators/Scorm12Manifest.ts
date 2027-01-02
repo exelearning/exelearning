@@ -21,7 +21,7 @@
 
 import type { ExportPage, ScormManifestOptions } from '../interfaces';
 import { SCORM_12_NAMESPACES } from '../constants';
-import { dedupePagesById, generateManifestItems, escapeXml } from './ManifestItems';
+import { dedupePagesById, generateManifestItems, escapeHref, escapeXml } from './ManifestItems';
 
 /**
  * Page file info for resource generation
@@ -246,15 +246,15 @@ export class Scorm12ManifestGenerator {
         const isIndex = this.pages.indexOf(page) === 0;
         const fileUrl = pageFile.fileUrl || (isIndex ? 'index.html' : `html/${this.sanitizeFilename(page.title)}.html`);
 
-        let xml = `    <resource identifier="RES-${this.escapeXml(pageId)}" type="webcontent" adlcp:scormtype="sco" href="${this.escapeXml(fileUrl)}">\n`;
+        let xml = `    <resource identifier="RES-${this.escapeXml(pageId)}" type="webcontent" adlcp:scormtype="sco" href="${escapeHref(fileUrl)}">\n`;
 
         // Add the main HTML file
-        xml += `      <file href="${this.escapeXml(fileUrl)}"/>\n`;
+        xml += `      <file href="${escapeHref(fileUrl)}"/>\n`;
 
         // Add iDevice resource files if available
         const files = pageFile.files || [];
         for (const file of files) {
-            xml += `      <file href="${this.escapeXml(file)}"/>\n`;
+            xml += `      <file href="${escapeHref(file)}"/>\n`;
         }
 
         // Add dependency on COMMON_FILES
@@ -274,7 +274,7 @@ export class Scorm12ManifestGenerator {
 
         // Add all common files
         for (const file of commonFiles) {
-            xml += `      <file href="${this.escapeXml(file)}"/>\n`;
+            xml += `      <file href="${escapeHref(file)}"/>\n`;
         }
 
         xml += '    </resource>\n';

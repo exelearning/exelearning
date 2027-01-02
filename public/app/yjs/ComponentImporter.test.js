@@ -8,6 +8,8 @@
  * @vitest-environment happy-dom
  */
 
+const { JSDOM } = require('jsdom');
+const AssetManager = require('./AssetManager');
 const ComponentImporter = require('./ComponentImporter');
 
 // Sample component content.xml (exported by ComponentExporter)
@@ -438,6 +440,72 @@ describe('ComponentImporter', () => {
       const xmlDoc = parser.parseFromString(INVALID_COMPONENT_XML, 'text/xml');
 
       expect(importer.isComponentExport(xmlDoc)).toBe(false);
+    });
+  });
+
+  describe('files with special characters in their name (#2966)', () => {
+    const FILES = {
+      'photo&copy;.png': 'id-entity',
+      'Tom & Jerry.png': 'id-ampersand',
+      'photo#1.png': 'id-hash',
+      'Live%20Well.png': 'id-percent',
+      'a"b.png': 'id-quote',
+    };
+    const NAMES_IN_XML = ['photo&copy;.png', 'Tom & Jerry.png', 'photo#1.png', 'Live%20Well.png', '%61%22%62%2E%70%6E%67'];
+    const inResources = (name) => `{{context_path}}/content/resources/${name}`;
+    const escapeXml = (text) =>
+      text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+    const parseBlock = ({ html = '', json = {}, iconName = '', properties = {} }, assetManager) => {
+      const importer = new ComponentImporter(createMockDocumentManager(), assetManager);
+      importer.assetMap = new Map(Object.entries(FILES).map(([name, id]) => [`content/resources/${name}`, id]));
+      // happy-dom reads the HTML inside a <textarea> as elements. A browser reads it as text.
+      const textarea = new JSDOM('<textarea></textarea>').window.document.querySelector('textarea');
+      vi.spyOn(importer, 'decodeHtmlContent').mockImplementation((text) => {
+        textarea.innerHTML = text;
+        return textarea.value;
+      });
+      const xml = SAMPLE_COMPONENT_XML.replace('&lt;p&gt;Hello World&lt;/p&gt;', () => escapeXml(html))
+        .replace('{"textTextarea":"Hello World"}', () => escapeXml(JSON.stringify(json)))
+        .replace('<iconName></iconName>', () => `<iconName>${escapeXml(iconName)}</iconName>`)
+        .replace('<odePagStructureProperties>{}<', () => `<odePagStructureProperties>${escapeXml(JSON.stringify(properties))}<`);
+      return importer.parseBlockFromXml(new DOMParser().parseFromString(xml, 'text/xml'));
+    };
+
+    it('finds them in the HTML and in the properties, before their names are decoded as HTML', () => {
+      const html = NAMES_IN_XML.map((name) => `<img src="${inResources(name)}">`).join('');
+      const json = { textTextarea: html, items: NAMES_IN_XML.map((name) => ({ img: inResources(name) })) };
+
+      const [component] = parseBlock({ html, json }, new AssetManager('project')).components;
+
+      const ids = Object.values(FILES).map((id) => `asset://${id}.png`);
+      const expectedHtml = ids.map((url) => `<img src="${url}">`).join('');
+      expect(component.htmlView).toBe(expectedHtml);
+      expect(component.properties).toEqual({ textTextarea: expectedHtml, items: ids.map((img) => ({ img })) });
+    });
+
+    it('takes the icon from its file, because the id can be another one here', () => {
+      const iconName = 'asset://11111111-1111-1111-1111-111111111111.png';
+      const properties = { minimized: 'true', iconAsset: inResources('photo#1.png') };
+
+      const block = parseBlock({ iconName, properties }, new AssetManager('project'));
+
+      expect(block.iconName).toBe('asset://id-hash.png');
+      expect(block.properties).toEqual({ minimized: 'true' });
+    });
+
+    it('keeps the icon as it is when its file is not in the package', () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const iconName = 'asset://11111111-1111-1111-1111-111111111111.png';
+      for (const [properties, assetManager] of [
+        [{ iconAsset: inResources('lost.png') }, new AssetManager('project')],
+        [{ iconAsset: inResources('photo#1.png') }, null],
+        [{}, new AssetManager('project')],
+      ]) {
+        const block = parseBlock({ iconName, properties }, assetManager);
+        expect(block.iconName).toBe(iconName);
+        expect(block.properties).toEqual({});
+      }
     });
   });
 

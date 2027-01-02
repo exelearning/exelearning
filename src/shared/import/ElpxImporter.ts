@@ -1469,7 +1469,7 @@ export class ElpxImporter {
         const blockName = pagNode.getAttribute('blockName') || this.getTextContent(pagNode, 'blockName') || '';
         const order = this.getPagOrder(pagNode);
         const iconName = pagNode.getAttribute('iconName') || this.getTextContent(pagNode, 'iconName') || '';
-        const properties = this.getPagStructureProperties(pagNode);
+        const { iconAsset, ...properties } = this.getPagStructureProperties(pagNode);
 
         const blockData: BlockData = {
             id: blockId,
@@ -1481,6 +1481,16 @@ export class ElpxImporter {
             components: [],
             properties: properties,
         };
+
+        // A custom icon is named by the id it had in the exported project. The browser gives
+        // another one to a file that is repeated, and the command line names files by their path,
+        // so the package also says which file it is (ADR-2966-01).
+        const icon = typeof iconAsset === 'string' ? this.convertAssetRefs(iconAsset) : '';
+        if (/^asset:\/\/[a-f0-9-]{36}(?:\.|$)/i.test(icon)) {
+            blockData.iconName = icon;
+        } else if (icon.startsWith('asset://')) {
+            blockData.icon = { source: 'asset', value: icon };
+        }
 
         // Extract components (odeComponents)
         const odeComponents = this.findOdeComponents(pagNode);
@@ -1818,6 +1828,7 @@ export class ElpxImporter {
         blockMap.set('blockId', blockData.blockId);
         blockMap.set('blockName', blockData.blockName);
         blockMap.set('iconName', blockData.iconName || '');
+        if (blockData.icon) blockMap.set('icon', blockData.icon);
         blockMap.set('order', blockData.order);
         blockMap.set('createdAt', blockData.createdAt);
 
@@ -2399,6 +2410,10 @@ export class ElpxImporter {
         return maxOrder + 1;
     }
 
+    private convertAssetRefs(value: string): string {
+        return this.assetHandler?.convertContextPathToAssetRefs(value, this.assetMap) ?? value;
+    }
+
     /**
      * Recursively convert {{context_path}} references and resources/ paths to asset:// URLs in an object
      */
@@ -2409,13 +2424,10 @@ export class ElpxImporter {
 
         if (typeof obj === 'string') {
             // Standalone legacy resource path (e.g. gallery image property
-            // "resources/foo.jpg"): these are plain path strings, not HTML, so we
-            // look them up directly.
-            if (obj.startsWith('resources/') && this.assetMap.size > 0) {
-                const assetUrl = this.findAssetUrlForPath(obj);
-                if (assetUrl) {
-                    return assetUrl;
-                }
+            // "resources/foo.jpg"): these are plain path strings, not HTML, so
+            // they are converted as the attribute they end up in.
+            if (obj.startsWith('resources/')) {
+                return this.convertAssetRefs(`src="${obj}"`).slice(5, -1);
             }
 
             // HTML fragments stored inside iDevice properties (e.g. form
@@ -2443,47 +2455,5 @@ export class ElpxImporter {
         }
 
         return obj;
-    }
-
-    /**
-     * Find asset URL for a given path, trying various lookup strategies
-     * Handles legacy ELP files where assets are at root level (just filename in assetMap)
-     * but referenced with resources/ prefix in iDevice properties
-     */
-    private findAssetUrlForPath(assetPath: string): string | null {
-        // Helper to generate new format asset URL: asset://uuid.ext
-        const buildAssetUrl = (assetId: string, filename: string): string => {
-            const ext = filename.includes('.') ? filename.split('.').pop()?.toLowerCase() : '';
-            return ext ? `asset://${assetId}.${ext}` : `asset://${assetId}`;
-        };
-
-        // Try exact match first
-        if (this.assetMap.has(assetPath)) {
-            const assetId = this.assetMap.get(assetPath)!;
-            const filename = assetPath.split('/').pop() || '';
-            return buildAssetUrl(assetId, filename);
-        }
-
-        // Try without resources/ prefix (legacy format stores assets at root)
-        if (assetPath.startsWith('resources/')) {
-            const pathWithoutPrefix = assetPath.substring('resources/'.length);
-            if (this.assetMap.has(pathWithoutPrefix)) {
-                const assetId = this.assetMap.get(pathWithoutPrefix)!;
-                const filename = pathWithoutPrefix.split('/').pop() || '';
-                return buildAssetUrl(assetId, filename);
-            }
-        }
-
-        // Try matching just the filename
-        const filename = assetPath.split('/').pop();
-        if (filename) {
-            for (const [path, assetId] of this.assetMap.entries()) {
-                if (path === filename || path.endsWith('/' + filename)) {
-                    return buildAssetUrl(assetId, filename);
-                }
-            }
-        }
-
-        return null;
     }
 }

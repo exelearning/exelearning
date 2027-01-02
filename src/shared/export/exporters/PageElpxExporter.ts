@@ -48,7 +48,7 @@ export class PageElpxExporter extends ElpxExporter {
         // This must happen before super.export() because it transforms asset:// URLs
         if (this.rootPageId) {
             const pages = this.buildPageList();
-            this.filteredAssetIds = this.extractAssetIdsFromPages(pages);
+            this.filteredAssetIds = await this.getReferencedAssetIds(pages.flatMap(page => page.blocks || []));
             console.log(
                 `[PageElpxExporter] Extracted ${this.filteredAssetIds.size} asset IDs from ${pages.length} pages`,
             );
@@ -102,61 +102,6 @@ export class PageElpxExporter extends ElpxExporter {
         }
 
         return assetsAdded;
-    }
-
-    /**
-     * Extract asset IDs from all component content and properties in pages
-     *
-     * This scans for the asset:// URL pattern used in eXeLearning content.
-     * Supports both formats:
-     * - New format: asset://aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.jpg (UUID with extension)
-     * - Legacy format: asset://aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/filename (UUID with path)
-     * - ODE ID format: asset://20251009090601SQPBIF.jpg (18-char alphanumeric with extension)
-     *
-     * @param pages - Pages to scan for asset references
-     * @returns Set of asset IDs found in the content
-     */
-    private extractAssetIdsFromPages(pages: ExportPage[]): Set<string> {
-        const assetIds = new Set<string>();
-
-        // Pattern matches asset://ID where ID can be:
-        // - UUID format: a-f, 0-9, and dashes, 36 chars (e.g., aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee)
-        // - ODE ID format: alphanumeric, typically 18 chars (e.g., 20251009090601SQPBIF)
-        // Followed by: . (extension), / (path), or quote (end of URL)
-        const assetPattern = /asset:\/\/([a-zA-Z0-9-]+)(?:[./"'])/gi;
-
-        for (const page of pages) {
-            for (const block of page.blocks || []) {
-                const blockIconValue = block.icon?.source === 'asset' ? block.icon.value : block.iconName || '';
-                if (typeof blockIconValue === 'string' && blockIconValue.startsWith('asset://')) {
-                    const matches = blockIconValue.matchAll(assetPattern);
-                    for (const match of matches) {
-                        assetIds.add(match[1]);
-                    }
-                }
-
-                for (const component of block.components || []) {
-                    // Extract from content (htmlView field)
-                    if (component.content) {
-                        const matches = component.content.matchAll(assetPattern);
-                        for (const match of matches) {
-                            assetIds.add(match[1]);
-                        }
-                    }
-
-                    // Extract from properties (jsonProperties may contain asset URLs)
-                    if (component.properties && Object.keys(component.properties).length > 0) {
-                        const propsStr = JSON.stringify(component.properties);
-                        const matches = propsStr.matchAll(assetPattern);
-                        for (const match of matches) {
-                            assetIds.add(match[1]);
-                        }
-                    }
-                }
-            }
-        }
-
-        return assetIds;
     }
 
     /**

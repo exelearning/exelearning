@@ -42,6 +42,10 @@ When content is serialised to `content.xml` (inside `<htmlView>` and `<jsonPrope
 
 > **Compatibility note**: an older long form, `{{context_path}}/content/resources/<exportPath>`, also works because the export pipeline writes assets to the same location. New exports use the short form; importers accept both. See [§3 Import pipeline](#3-import-pipeline).
 
+> **File names are written as they are.** The path is the one of the ZIP entry, with no URL encoding and no HTML entities: `{{context_path}}/content/resources/Unit 1/100% guide #2.pdf`. What the link adds goes after it: `…/guide #2.pdf#page=2`. There is one exception. A path that the text around it could not hold (`"`, `<`, `>`, `\`, control characters and line separators), or that would be read as another file of the package together with the text that follows it, has every byte percent-encoded: `a"b.png` is written `%61%22%62%2E%70%6E%67` (`writeAssetPath()` in `src/shared/export/utils/urlPath.ts`). See [ADR-2966-01](../architecture/adr/ADR-2966-01-keep-asset-names-literal-in-content-xml.md).
+>
+> When a second file is literally named `%61%22%62%2E%70%6E%67`, the encoded reference to `a"b.png` uses `{{context_path}}/content/resources/./%61%22%62%2E%70%6E%67`. The literal attachment keeps the path without `./`. Both ZIP entries keep their original names.
+
 ### 1.3 Final HTML form — resolved relative path
 
 When individual HTML pages are generated, `{{context_path}}` is replaced with the prefix that, when prepended to the filename, yields a valid relative path back to the asset on disk. For an asset stored at `content/resources/my-image.jpg` inside the ZIP, the substitution gives:
@@ -56,6 +60,8 @@ content/resources/my-image.jpg
 
 The page renderer (`Html5Exporter.generatePageHtml()`, `Html5Exporter.ts:393`) computes the depth-based prefix and substitutes the placeholder inline.
 
+A page holds a URL, so here each segment of the path is percent-encoded (`encodeUrlPath()`): `content/resources/Unit 1/100% guide #2.pdf` becomes `content/resources/Unit%201/100%25%20guide%20%232.pdf`.
+
 ---
 
 ## 2. Export pipeline
@@ -64,7 +70,9 @@ The page renderer (`Html5Exporter.generatePageHtml()`, `Html5Exporter.ts:393`) c
 
 The primary transformation happens in `BaseExporter.addFilenamesToAssetUrls()` (`src/shared/export/exporters/BaseExporter.ts:647`).
 
-This method is called during `preprocessPagesForExport()` on every `component.content` string and every serialised `jsonProperties` object before any HTML rendering occurs. It iterates the Yjs `assets` Y.Map to build a `Map<uuid, exportFilename>` (`buildAssetExportPathMap()`) and then rewrites every `asset://` URL it finds. The output is the placeholder-templated form described above.
+This method is called on every `component.content` string, on every string inside `jsonProperties` and on custom block icons before any HTML rendering occurs. It iterates the Yjs `assets` Y.Map to build a `Map<uuid, exportFilename>` (`buildAssetExportPathMap()`) and then rewrites every `asset://` URL it finds. The output is the placeholder-templated form described above.
+
+Each export converts the stored pages twice: `preprocessPagesForExport()` writes the URLs of the HTML pages, and `preprocessPagesForContentXml()` writes the names that `content.xml` holds.
 
 The `OdeXmlGenerator.transformAssetUrlsForXml()` function (`OdeXmlGenerator.ts:251`) is intentionally a no-op since v4: by the time the generator runs, every `asset://` reference has already been replaced by the preprocessing step.
 
@@ -86,8 +94,8 @@ content/resources/handouts/lesson-1/slides.pdf
 `folderPath` is preserved by every export. There is **no per-asset UUID subfolder** in the v4 layout — that pattern was a v3-era artefact (one `content/resources/<UUID>/<filename>` directory per asset, named after an ODE identifier `[0-9]{14}[A-Z0-9]{6}`). v3-style packages are normalised by the [`scripts/flatten-elpx.ts`](../../scripts/flatten-elpx.ts) tool, which:
 
 1. Walks every `content/resources/<segment>/...` entry where `<segment>` matches the ODE-ID regex `^[0-9]{14}[A-Z0-9]{6}$`. **User-organised folders never match this pattern and are therefore preserved untouched.**
-2. SHA-256-hashes contents, deduplicates byte-identical files, and resolves name collisions with `_2`, `_3` suffixes (suffix is appended to the basename, the directory portion stays in place).
-3. Rewrites the references inside `content.xml`, `index.html`, and `html/*.html` to match.
+2. Compares SHA-256 hashes to reuse identical files and resolves name collisions with `_2`, `_3` suffixes. The suffix normally goes before the file extension. When a file blocks a directory or a collision would break relative links in an embedded document, the files in the affected directory move together (for example, `notes/index.html` and `notes/cover.png` move to `notes_2/`). If the embedded files share only the ODE directory and a collision would require renaming one of them, the tool keeps that ODE directory intact and flattens the rest of the package. Two files of the same ODE folder whose names differ only in how `&` is written (`a&b.png`, `a&amp;b.png`) get the same suffix, because the text of a reference does not always tell which of them it names.
+3. Updates references in `content.xml`, `index.html`, `html/*.html` and the file list in `libs/elpx-manifest.js` used for project downloads. A local viewer may carry a URL inside its `file` parameter. The tool preserves the URL's encoding, query and fragment, including PDF page numbers. Links to other websites stay unchanged even when they contain a matching path.
 
 Run `bun run scripts/flatten-elpx.ts <input.elpx>` to flatten in place. The script is a no-op when no UUID-pattern folders are present, so it is safe to run on already-clean v4 packages.
 
@@ -111,9 +119,12 @@ On import, `ElpxImporter` reads all iDevice content from `content.xml` and passe
 The method is invoked in two places:
 
 1. **HTML content** (`ElpxImporter.ts:738`): after building each iDevice's `htmlView`, any `{{context_path}}/<filename>` (or legacy `{{context_path}}/content/resources/<filename>`) pattern is converted back to `asset://<uuid>`.
-2. **JSON properties** (`ElpxImporter.ts:1866`): `convertAssetPathsInObject()` recursively walks the properties object. For strings containing `{{context_path}}`, it calls `convertContextPathToAssetRefs()`; for strings starting with `resources/` (legacy non-templated paths), it calls `findAssetUrlForPath()`.
+2. **JSON properties** (`ElpxImporter.ts:1866`): `convertAssetPathsInObject()` recursively walks the properties object. For strings containing `{{context_path}}`, it calls `convertContextPathToAssetRefs()`; strings starting with `resources/` (legacy non-templated paths) are converted like the value of a `src` attribute.
+3. **Block icons**: the `iconAsset` property of a block names the file of its custom icon (see [pages-blocks.md](pages-blocks.md#block-level-properties-odepagstructureproperty)).
 
 The asset handler maps filenames back to their UUIDs using `this.assetMap`, which is built by extracting all files from the `content/resources/` directory inside the ZIP and registering them as new assets in the Yjs document.
+
+A name can hold the characters that end a URL (`guide#1.pdf#page=2`), so the handler takes the longest path of the package that starts the text after `{{context_path}}/`, first as it is and then percent-encoded, and keeps whatever follows it. In a `src`, `href`, `poster` or `data` attribute, and when the browser opens the package also in a JSON value, only a query or a fragment can follow the path: `photo.png (1).png` is never read as `photo.png`, it is reported as a missing file. Released versions wrote a path such as `Unit 1/Unit 1 map.png` without its folder, so the handler looks for `Unit 1 map.png` too. Only when no path matches does the handler look for a file with the same name in another folder.
 
 The resulting Yjs document stores only `asset://` URLs — no ZIP-relative paths leak into the editing state.
 
@@ -191,5 +202,5 @@ Individual iDevices impose their own constraints at the UI level:
 
 - Always construct filesystem paths with `path.join()`. Never concatenate strings with `\\` or `/`.
 - ZIP archive entries use `/` separators unconditionally (ZIP spec requirement).
-- Asset filenames in `content/resources/` are derived from the original upload filename. The exporter sanitises filenames to remove characters that are invalid on Windows and macOS.
+- Asset filenames in `content/resources/` are the original upload filenames, whatever characters they have. The exporter only adds a missing extension and turns `.srt` subtitles into `.vtt`. A ZIP can therefore hold names that some systems cannot write to disk, such as `what?.png` on Windows.
 - Duplicate filenames are resolved either by appending a counter suffix before the extension (during export) or by the [`flatten-elpx.ts`](../../scripts/flatten-elpx.ts) deduplication pass (when normalising legacy packages).

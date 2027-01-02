@@ -18,7 +18,7 @@
 
 import type { ExportPage, ScormManifestOptions } from '../interfaces';
 import { SCORM_2004_NAMESPACES } from '../constants';
-import { dedupePagesById, generateManifestItems, escapeXml } from './ManifestItems';
+import { dedupePagesById, generateManifestItems, escapeHref, escapeXml } from './ManifestItems';
 
 /**
  * Page file info for resource generation
@@ -274,15 +274,15 @@ ${indentStr}</imsss:sequencing>
         const fileUrl = pageFile.fileUrl || (isIndex ? 'index.html' : `html/${this.sanitizeFilename(page.title)}.html`);
 
         // SCORM 2004 uses adlcp:scormType (capital T) instead of adlcp:scormtype
-        let xml = `    <resource identifier="RES-${this.escapeXml(pageId)}" type="webcontent" adlcp:scormType="sco" href="${this.escapeXml(fileUrl)}">\n`;
+        let xml = `    <resource identifier="RES-${this.escapeXml(pageId)}" type="webcontent" adlcp:scormType="sco" href="${escapeHref(fileUrl)}">\n`;
 
         // Add the main HTML file
-        xml += `      <file href="${this.escapeXml(fileUrl)}"/>\n`;
+        xml += `      <file href="${escapeHref(fileUrl)}"/>\n`;
 
         // Add resource files if available
         const files = pageFile.files || [];
         for (const file of files) {
-            xml += `      <file href="${this.escapeXml(file)}"/>\n`;
+            xml += `      <file href="${escapeHref(file)}"/>\n`;
         }
 
         // Add dependency on COMMON_FILES
@@ -302,7 +302,7 @@ ${indentStr}</imsss:sequencing>
 
         // Add all common files
         for (const file of commonFiles) {
-            xml += `      <file href="${this.escapeXml(file)}"/>\n`;
+            xml += `      <file href="${escapeHref(file)}"/>\n`;
         }
 
         xml += '    </resource>\n';

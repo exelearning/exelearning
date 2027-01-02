@@ -203,7 +203,7 @@ class ComponentImporter {
 
     const blockId = this.getTextContent(pagStructure, 'odeBlockId') || this.generateId('block');
     const blockName = this.getTextContent(pagStructure, 'blockName') || '';
-    const iconName = this.getTextContent(pagStructure, 'iconName') || '';
+    let iconName = this.getTextContent(pagStructure, 'iconName') || '';
     const order = parseInt(this.getTextContent(pagStructure, 'odePagStructureOrder') || '0', 10);
 
     // Parse properties
@@ -215,6 +215,15 @@ class ComponentImporter {
       } catch (e) {
         // Properties might be in a different format, ignore parse errors
       }
+    }
+
+    // A custom icon is named by the id it had in the exported project. A repeated file gets
+    // another one here, so the package also says which file it is.
+    if (properties?.iconAsset) {
+      const { iconAsset, ...rest } = properties;
+      properties = rest;
+      const icon = this.convertAssetPathsInObject(iconAsset);
+      if (String(icon).startsWith('asset://')) iconName = icon;
     }
 
     const blockData = {
@@ -254,7 +263,7 @@ class ComponentImporter {
     let htmlView = '';
     const htmlViewNode = compNode.querySelector('htmlView');
     if (htmlViewNode) {
-      htmlView = this.decodeHtmlContent(htmlViewNode.textContent || '');
+      htmlView = this.decodeHtmlContent(this.convertAssetPathsInObject(htmlViewNode.textContent || ''));
     }
 
     // Get JSON properties
@@ -262,14 +271,16 @@ class ComponentImporter {
     const jsonPropsNode = compNode.querySelector('jsonProperties');
     if (jsonPropsNode) {
       try {
-        properties = JSON.parse(this.decodeHtmlContent(jsonPropsNode.textContent || '{}'));
+        const json = this.convertAssetPathsInObject(jsonPropsNode.textContent || '{}');
+        properties = JSON.parse(this.decodeHtmlContent(json));
       } catch (e) {
         console.warn('[ComponentImporter] Failed to parse JSON properties:', e);
       }
     }
 
     // Convert {{context_path}} URLs to asset:// URLs (same as ELPX import)
-    // This is used when importing components exported with the new flat UUID format
+    // This is used when importing components exported with the new flat UUID format.
+    // It is done before decoding too, or a file name such as "a&copy;.png" would be decoded.
     if (this.assetManager && this.assetMap.size > 0 && htmlView) {
       htmlView = this.assetManager.convertContextPathToAssetRefs(htmlView, this.assetMap);
     }

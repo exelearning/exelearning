@@ -183,7 +183,7 @@ Run through this list every time you generate an `.elpx`. Anything that fails MU
 - [ ] `<htmlView>` and `<jsonProperties>` are CDATA-wrapped.
 - [ ] No literal `]]>` appears inside CDATA (use the `]]]]><![CDATA[>` split).
 - [ ] No leftover placeholders (`__PLACEHOLDER__`, `UUID-PAGE`, `UUID-BLOQUE`, `<TODO>`, etc.) in any text content.
-- [ ] `{{context_path}}` is used only inside `<htmlView>` and `<jsonProperties>` for asset URLs (see [assets.md](assets.md)). Never in a stand-alone `pp_*` property value.
+- [ ] `{{context_path}}` is used only inside `<htmlView>`, `<jsonProperties>` and the `iconAsset` block property for asset URLs (see [assets.md](assets.md)). Never in a stand-alone `pp_*` property value.
 - [ ] All `src=` and `href=` references inside `<htmlView>` either resolve to a file in `content/resources/` (within the ZIP) or are absolute external URLs.
 
 ### Container
@@ -193,7 +193,7 @@ Run through this list every time you generate an `.elpx`. Anything that fails MU
 - [ ] `theme/` contains `config.xml`, `style.css`, `style.js`, `screenshot.png`, plus any theme assets (icons, fonts).
 - [ ] `libs/` contains the BASE_LIBRARIES from [`constants.ts:325`](../../src/shared/export/constants.ts): `jquery/jquery.min.js`, `common_i18n.js`, `common.js`, `exe_export.js`, `bootstrap/bootstrap.bundle.min.js`, `bootstrap/bootstrap.bundle.min.js.map`, `bootstrap/bootstrap.min.css`, `bootstrap/bootstrap.min.css.map`.
 - [ ] `idevices/<type>/` exists for each iDevice type used, with the type's `<type>.js`, `<type>.css`, and `<type>.html` files.
-- [ ] Project assets live under `content/resources/<folderPath>/<filename>` — assets without a `folderPath` go at the root, user-created folders appear verbatim as subdirectories, and there are **no** legacy v3 per-asset UUID folders (`[0-9]{14}[A-Z0-9]{6}`). XML refs follow the same shape: `{{context_path}}/<filename>` for root assets, `{{context_path}}/<folderPath>/<filename>` for assets inside a folder. If the package was rebuilt from a v3 source, run [`scripts/flatten-elpx.ts`](../../scripts/flatten-elpx.ts) to normalise (it preserves user folders).
+- [ ] Project assets live under `content/resources/<folderPath>/<filename>` — assets without a `folderPath` go at the root, user-created folders appear verbatim as subdirectories, and there are **no** legacy v3 per-asset UUID folders (`[0-9]{14}[A-Z0-9]{6}`). XML refs follow the same shape: `{{context_path}}/<filename>` for root assets, `{{context_path}}/<folderPath>/<filename>` for assets inside a folder, with the same characters as the ZIP entry: no URL encoding, no HTML entities. Avoid quotes, `<`, `>` and `\` in file names. If the package was rebuilt from a v3 source, run [`scripts/flatten-elpx.ts`](../../scripts/flatten-elpx.ts) to normalise (it preserves user folders).
 - [ ] At least 2 iDevices total in the project. Single-iDevice projects are a useful smell test for AI-generated learning content — they usually indicate the LLM produced a stub instead of a complete pedagogical sequence.
 
 ### Round-trip test

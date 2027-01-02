@@ -21,7 +21,7 @@ function resolveServiceWorkerVersion(search) {
 }
 
 /** Revision of this script. Bump it whenever preview-sw.js changes. */
-const SW_VERSION = '1.2.1';
+const SW_VERSION = '1.2.2';
 
 /** App version the worker was registered with (?v=), reported by GET_STATUS. */
 const SW_APP_VERSION = resolveServiceWorkerVersion(
@@ -324,8 +324,12 @@ function extractFilePath(pathname, viewerIndex) {
         filePath = filePath.substring(1);
     }
 
-    // Decode URL-encoded characters
-    return decodeURIComponent(filePath);
+    // Decode URL-encoded characters once (safe fallback for malformed sequences)
+    try {
+        return decodeURIComponent(filePath);
+    } catch (e) {
+        return filePath;
+    }
 }
 
 /**
@@ -464,7 +468,10 @@ const PDF_EMBED_HANDLER_SCRIPT = `
                 fp = page; uv = page.getViewport({scale:1});
                 isc = Math.min((container.clientWidth - 16) / uv.width, 2);
                 sc = isc;
-                return renderAll(sc);
+                return renderAll(sc).then(function() {
+                    var n = Number(new URLSearchParams(src.split('#')[1]).get('page'));
+                    if (Number.isInteger(n) && n > 1 && cs[n - 1]) container.scrollTop = cs[n - 1].offsetTop - tb.offsetHeight;
+                });
             });
 
             function renderAll(s) {
@@ -524,7 +531,9 @@ const PDF_EMBED_HANDLER_SCRIPT = `
                     var u = URL.createObjectURL(b);
                     var a = document.createElement('a');
                     a.href = u;
-                    var name = decodeURIComponent((src.split('/').pop() || 'document.pdf').split('?')[0].split('#')[0]);
+                    var rawPdfName = src.split(/[?#]/, 1)[0].split('/').pop() || 'document.pdf';
+                    var name = rawPdfName;
+                    try { name = decodeURIComponent(rawPdfName); } catch (err) { name = rawPdfName; }
                     a.download = name;
                     a.click();
                     setTimeout(function() { URL.revokeObjectURL(u); }, 60000);
@@ -678,9 +687,11 @@ function createSuccessResponse(body, mimeType) {
  * @returns {Response} HTML response with PDF.js canvas-based viewer
  */
 function createPdfViewerResponse(filePath, pathname, basePath) {
-    const rawName = decodeURIComponent(filePath.split('/').pop() || 'Document');
+    // filePath is already decoded by extractFilePath(); decoding a second time
+    // throws URIError on literal '%' (e.g. "100% guide.pdf") and corrupts "%20".
+    const rawName = filePath.split('/').pop() || 'Document';
     const fileName = rawName.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const dlName = rawName.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    const dlName = JSON.stringify(rawName).replace(/</g, '\\u003c');
     const safeBasePath = (basePath || '/').replace(/"/g, '&quot;');
     const html = '<!DOCTYPE html><html><head><meta charset="utf-8">' +
         '<title>' + fileName + '</title>' +
@@ -740,6 +751,9 @@ function createPdfViewerResponse(filePath, pathname, basePath) {
         'var newSh=document.documentElement.scrollHeight-window.innerHeight;' +
         'if(newSh>0)window.scrollTo(0,scrollRatio*newSh);}' +
         'await render(sc);' +
+        'var page=Number(new URLSearchParams(window.location.hash.slice(1)).get("page"));' +
+        'if(Number.isInteger(page)&&page>1&&cs[page-1]){cs[page-1].scrollIntoView();' +
+        'document.getElementById("pn").textContent=page;}' +
         'window.addEventListener("scroll",function(){var th=tb.offsetHeight+10;' +
         'for(var i=0;i<cs.length;i++){if(cs[i].getBoundingClientRect().bottom>th){' +
         'document.getElementById("pn").textContent=i+1;break;}}});' +
@@ -756,7 +770,7 @@ function createPdfViewerResponse(filePath, pathname, basePath) {
         'document.getElementById("dl").onclick=async function(){' +
         'var d=await pdf.getData();var b=new Blob([d],{type:"application/pdf"});' +
         'var u=URL.createObjectURL(b);var a=document.createElement("a");' +
-        'a.href=u;a.download="' + dlName + '";a.click();' +
+        'a.href=u;a.download=' + dlName + ';a.click();' +
         'setTimeout(function(){URL.revokeObjectURL(u)},60000)};' +
         '}catch(e){' +
         'document.getElementById("loading").style.display="none";' +

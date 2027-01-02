@@ -100,7 +100,7 @@
                 }
 
                 try {
-                    var url = basePath + path;
+                    var url = basePath + encodeManifestPath(path);
                     var response = await fetch(url);
                     if (!response.ok) {
                         console.warn('[ELPX Download] Failed to fetch: ' + path + ' (' + response.status + ')');
@@ -310,6 +310,24 @@
             // DOM already loaded
             setTimeout(addFileProtocolWarning, 100);
         }
+    }
+
+    /**
+     * Percent-encode each segment of a manifest file path for fetch(),
+     * preserving '/' directory separators while keeping raw paths for ZIP entries.
+     * @param {string} filePath - Relative POSIX path from the manifest
+     * @returns {string}
+     */
+    function encodeManifestPath(filePath) {
+        if (!filePath) return '';
+        return filePath
+            .split('/')
+            .map(function (segment) {
+                return encodeURIComponent(segment).replace(/[!'()*]/g, function (ch) {
+                    return '%' + ch.charCodeAt(0).toString(16).toUpperCase();
+                });
+            })
+            .join('/');
     }
 
     /**
@@ -572,6 +590,7 @@
         module.exports = {
             downloadElpx: downloadElpx,
             downloadElpxViaFolderPicker: downloadElpxViaFolderPicker,
+            encodeManifestPath: encodeManifestPath,
             sanitizeFilename: sanitizeFilename,
             getBasePath: getBasePath,
             isFileProtocol: isFileProtocol,

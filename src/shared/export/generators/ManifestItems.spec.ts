@@ -7,7 +7,13 @@
  */
 
 import { describe, it, expect } from 'bun:test';
-import { generateManifestItems, buildRootItemIdentifier, dedupePagesById, escapeXml } from './ManifestItems';
+import {
+    generateManifestItems,
+    buildRootItemIdentifier,
+    dedupePagesById,
+    escapeHref,
+    escapeXml,
+} from './ManifestItems';
 import type { ExportPage } from '../interfaces';
 
 const page = (id: string, title: string, parentId: string | null = null, order = 0): ExportPage => ({
@@ -47,6 +53,21 @@ describe('escapeXml', () => {
 
     it('returns an empty string for empty input', () => {
         expect(escapeXml('')).toBe('');
+    });
+});
+
+describe('escapeHref', () => {
+    it('percent-encodes what would end the path of the file (#2966)', () => {
+        expect(escapeHref('content/resources/photo#1.png')).toBe('content/resources/photo%231.png');
+        expect(escapeHref('content/resources/what?.png')).toBe('content/resources/what%3F.png');
+        expect(escapeHref('content/resources/Live%20Well.png')).toBe('content/resources/Live%2520Well.png');
+        expect(escapeHref('a\tb\uD800.png')).toBe('a%09b%EF%BF%BD.png');
+    });
+
+    it('writes every other name as before, because platforms already find those files', () => {
+        for (const path of ['html/página 1.html', 'Tom & Jerry.png', 'a"b.png', "l'ete (1).png", '中文.jpg']) {
+            expect(escapeHref(path)).toBe(escapeXml(path));
+        }
     });
 });
 

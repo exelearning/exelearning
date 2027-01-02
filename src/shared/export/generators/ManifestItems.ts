@@ -39,6 +39,7 @@
  */
 
 import type { ExportPage } from '../interfaces';
+import { encodeUrlPath } from '../utils/urlPath';
 
 /**
  * Indentation depth of the root cluster item, in two-space units. All three
@@ -94,6 +95,19 @@ export function escapeXml(str: string): string {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#039;');
+}
+
+/**
+ * Write the path of a package file as an `href` of the manifest.
+ *
+ * An `href` is a URL: the characters that would end the path or that XML cannot hold are
+ * percent-encoded. The others stay as they are, because platforms already find those files.
+ *
+ * @param path - Path in the package
+ * @returns Escaped `href`
+ */
+export function escapeHref(path: string): string {
+    return escapeXml(path.replace(/[%#?\p{Cc}\p{Cs}]/gu, char => encodeUrlPath(char)));
 }
 
 /**

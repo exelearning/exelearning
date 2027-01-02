@@ -135,29 +135,10 @@ export class ComponentExporter extends BaseExporter {
     ): Promise<ExportBlock> {
         // Deep clone to avoid mutating original
         const clonedBlock: ExportBlock = JSON.parse(JSON.stringify(block));
-
-        // If exporting a single component, only process that one
-        const components = singleComponent
-            ? [clonedBlock.components!.find(c => c.id === singleComponent.id)!]
-            : clonedBlock.components || [];
-
-        for (const comp of components) {
-            if (comp.content) {
-                // Use BaseExporter's addFilenamesToAssetUrls (same as ELPX export)
-                comp.content = await this.addFilenamesToAssetUrls(comp.content);
-            }
-            if (comp.properties && Object.keys(comp.properties).length > 0) {
-                const propsStr = JSON.stringify(comp.properties);
-                const processedStr = await this.addFilenamesToAssetUrls(propsStr);
-                comp.properties = JSON.parse(processedStr);
-            }
-        }
-
-        // If single component, replace components array with just that one
         if (singleComponent) {
-            clonedBlock.components = components;
+            clonedBlock.components = clonedBlock.components.filter(c => c.id === singleComponent.id);
         }
-
+        await this.preprocessBlockAssets(clonedBlock, true);
         return clonedBlock;
     }
 
@@ -348,25 +329,7 @@ export class ComponentExporter extends BaseExporter {
             const exportPathMap = await this.buildAssetExportPathMap();
             const components = singleComponent ? [singleComponent] : block.components || [];
 
-            // Extract asset IDs from component content (asset://uuid pattern)
-            const usedAssetIds = new Set<string>();
-            for (const comp of components) {
-                const content = comp.content || '';
-                // Match asset://uuid (standard 36-char UUID format)
-                const matches = content.matchAll(/asset:\/\/([a-f0-9-]{36})/gi);
-                for (const match of matches) {
-                    usedAssetIds.add(match[1]);
-                }
-                // Also check properties for asset references
-                if (comp.properties) {
-                    const propsStr = JSON.stringify(comp.properties);
-                    const propsMatches = propsStr.matchAll(/asset:\/\/([a-f0-9-]{36})/gi);
-                    for (const match of propsMatches) {
-                        usedAssetIds.add(match[1]);
-                    }
-                }
-            }
-
+            const usedAssetIds = await this.getReferencedAssetIds([{ ...block, components }]);
             console.log(`[ComponentExporter] Found ${usedAssetIds.size} referenced assets`);
 
             // Add only used assets at content/resources/ path (same as ELPX export)

@@ -1106,6 +1106,21 @@ describe('YjsDocumentAdapter', () => {
             expect(xml).toContain('</ode>');
         });
 
+        it('writes the pages it is given instead of its own (#2966)', async () => {
+            const component = createMockComponent('c1', 'FreeTextIdevice', '<img src="asset://uuid.png">');
+            const page = createMockPage('p1', 'Test Page', [createMockBlock('b1', 'Test Block', [component])]);
+            manager = new MockYjsDocumentManager({ title: 'Test Project' }, [page]);
+            adapter = new YjsDocumentAdapter(manager as any);
+            const pages = adapter.getNavigation();
+            pages[0].blocks[0].components[0].content = '<img src="{{context_path}}/content/resources/photo#1.png">';
+
+            const xml = await adapter.getContentXml(pages);
+
+            expect(xml).toContain('<img src="{{context_path}}/content/resources/photo#1.png">');
+            expect(xml).toContain('<value>Test Project</value>');
+            expect(xml).not.toContain('asset://');
+        });
+
         it('should include metadata in odeProperties section', async () => {
             const page = createMockPage('p1', 'Page');
 

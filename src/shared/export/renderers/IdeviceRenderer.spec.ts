@@ -2098,4 +2098,52 @@ describe('IdeviceRenderer', () => {
             expect(renderer.addReferrerPolicyToEmbeds(html)).toBe(html);
         });
     });
+
+    describe('special characters in asset URLs (#2966)', () => {
+        it('percent-encodes direct asset:// UUID resolutions and preserves PDF fragments', () => {
+            const assetMap = new Map<string, string>([
+                ['11111111-1111-1111-1111-111111111111', 'photo#1.png'],
+                ['22222222-2222-2222-2222-222222222222', 'a"b.png'],
+                ['33333333-3333-3333-3333-333333333333', 'guide#1.pdf'],
+            ]);
+
+            const html =
+                '<img src="asset://11111111-1111-1111-1111-111111111111.png">' +
+                '<img src="asset://22222222-2222-2222-2222-222222222222.png">' +
+                '<a href="asset://33333333-3333-3333-3333-333333333333.pdf#page=2">Page 2</a>';
+
+            expect(renderer.fixAssetUrls(html, '../', false, assetMap)).toBe(
+                '<img src="../content/resources/photo%231.png">' +
+                    '<img src="../content/resources/a%22b.png">' +
+                    '<a href="../content/resources/guide%231.pdf#page=2">Page 2</a>',
+            );
+        });
+
+        it('keeps pre-encoded {{context_path}} URLs without double-encoding', () => {
+            const html =
+                '<img src="{{context_path}}/content/resources/Live%2520Well.png">' +
+                '<a href="{{context_path}}/content/resources/guide%231.pdf#page=2">PDF</a>';
+
+            expect(renderer.fixAssetUrls(html, '', false)).toBe(
+                '<img src="content/resources/Live%2520Well.png">' +
+                    '<a href="content/resources/guide%231.pdf#page=2">PDF</a>',
+            );
+        });
+
+        it('encodes custom asset block icons containing double quotes or hashes', () => {
+            const assetMap = new Map<string, string>([['22222222-2222-2222-2222-222222222222', 'a"b#1.png']]);
+            const blockHtml = renderer.renderBlock(
+                {
+                    id: 'block-1',
+                    name: 'Custom Icon Block',
+                    order: 0,
+                    icon: { source: 'asset', value: 'asset://22222222-2222-2222-2222-222222222222.png' },
+                    components: [],
+                },
+                { basePath: '../', includeDataAttributes: true, assetExportPathMap: assetMap },
+            );
+
+            expect(blockHtml).toContain('src="../content/resources/a%22b%231.png"');
+        });
+    });
 });

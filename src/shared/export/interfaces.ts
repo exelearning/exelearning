@@ -35,6 +35,8 @@ export enum ExportFormatType {
 export interface ExportDocument {
     getMetadata(): ExportMetadata;
     getNavigation(): ExportPage[];
+    /** content.xml of these pages, or of the whole document as it is stored. */
+    getContentXml?(pages?: ExportPage[]): Promise<string | null>;
 }
 
 /**
@@ -128,6 +130,8 @@ export interface ExportBlockProperties {
     visibilityType?: string;
     cssClass?: string;
     allowToggle?: string | boolean;
+    /** Path in the package of a custom icon. Only content.xml uses it. */
+    iconAsset?: string;
 }
 
 /**

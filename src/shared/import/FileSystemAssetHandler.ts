@@ -9,6 +9,7 @@ import * as path from 'path';
 import * as fs from 'fs/promises';
 import { existsSync, mkdirSync } from 'fs';
 import type { AssetHandler, AssetMetadata, AssetProgressCallback } from './interfaces';
+import { type AssetPathMatch, AssetPathReader, replaceReferences, writeAssetPath } from '../export/utils/urlPath';
 
 /**
  * Directories within an ELP that contain project assets
@@ -177,6 +178,63 @@ function getMimeType(filename: string): string {
     return mimeTypes[ext] || 'application/octet-stream';
 }
 
+/** Everything needed to find the files of a package */
+interface PathReaders {
+    /** Number of files when the readers were made */
+    size: number;
+    /** Asset IDs by path in the package, whole or without its first folders */
+    paths: AssetPathReader<string>;
+    /** Asset IDs by filename, whatever its folder */
+    filenames: AssetPathReader<string>;
+    ids: AssetPathReader<string>;
+}
+
+/** Readers of each asset map: an import converts many texts with the same one. */
+const pathReaders = new WeakMap<Map<string, string>, PathReaders>();
+
+/** Find the files of a package that some text names. */
+function getPathReaders(assetMap: Map<string, string>): PathReaders {
+    const known = pathReaders.get(assetMap);
+    if (known?.size === assetMap.size) return known;
+
+    const entries = [...assetMap];
+    const inside = (folder: string) =>
+        entries.filter(([key]) => key.startsWith(folder)).map(([key, id]) => [key.slice(folder.length), id] as const);
+    const readers = {
+        size: assetMap.size,
+        // The map also has the bare name of each file, which other folders can repeat
+        paths: new AssetPathReader([
+            ...entries.filter(([key]) => key.includes('/')),
+            ...inside('content/'),
+            ...inside('content/resources/'),
+            ...inside('resources/'),
+            ...entries,
+            // Released versions wrote "Unit 1/Unit 1 map.png" without its folder
+            ...entries.map(
+                ([key, id]) => [key.replace(/^(content\/resources\/)([^/"]+)\/\2(?=["'\s>]|$)/, '$1$2'), id] as const,
+            ),
+        ]),
+        filenames: new AssetPathReader(entries.map(([key, id]) => [path.posix.basename(key), id] as const)),
+        ids: new AssetPathReader(entries.map(([, id]) => [id, id] as const)),
+    };
+    pathReaders.set(assetMap, readers);
+    return readers;
+}
+
+/** Read the file named after a folder of `length` characters, if there is a folder. */
+function readAfter(reader: AssetPathReader<string>, text: string, length: number): AssetPathMatch<string> | null {
+    const file = length > 0 ? reader.read(text.slice(length)) : null;
+    return file && { ...file, length: length + file.length };
+}
+
+/**
+ * Whether a path fills the attribute that it starts. Only the query or the fragment of the URL can follow it, up to
+ * the quote that closes it: any other text belongs to the name of a file that is not in the package.
+ */
+function fillsAttribute(text: string, length: number): boolean {
+    return /^(?:[?#]|\s*(?:["'\\]|$))/.test(text.slice(length));
+}
+
 /**
  * FileSystemAssetHandler class
  * Stores assets to the filesystem with UUID-based naming
@@ -336,7 +394,7 @@ export class FileSystemAssetHandler implements AssetHandler {
     /**
      * Convert {{context_path}} references and direct resource paths to asset:// URLs
      * This creates URLs that the export system can resolve back to file paths
-     * The export system expects asset://UUID format (just UUID, no filename)
+     * The IDs are paths with the original extension, so nothing is added to them
      * Handles both:
      * - Modern format: {{context_path}}/resources/image.png
      * - Legacy format: src="resources/image.png" (direct paths in HTML attributes)
@@ -348,33 +406,26 @@ export class FileSystemAssetHandler implements AssetHandler {
         if (!html || typeof html !== 'string') return html;
         if (assetMap.size === 0) return html;
 
-        let result = html;
+        const { paths, filenames, ids } = getPathReaders(assetMap);
+        const toAssetUrl = (asset: AssetPathMatch<string>, text: string) =>
+            `asset://${writeAssetPath(asset.value, text.slice(asset.length), ids)}`;
 
-        for (const [originalPath, assetId] of assetMap.entries()) {
-            const filename = path.basename(originalPath);
+        // Modern format
+        const contextPath = /((?:src|href|poster|data)=\\*["'])?\{\{context_path\}\}\//gi;
+        const result = replaceReferences(html, contextPath, (text, [, attribute = '']) => {
+            const asset = paths.read(text) ?? readAfter(filenames, text, text.startsWith('resources/') ? 10 : 0);
+            if (!asset || (attribute && !fillsAttribute(text, asset.length))) return null;
+            return { value: attribute + toAssetUrl(asset, text), length: asset.length };
+        });
 
-            // Replace {{context_path}}/path patterns (modern format)
-            // Use just asset://UUID - the export system will resolve the full path
-            result = result.split(`{{context_path}}/${originalPath}`).join(`asset://${assetId}`);
-            result = result.split(`{{context_path}}/resources/${filename}`).join(`asset://${assetId}`);
-
-            // Replace direct resource paths in HTML attributes (legacy format)
-            // Match src="resources/filename", href="resources/filename", url("resources/filename")
-            // Avoid replacing if already converted to asset://
-            if (originalPath.startsWith('resources/') || originalPath === filename) {
-                const resourcePath = originalPath.startsWith('resources/') ? originalPath : `resources/${filename}`;
-
-                // Replace in quoted attribute values - use just UUID
-                result = result.split(`"${resourcePath}"`).join(`"asset://${assetId}"`);
-                result = result.split(`'${resourcePath}'`).join(`'asset://${assetId}'`);
-
-                // Also handle without quotes in some cases
-                result = result.split(`src="${resourcePath}"`).join(`src="asset://${assetId}"`);
-                result = result.split(`href="${resourcePath}"`).join(`href="asset://${assetId}"`);
-            }
-        }
-
-        return result;
+        // Legacy format: the path has to fill the quoted value, with nothing after it but the
+        // query or the fragment of the URL
+        return replaceReferences(result, /(["'])(?=resources\/)/g, (text, [, quote]) => {
+            const folder = text.split(quote, 1)[0].lastIndexOf('/') + 1;
+            const asset = paths.read(text) ?? readAfter(filenames, text, folder);
+            if (!asset || ![quote, '?', '#'].includes(text[asset.length])) return null;
+            return { value: quote + toAssetUrl(asset, text), length: asset.length };
+        });
     }
 
     /**
