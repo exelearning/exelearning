@@ -2047,6 +2047,21 @@ describe('BaseExporter', () => {
             expect(result).not.toContain('orphan-subtitle.srt');
         });
 
+        it('rewrites an already-resolved content/resources/*.srt reference (e.g. kept in jsonProperties) to .vtt (issue #2939)', async () => {
+            // On save, the <track> in a component's htmlView is rewritten, but a copy of the
+            // same reference stored in jsonProperties stays as a resolved content/resources/*.srt
+            // URL (not asset:// form) and points at a file the package does not contain -- it
+            // only ships the .vtt. The reference must be retargeted to the .vtt that is written.
+            const jsonProperties =
+                '{"captions":"<video><track kind=\\"subtitles\\" ' +
+                'src=\\"{{context_path}}/content/resources/clip.srt\\" /></video>"}';
+
+            const result = await exporter.addFilenamesToAssetUrls(jsonProperties);
+
+            expect(result).toContain('{{context_path}}/content/resources/clip.vtt');
+            expect(result).not.toContain('clip.srt');
+        });
+
         it('decodes a Windows-1252/Latin-1 encoded .srt so accented captions survive (not U+FFFD)', async () => {
             // Same text as the UTF-8 fixture, but encoded as Windows-1252 (latin1
             // shares byte values for these accents). A non-fatal UTF-8 decode would

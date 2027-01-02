@@ -1076,6 +1076,14 @@ export abstract class BaseExporter {
         // This handles cases where the duplication is already in the source content.xml
         result = result.replace(/content\/resources\/([^/"]+)\/\1(?=["'\s>])/g, 'content/resources/$1');
 
+        // A subtitle asset is always written as .vtt (buildAssetExportPathMap renames
+        // .srt -> .vtt), so any already-resolved content/resources/*.srt reference points
+        // at a file that is not in the package. These survive when the reference is not in
+        // `asset://` form -- e.g. a <track src> kept inside a component's jsonProperties --
+        // so the htmlView reference is rewritten but the jsonProperties one is not (#2939).
+        // SRT is a subtitle-only format, so every such reference is safe to retarget to .vtt.
+        result = result.replace(/(content\/resources\/[^"'\s]+?)\.srt\b/gi, '$1.vtt');
+
         return result;
     }
 
