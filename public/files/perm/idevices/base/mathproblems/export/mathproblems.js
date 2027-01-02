@@ -345,36 +345,28 @@ var $eXeMathProblems = {
     loadProblems: function (options) {
         const expresion = /\{[a-zA-z]\}/g;
         for (let i = 0; i < options.questions.length; i++) {
-            let text = options.questions[i].wordingseg,
-                fms = options.questions[i].formula.split('|'),
-                fm0 = fms[0],
-                values = fm0.match(expresion),
-                solutions = [],
-                formula = options.questions[i].formula;
+            const question = options.questions[i],
+                values = $eXeMathProblems.getUniqueElements(
+                    question.formula.match(expresion)
+                );
+            let data,
+                draws = 0;
 
-            values = $eXeMathProblems.getUniqueElements(values);
-
-            if (values !== null && values.length > 0) {
-                const data = $eXeMathProblems.checkValuesFormule(
-                    formula,
-                    text,
+            // Some numbers leave a formula without a solution, as in 4/(4-4)
+            // or Math.sqrt(1-5), so others are drawn. There is a limit because
+            // a formula may not have a solution with any of them.
+            do {
+                data = $eXeMathProblems.checkValuesFormule(
+                    question.formula,
+                    question.wordingseg,
                     values,
                     options,
                     i
                 );
-                text = data.text;
-                solutions = data.solutions;
-            } else {
-                let mformula = formula.split('|');
-                for (let z = 0; z < mformula.length; z++) {
-                    let solution = eval(mformula[z]) * 1.0;
-                    solution = parseFloat(solution.toFixed(2));
-                    solutions.push(solution);
-                }
-            }
-            options.questions[i].solution =
-                solutions.length == 0 ? '0' : solutions.join('|');
-            options.questions[i].wording = text;
+            } while (data.solutions.some(isNaN) && ++draws < 100);
+
+            question.solution = data.solutions.join('|');
+            question.wording = data.text;
         }
     },
 
@@ -400,8 +392,7 @@ var $eXeMathProblems = {
             },
             solutions = [],
             mtext = text,
-            nf = formule,
-            isCorrectFormule = true;
+            nf = formule;
 
         if (
             typeof options.questions[num].definedVariables != 'undefined' &&
@@ -433,21 +424,15 @@ var $eXeMathProblems = {
             solution = 0;
         for (let z = 0; z < mformula.length; z++) {
             solution = eval(mformula[z]) * 1.0;
-            if (isNaN(solution)) {
-                isCorrectFormule = false;
-                break;
-            }
-            solution = parseFloat(solution.toFixed(2));
-            solutions.push(solution);
+            // No answer is right when there is no solution: nothing equals NaN.
+            solutions.push(
+                isFinite(solution) ? parseFloat(solution.toFixed(2)) : NaN
+            );
         }
 
         result.formule = formule;
         result.text = mtext;
-        result.solutions = [];
-
-        if (isCorrectFormule) {
-            result.solutions = solutions;
-        }
+        result.solutions = solutions;
 
         return result;
     },

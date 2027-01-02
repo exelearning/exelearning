@@ -9,7 +9,8 @@
  * This draws one set, the same way the activity does, so a sheet poses one version of each
  * problem. The formula is never touched: the printed exercise asks the student to solve it, so the
  * answer is not needed — which also keeps the export path from evaluating expressions an author
- * wrote.
+ * wrote. So a sheet may pose a problem without a solution, such as a division by zero, where the
+ * activity would draw other numbers.
  */
 
 import type { RandomSource } from './questionSelection';

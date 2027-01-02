@@ -65,6 +65,65 @@ describe('mathproblems iDevice (edition)', () => {
         });
     });
 
+    describe('validateQuestion', () => {
+        beforeEach(() => {
+            eXe.app.clearHistory();
+            $exeDevice.questions = [$exeDevice.getCuestionDefault()];
+            $('#mathproblemsQEIdeviceForm').append(`
+                <textarea id="eCQwording"></textarea>
+                <textarea id="eCQfeedbackQuestion"></textarea>
+                <input type="text" id="eCQmin" value="1" />
+                <input type="text" id="eCQmax" value="10" />`);
+        });
+
+        function validate(formula, wording) {
+            $('#eCQformula').val(formula);
+            $('#eCQwording').val(wording);
+            $exeDevice.updateVariables();
+            return $exeDevice.validateQuestion();
+        }
+
+        it.each([
+            ['in another order', '{b}-{a}', 'Take {a} from {b}'],
+            ['more than once', '{a}*{a}-{b}*{b}', 'What is {a}² − {b}²?'],
+            ['in every answer', '{a}+{b}|{b}-{a}', 'Add and subtract {a} and {b}'],
+            ['nowhere', '5-5', 'What is 5 − 5?'],
+        ])('accepts a question with its variables %s', (_case, formula, wording) => {
+            expect(validate(formula, wording)).toBe(true);
+            expect($exeDevice.questions[0]).toMatchObject({ formula, wording });
+        });
+
+        it.each([
+            ['the text and the formula have different ones', '{a}+{c}', 'What is {a} + {b}?'],
+            ['the second answer has a different one', '{a}+{b}|{a}+{c}', 'What is {a} + {b}?'],
+            ['the second answer has fewer', '{a}+{b}|{a}', 'What is {a} + {b}?'],
+            ['the text has none', '{a}+{b}', 'What is it?'],
+            ['the formula has none', '5-5', 'What is {a} − {a}?'],
+        ])('refuses a question when %s', (_case, formula, wording) => {
+            expect(validate(formula, wording)).toBe(false);
+            expect(eXe.app.getLastAlert()).toBe('The question text and the formula should have the same variables');
+            expect($exeDevice.questions[0].formula).toBe('');
+        });
+
+        it.each(['#eCQmin', '#eCQmax'])('refuses a question without the number of %s', field => {
+            $(field).val('');
+
+            expect(validate('{a}+{b}', 'What is {a} + {b}?')).toBe(false);
+            expect(eXe.app.getLastAlert()).toBe('Only the Feedback is optional');
+        });
+
+        it('does not need those numbers when each variable has its domain', () => {
+            $('#eCQmin, #eCQmax').val('');
+            $('#eCQDefinidedVariables').prop('checked', true);
+            $('#eCQformula').val('{a}');
+            $('#eCQwording').val('What is {a}?');
+            $exeDevice.updateVariables();
+            $('.MTOE-ValuesInput').val('1 - 5');
+
+            expect($exeDevice.validateQuestion()).toBe(true);
+        });
+    });
+
     describe('edition lifecycle teardown', () => {
         it('rebuilds the variables while the edition is open', () => {
             $exeDevice.addEvents();

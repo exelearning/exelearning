@@ -660,40 +660,20 @@ var $exeDevice = {
 
         p.formula = $('#eCQformula').val();
 
-        if (!p.definedVariables && (p.min.length == 0 || p.max.length == 0)) {
+        if (!p.definedVariables && (isNaN(p.min) || isNaN(p.max))) {
             message = _('Only the Feedback is optional');
         } else if (p.formula.trim().length == 0) {
             message = _('Only the Feedback is optional');
         } else if (p.wording.trim().length == 0) {
             message = _('Please write the question text');
         } else {
-            let expresion = /\{[a-zA-z]\}/g,
-                vfs = p.formula.split('|'),
-                vw = p.wording.match(expresion);
-            for (let i = 0; i < vfs.length; i++) {
-                let vf0 = vfs[i].trim(),
-                    vf = vf0.match(expresion);
-                if (vf == null && vw == null) {
-                    //
-                } else if (vf && vw) {
-                    if (vf.length > 0) {
-                        vf = vf.filter($exeDevice.onlyUnique);
-                    } else {
-                        message = _('Only the Feedback is optional');
-                    }
-                    if (vw.length > 0) {
-                        vw = vw.filter($exeDevice.onlyUnique);
-                    }
-                    if (vf.length != vw.length) {
-                        message = _(
-                            'The question text and the formula should have the same variables'
-                        );
-                    }
-                } else {
-                    message = _(
-                        'The question text and the formula should have the same variables'
-                    );
-                }
+            const inWording = $exeDevice.getVariables(p.wording),
+                // Each answer of the formula: {a}+{b}|{a}-{b}
+                inAnswers = p.formula.split('|').map($exeDevice.getVariables);
+            if (inAnswers.some((variables) => variables != inWording)) {
+                message = _(
+                    'The question text and the formula should have the same variables'
+                );
             }
         }
 
@@ -711,8 +691,9 @@ var $exeDevice = {
         return message;
     },
 
-    onlyUnique: function (value, index, self) {
-        return self.indexOf(value) === index;
+    // The different variables of a text, in order, to compare them: {a},{b}
+    getVariables: function (text) {
+        return [...new Set(text.match(/\{[a-zA-z]\}/g))].sort().join();
     },
 
     getIdeviceID: function () {

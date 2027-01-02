@@ -156,8 +156,50 @@ describe('mathproblems iDevice export', () => {
             expect(drawProblem(formula).solution).toBe(solution);
         });
 
-        it('finishes when the formula divides by zero', () => {
-            expect(drawProblem('{a}/({a}-{a})').solution).toBe('Infinity');
+        // {a} is 4 and {b} is 3, 4 or 5. Zero used to be the right answer of a
+        // square root of a negative number, and infinity the one of a division
+        // by zero.
+        it.each([
+            ['a division by zero', '{a}/({a}-{b})', 0.5, 0.9, '-4', '4/(4-5)'],
+            ['the square root of a negative number', 'Math.sqrt({a}-{b})', 0.9, 0, '1', 'Math.sqrt(4-3)'],
+            ['a second answer without a solution', '{a}|{a}/({a}-{b})', 0.5, 0, '4|4', '4|4/(4-3)'],
+        ])('draws other numbers after %s', (_case, formula, first, second, solution, wording) => {
+            for (const draw of [0, first, 0, second]) Math.random.mockReturnValueOnce(draw);
+            const question = drawProblem(formula, {
+                definedVariables: true,
+                domains: [
+                    { name: 'a', value: '4' },
+                    { name: 'b', value: '3 - 5' },
+                ],
+            });
+
+            expect(question.solution).toBe(solution);
+            expect(question.wording).toBe(`<p>${wording}</p>`);
+        });
+
+        it.each(['{a}/({a}-{a})', 'Math.sqrt(-{a})'])(
+            'finishes, without a right answer, when %s never has a solution',
+            formula => {
+                const question = drawProblem(formula);
+                $eXeMathProblems.options[0] = {
+                    questions: [question],
+                    activeQuestion: 0,
+                    errorType: 1,
+                    errorRelative: 0.5,
+                };
+
+                expect($eXeMathProblems.validateAnswers('0', 0)).toBe(false);
+                expect($eXeMathProblems.validateAnswers('1', 0)).toBe(false);
+            }
+        );
+
+        // The editor refuses it now, but there may be projects with it. It
+        // stopped the activity from loading, and the ones after it on the page.
+        it('draws a variable that only the second answer has', () => {
+            const question = drawProblem('{a}+{b}|{a}+{c}', { wordingseg: '<p>{a} + {b}</p>', min: 2, max: 2 });
+
+            expect(question.solution).toBe('4|4');
+            expect(question.wording).toBe('<p>2 + 2</p>');
         });
 
         it('finishes when the domain of the variables gives zero', () => {

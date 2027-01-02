@@ -39,6 +39,15 @@ async function writeProblem(page: Page, problem: number, formula: string, wordin
     await page.evaluate(html => (window as any).tinymce.get('eCQwording').setContent(html), `<p>${wording}</p>`);
 }
 
+async function defineDomains(page: Page, ...domains: string[]) {
+    // A new question keeps this option as it was in the previous one.
+    const option = page.locator('#eCQDefinidedVariables');
+    if (!(await option.isChecked())) await page.locator('label[for="eCQDefinidedVariables"]').click();
+    for (const [position, domain] of domains.entries()) {
+        await page.locator('.MTOE-ValuesInput').nth(position).fill(domain);
+    }
+}
+
 async function addProblem(page: Page, problem: number, part: keyof typeof FORMULAS) {
     const wording = `Given z = {a} + {b}i and w = {c} − {d}i, what is the ${part} part of z · w?`;
     await writeProblem(page, problem, FORMULAS[part], wording);
@@ -55,6 +64,17 @@ async function saveAndCheckProblems(page: Page, ideviceId: string, count: number
         return binding.getComponent(id).htmlContent as string;
     }, ideviceId);
     expect(stored.match(/mathproblems-LinkWordings/g)).toHaveLength(count);
+}
+
+// Adding a question checks the current one first, as saving does.
+async function expectRefused(page: Page, warning: string) {
+    await page.locator('#eCQAdd').click();
+    const alert = page.locator('#modalAlert');
+    await expect(alert).toHaveAttribute('data-open', 'true');
+    await expect(alert).toContainText(warning);
+    await alert.locator('.modal-footer .close').click();
+    await expect(alert).toHaveAttribute('data-open', 'false');
+    await expect(page.locator('#eCQNumQuestions')).toHaveText('1');
 }
 
 test('Math problems can be saved and played when a solution is zero', async ({ authenticatedPage: page }) => {
@@ -101,9 +121,7 @@ test('Math problems keeps to the range of its numbers and accepts negative ones'
     await page.locator('#eCQmax').fill('5');
 
     await writeProblem(page, 2, '{a}-{b}', 'What is {a} − ({b})?');
-    await page.locator('label[for="eCQDefinidedVariables"]').click();
-    await page.locator('.MTOE-ValuesInput').nth(0).fill('5');
-    await page.locator('.MTOE-ValuesInput').nth(1).fill('-3');
+    await defineDomains(page, '5', '-3');
     await saveAndCheckProblems(page, ideviceId, 2);
 
     await page.locator('#mthpStartGame-0').click();
@@ -117,4 +135,52 @@ test('Math problems keeps to the range of its numbers and accepts negative ones'
     await page.locator('#mathBtnReply-0').click();
     await expect(page.locator('#mthpPHits-0')).toHaveText('2');
     await expect(page.locator('#mthpPErrors-0')).toHaveText('0');
+});
+
+test('Math problems poses only problems with a solution', async ({ authenticatedPage: page }) => {
+    const ideviceId = (await page.locator('#node-content .idevice_node.mathproblems').getAttribute('id'))!;
+    // Only the first number of {b} has a solution: with the others, it is the root of a negative number.
+    await writeProblem(page, 1, 'Math.sqrt({a}-{b})', 'What is the square root of {a} − {b}?');
+    await defineDomains(page, '10', '1, 11 - 14');
+
+    // Only the last one has a solution here: with the other, it is a division by zero.
+    await writeProblem(page, 2, '{a}/({a}-{b})', 'What is {a} / ({a} − {b})?');
+    await defineDomains(page, '4', '4 - 5');
+    await saveAndCheckProblems(page, ideviceId, 2);
+
+    await page.locator('#mthpStartGame-0').click();
+    await expect(page.locator('#mthpMultimedia-0')).toContainText('What is the square root of 10 − 1?');
+    await page.locator('#mthpEdAnswer-0').fill('3');
+    await page.locator('#mathBtnReply-0').click();
+    await expect(page.locator('#mthpPHits-0')).toHaveText('1');
+
+    await expect(page.locator('#mthpMultimedia-0')).toContainText('What is 4 / (4 − 5)?');
+    await page.locator('#mthpEdAnswer-0').fill('-4');
+    await page.locator('#mathBtnReply-0').click();
+    await expect(page.locator('#mthpPHits-0')).toHaveText('2');
+    await expect(page.locator('#mthpPErrors-0')).toHaveText('0');
+});
+
+test('Math problems refuses a question with other variables or without its numbers', async ({
+    authenticatedPage: page,
+}) => {
+    const sameVariables = 'The question text and the formula should have the same variables';
+    const ideviceId = (await page.locator('#node-content .idevice_node.mathproblems').getAttribute('id'))!;
+    await writeProblem(page, 1, '{a}+{c}', 'Add and subtract {a} and {b}');
+    await expectRefused(page, sameVariables);
+
+    await page.locator('#eCQformula').fill('{a}+{b}|{a}-{c}');
+    await expectRefused(page, sameVariables);
+
+    await page.locator('#eCQformula').fill('{a}+{b}|{a}-{b}');
+    await page.locator('#eCQmin').fill('');
+    await expectRefused(page, 'Only the Feedback is optional');
+
+    await page.locator('#eCQmin').fill('10');
+    await saveAndCheckProblems(page, ideviceId, 1);
+    await page.locator('#mthpStartGame-0').click();
+    await expect(page.locator('#mthpMultimedia-0')).toContainText('Add and subtract 10 and 10');
+    await page.locator('#mthpEdAnswer-0').fill('20|0');
+    await page.locator('#mathBtnReply-0').click();
+    await expect(page.locator('#mthpPHits-0')).toHaveText('1');
 });
