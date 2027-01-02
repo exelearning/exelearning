@@ -418,13 +418,22 @@ function normalizePagesFromOdeNavStructures(navStructures: RealOdeNavStructure[]
         }
     }
 
-    // Calculate levels
+    // Calculate levels. A broken project can have pages that are each other's ancestor
+    // (a parent cycle); without a guard the walk never ends and opening the project hangs,
+    // so the pages seem to vanish. Stop as soon as a page repeats and warn about it.
     function getLevel(pageId: string): number {
         let level = 0;
         let current = pageId;
-        while (parentMap.has(current)) {
+        const seen = new Set<string>();
+        while (parentMap.has(current) && !seen.has(current)) {
+            seen.add(current);
             level++;
             current = parentMap.get(current)!;
+        }
+        if (parentMap.has(current)) {
+            console.warn(
+                `[xml-parser] Ignoring a cyclic parent reference while opening the project (page "${current}" is its own ancestor).`,
+            );
         }
         return level;
     }
