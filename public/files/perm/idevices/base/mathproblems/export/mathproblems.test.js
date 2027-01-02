@@ -225,10 +225,10 @@ describe('mathproblems iDevice export', () => {
             ['10 to 5', { min: 10, max: 5 }, '5', '10'],
             ['5 to 10 with decimals', { min: 5, max: 10, decimals: 2 }, '5', '10'],
         ])('draws from the smallest to the highest number of the range %s', (_range, range, smallest, highest) => {
-            Math.random.mockReturnValue(0);
+            Math.random.mockReturnValueOnce(0);
             expect(drawProblem('{a}', range).solution).toBe(smallest);
 
-            Math.random.mockReturnValue(1 - Number.EPSILON);
+            Math.random.mockReturnValueOnce(1 - Number.EPSILON);
             expect(drawProblem('{a}', range).solution).toBe(highest);
         });
 
@@ -242,7 +242,7 @@ describe('mathproblems iDevice export', () => {
         ])('draws every number of the domain %s', (domain, numbers) => {
             const drawn = new Set();
             for (let i = 0; i < 100; i++) {
-                Math.random.mockReturnValue(i / 100);
+                Math.random.mockReturnValueOnce(i / 100);
                 drawn.add($eXeMathProblems.getRandomAllowedValue(domain));
             }
 
