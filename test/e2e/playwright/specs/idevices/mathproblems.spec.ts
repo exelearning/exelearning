@@ -161,9 +161,7 @@ test('Math problems poses only problems with a solution', async ({ authenticated
     await expect(page.locator('#mthpPErrors-0')).toHaveText('0');
 });
 
-test('Math problems refuses a question with other variables or without its numbers', async ({
-    authenticatedPage: page,
-}) => {
+test('Math problems refuses a question that it cannot pose', async ({ authenticatedPage: page }) => {
     const sameVariables = 'The question text and the formula should have the same variables';
     const ideviceId = (await page.locator('#node-content .idevice_node.mathproblems').getAttribute('id'))!;
     await writeProblem(page, 1, '{a}+{c}', 'Add and subtract {a} and {b}');
@@ -171,6 +169,9 @@ test('Math problems refuses a question with other variables or without its numbe
 
     await page.locator('#eCQformula').fill('{a}+{b}|{a}-{c}');
     await expectRefused(page, sameVariables);
+
+    await page.locator('#eCQformula').fill('{a}+{b}|2{a}-{b}');
+    await expectRefused(page, 'The formula is not correct');
 
     await page.locator('#eCQformula').fill('{a}+{b}|{a}-{b}');
     await page.locator('#eCQmin').fill('');
@@ -236,4 +237,20 @@ test('Math problems asks every question, one at a time', async ({ authenticatedP
     await page.waitForTimeout(3500);
     await expect(question).toContainText('Third question');
     await expect(page.locator('#mthpPErrors-0')).toHaveText('0');
+});
+
+test('Math problems moves a question that is cut and pasted', async ({ authenticatedPage: page }) => {
+    for (const problem of [1, 2, 3]) await writeProblem(page, problem, String(problem), `Question ${problem}`);
+    await page.locator('#eCQFirst').click();
+    await expect(page.locator('#eCQformula')).toHaveValue('1');
+    await page.locator('#eCQCut').click();
+    await page.locator('#eCQLast').click();
+    await expect(page.locator('#eCQformula')).toHaveValue('3');
+    await page.locator('#eCQPaste').click();
+    await expect(page.locator('#eCQformula')).toHaveValue('1');
+
+    await page.locator('#eCQFirst').click();
+    await expect(page.locator('#eCQformula')).toHaveValue('2');
+    await page.locator('#eCQNext').click();
+    await expect(page.locator('#eCQformula')).toHaveValue('3');
 });

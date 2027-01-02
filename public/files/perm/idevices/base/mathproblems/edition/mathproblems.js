@@ -563,7 +563,7 @@ var $exeDevice = {
         } else if ($exeDevice.typeEdit == 1) {
             $('#eCQPaste').hide();
             $exeDevice.typeEdit = -1;
-            $exeDevices.iDevice.gamification.helpers.exe.games.helpers(
+            $exeDevices.iDevice.gamification.helpers.arrayMove(
                 $exeDevice.questions,
                 $exeDevice.numberCutCuestion,
                 $exeDevice.active
@@ -666,6 +666,10 @@ var $exeDevice = {
             message = _('Only the Feedback is optional');
         } else if (p.wording.trim().length == 0) {
             message = _('Please write the question text');
+        } else if (!$exeDevice.isFormulaCorrect(p.formula, p.wording)) {
+            message = _(
+                'The formula is not correct. Use one letter for each variable, * to multiply, ** for powers and a point for decimals, as in 2*{a}**2+0.5'
+            );
         } else {
             const inWording = $exeDevice.getVariables(p.wording),
                 // Each answer of the formula: {a}+{b}|{a}-{b}
@@ -689,6 +693,29 @@ var $exeDevice = {
             message = false;
         }
         return message;
+    },
+
+    // Whether the activity can work out the formula and get what it seems to
+    // say. In JavaScript, 3^2 is not a power. A number takes the place of its
+    // variable, so 2{a} is 23 when a is 3: right only if the question shows it.
+    isFormulaCorrect: function (formula, wording) {
+        const text = wording.replace(/<[^>]*>/g, ''),
+            joined = formula.match(/(\d|\{[a-zA-z]\})\{[a-zA-z]\}/g) || [],
+            numbers = formula.replace(/\{[a-zA-z]\}/g, '1');
+        if (
+            /\^|\{\s*[\p{L}\d_]+\s*\}/u.test(numbers) ||
+            joined.some((pair) => !text.includes(pair))
+        ) {
+            return false;
+        }
+        return numbers.split('|').every((answer) => {
+            try {
+                // One item in a list: 0,5*1 would be two, and nothing, none.
+                return (0, eval)(`[${answer}]`).length == 1;
+            } catch (e) {
+                return false;
+            }
+        });
     },
 
     // The different variables of a text, in order, to compare them: {a},{b}

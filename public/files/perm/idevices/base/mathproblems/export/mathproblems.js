@@ -423,7 +423,13 @@ var $eXeMathProblems = {
         let mformula = nf.split('|'),
             solution = 0;
         for (let z = 0; z < mformula.length; z++) {
-            solution = eval(mformula[z]) * 1.0;
+            // The editor refuses a formula that is not correct, but there may
+            // be projects with one. It has no solution.
+            try {
+                solution = eval(mformula[z]) * 1.0;
+            } catch (e) {
+                solution = NaN;
+            }
             // No answer is right when there is no solution: nothing equals NaN.
             solutions.push(
                 isFinite(solution) ? parseFloat(solution.toFixed(2)) : NaN

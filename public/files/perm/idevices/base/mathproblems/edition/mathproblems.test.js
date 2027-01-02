@@ -105,6 +105,34 @@ describe('mathproblems iDevice (edition)', () => {
             expect($exeDevice.questions[0].formula).toBe('');
         });
 
+        it.each([
+            ['powers, functions and decimals', 'Math.sqrt({a}**2)*Math.max({b},0.5)', 'With {a} and {b}'],
+            ['digits after a variable', '{a}000+{b}.5', '{a} thousand and {b} and a half'],
+            ['digits before a variable that the text shows too', '1{a}+{a}{b}', 'Add 1{a} and <em>{a}</em>{b}'],
+            ['a list of numbers', '[31,28,31][{a}-1]', 'How many days does the month {a} have?'],
+        ])('accepts a formula with %s', (_case, formula, wording) => {
+            expect(validate(formula, wording)).toBe(true);
+        });
+
+        // None of them gives what the author means, and some stop the activity.
+        it.each([
+            ['a variable of several letters', '{base}*2', 'Twice {b}'],
+            ['a variable with the name of a property of the page', '{length}*2', 'Twice {length}'],
+            ['a power that is not one', '{a}^2', 'The square of {a}'],
+            ['no sign between a number and a variable', '2{a}', 'Twice {a}'],
+            ['no sign between two variables', '{a}+{a}{b}', 'Add {a} to {a} times {b}'],
+            ['no sign before a parenthesis', '2({a}+1)', 'Twice the number after {a}'],
+            ['a comma for the decimals', '{a}*0,5', 'Half of {a}'],
+            ['a parenthesis left open', '({a}+1)*(2', 'With {a}'],
+            ['a function that does not exist', 'sqrt({a})', 'The square root of {a}'],
+            ['a second answer that is not correct', '{a}|{a}*', 'With {a}'],
+            ['an empty answer', '5|', 'What is 5?'],
+        ])('refuses a formula with %s', (_case, formula, wording) => {
+            expect(validate(formula, wording)).toBe(false);
+            expect(eXe.app.getLastAlert()).toMatch(/^The formula is not correct\./);
+            expect($exeDevice.questions[0].formula).toBe('');
+        });
+
         it.each(['#eCQmin', '#eCQmax'])('refuses a question without the number of %s', field => {
             $(field).val('');
 
@@ -121,6 +149,24 @@ describe('mathproblems iDevice (edition)', () => {
             $('.MTOE-ValuesInput').val('1 - 5');
 
             expect($exeDevice.validateQuestion()).toBe(true);
+        });
+    });
+
+    describe('pasteQuestion', () => {
+        it('moves the question that was cut', () => {
+            const helpers = global.$exeDevices.iDevice.gamification.helpers;
+            helpers.arrayMove = (list, from, to) => list.splice(to, 0, list.splice(from, 1)[0]);
+            vi.spyOn($exeDevice, 'validateQuestion').mockReturnValue(true);
+            $exeDevice.questions = ['1', '2', '3'].map(formula => ({ ...$exeDevice.getCuestionDefault(), formula }));
+            $exeDevice.active = 0;
+
+            $exeDevice.cutQuestion();
+            $exeDevice.lastQuestion();
+            $exeDevice.pasteQuestion();
+
+            expect($exeDevice.questions.map(question => question.formula)).toEqual(['2', '3', '1']);
+            expect($('#eCQformula').val()).toBe('1');
+            delete helpers.arrayMove;
         });
     });
 

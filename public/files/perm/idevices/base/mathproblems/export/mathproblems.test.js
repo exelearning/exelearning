@@ -202,6 +202,16 @@ describe('mathproblems iDevice export', () => {
             expect(question.wording).toBe('<p>2 + 2</p>');
         });
 
+        // The same happened with a formula that is not correct. Only its own
+        // problem is left without a right answer now.
+        it.each(['{base}*2', '({a}+1', 'sqrt({a})'])('draws the other problems when a formula is %s', formula => {
+            const questions = [formula, '{a}+1'].map(formula => ({ formula, wordingseg: '', min: 2, max: 2, decimals: 0 }));
+
+            $eXeMathProblems.loadProblems({ questions });
+
+            expect(questions.map(question => question.solution)).toEqual(['NaN', '3']);
+        });
+
         it('finishes when the domain of the variables gives zero', () => {
             const question = drawProblem('{a}*{b}', {
                 definedVariables: true,
