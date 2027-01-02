@@ -244,6 +244,73 @@ describe('mathproblems iDevice (edition)', () => {
         });
     });
 
+    describe('the number of questions', () => {
+        const count = () => $('#eCQNumeroPercentaje').text();
+
+        beforeEach(() => {
+            $('#mathproblemsQEIdeviceForm').append(`
+                <input type="number" id="eCQPercentajeQuestions" value="100" />
+                <span id="eCQNumeroPercentaje">1/1</span>
+                <input type="text" id="eCQNumberQuestion" value="1" />`);
+            vi.spyOn($exeDevice, 'validateQuestion').mockReturnValue(true);
+            $exeDevice.questions = ['1', '2', '3'].map(formula => ({ ...$exeDevice.getCuestionDefault(), formula }));
+            $exeDevice.addEvents();
+        });
+
+        it.each([
+            ['100', '3/3'],
+            ['50', '2/3'],
+            ['1', '1/3'],
+        ])('shows how many questions the %s percent is', (percentage, questions) => {
+            $('#eCQPercentajeQuestions').val(percentage).trigger('keyup');
+
+            expect(count()).toBe(questions);
+        });
+
+        it('counts a question that is copied and pasted', () => {
+            $exeDevice.copyQuestion();
+            $exeDevice.pasteQuestion();
+
+            expect(count()).toBe('4/4');
+        });
+
+        it('counts the first question of a new activity', () => {
+            $exeDevice.questions = [];
+            $('#eCQPercentajeQuestions').trigger('click');
+
+            expect(count()).toBe('1/1');
+        });
+
+        function goTo(number) {
+            $('#eCQNumberQuestion').val(number).trigger($.Event('keyup', { keyCode: 13 }));
+            return [$('#eCQNumberQuestion').val(), $('#eCQformula').val()];
+        }
+
+        it.each([
+            ['3', '3'],
+            ['9', '3'],
+            ['0', '2'],
+            ['x', '2'],
+        ])('goes from question 2 to %s and shows question %s', (number, question) => {
+            goTo('2');
+
+            expect(goTo(number)).toEqual([question, question]);
+        });
+
+        it('waits for the Enter key, because the number may not be finished', () => {
+            $('#eCQNumberQuestion').val('3').trigger($.Event('keyup', { keyCode: 51 }));
+
+            expect($exeDevice.active).toBe(0);
+        });
+
+        it('stays in a question that is not correct', () => {
+            $('#eCQformula').val('{a}^2');
+            $exeDevice.validateQuestion.mockReturnValue(false);
+
+            expect(goTo('2')).toEqual(['1', '{a}^2']);
+        });
+    });
+
     describe('edition lifecycle teardown', () => {
         it('rebuilds the variables while the edition is open', () => {
             $exeDevice.addEvents();

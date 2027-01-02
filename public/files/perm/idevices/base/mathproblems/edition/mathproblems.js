@@ -542,6 +542,7 @@ var $exeDevice = {
                 $exeDevice.clipBoard
             );
             $exeDevice.showQuestion($exeDevice.active);
+            $exeDevice.updateQuestionsNumber();
         } else if ($exeDevice.typeEdit == 1) {
             $('#eCQPaste').hide();
             $exeDevice.typeEdit = -1;
@@ -608,9 +609,10 @@ var $exeDevice = {
         if (isNaN(percentaje)) return;
 
         percentaje = Math.max(1, Math.min(percentaje, 100));
-        const totalQuestions = $exeDevice.questions.length,
+        // The first question of a new activity is not in the list until it is checked.
+        const totalQuestions = Math.max(1, $exeDevice.questions.length),
             num = Math.max(1, Math.round((percentaje * totalQuestions) / 100));
-        $('#eCQPercentajeQuestions').text(num + '/' + totalQuestions);
+        $('#eCQNumeroPercentaje').text(num + '/' + totalQuestions);
     },
 
     removeTags: function (str) {
@@ -1120,6 +1122,18 @@ var $exeDevice = {
             this.value = this.value > 100 ? 100 : this.value;
             this.value = this.value < 1 ? 1 : this.value;
             $exeDevice.updateQuestionsNumber();
+        });
+
+        $('#eCQNumberQuestion').on('keyup', function (e) {
+            if (e.keyCode != 13) return;
+            const num = parseInt($(this).val());
+            if (num > 0 && $exeDevice.validateQuestion()) {
+                $exeDevice.active =
+                    Math.min(num, $exeDevice.questions.length) - 1;
+                $exeDevice.showQuestion($exeDevice.active);
+            } else {
+                $(this).val($exeDevice.active + 1);
+            }
         });
 
         $('#eCQPercentajeError').on('keyup', function () {

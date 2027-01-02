@@ -258,9 +258,11 @@ test('Math problems asks every question, one at a time', async ({ authenticatedP
     await expect(page.locator('#mthpPErrors-0')).toHaveText('0');
 });
 
-test('Math problems moves a question that is cut and pasted', async ({ authenticatedPage: page }) => {
+test('Math problems finds a question by its number and moves it', async ({ authenticatedPage: page }) => {
     for (const problem of [1, 2, 3]) await writeProblem(page, problem, String(problem), `Question ${problem}`);
-    await page.locator('#eCQFirst').click();
+    await expect(page.locator('#eCQNumeroPercentaje')).toHaveText('3/3');
+    await page.locator('#eCQNumberQuestion').fill('1');
+    await page.locator('#eCQNumberQuestion').press('Enter');
     await expect(page.locator('#eCQformula')).toHaveValue('1');
     await page.locator('#eCQCut').click();
     await page.locator('#eCQLast').click();
