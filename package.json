@@ -89,7 +89,7 @@
     "css-tree": "3.2.1",
     "dotenv": "^18.0.10",
     "elysia": "^1.4.34",
-    "fast-xml-parser": "^5.12.1",
+    "fast-xml-parser": "^5.12.2",
     "fflate": "^0.8.4",
     "fs-extra": "^11.4.1",
     "fzstd": "0.1.1",
