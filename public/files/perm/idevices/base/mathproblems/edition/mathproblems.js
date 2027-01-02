@@ -59,6 +59,7 @@ var $exeDevice = {
     refreshTranslations: function () {
         this.ci18n = {
             msgReply: c_('Reply'),
+            msgIndicateWord: c_('Please write the answer'),
             msgSubmit: c_('Submit'),
             msgEnterCode: c_('Enter the access code'),
             msgErrorCode: c_('The access code is not correct'),

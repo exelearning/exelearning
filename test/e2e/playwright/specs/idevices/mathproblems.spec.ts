@@ -228,6 +228,12 @@ test('Math problems asks every question, one at a time', async ({ authenticatedP
     await expect(page.locator('#mthpPHits-0')).toHaveText('1', { timeout: 10000 });
     await expect(question).toContainText('Second question');
 
+    // The activity waits for an answer that is not finished.
+    await page.locator('#mthpEdAnswer-0').fill('2-');
+    await page.locator('#mathBtnReply-0').click();
+    await expect(page.locator('#mthpMessageDiv-0')).toHaveText('Please write the answer');
+    await expect(question).toContainText('Second question');
+
     // Moving on does not wait for the solution, which is shown for three seconds.
     await page.locator('#mthpEdAnswer-0').fill('2');
     await page.locator('#mathBtnReply-0').click();

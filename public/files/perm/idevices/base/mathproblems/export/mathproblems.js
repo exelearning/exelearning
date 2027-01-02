@@ -530,7 +530,6 @@ var $eXeMathProblems = {
                     </div>
                     <div class="MTHP-Multimedia" id="mthpMultimedia-${instance}"></div>
                     <div class="MTHP-Message" id="mthpMessageDiv-${instance}">
-                        <div class="sr-av">${msgs.msgAuthor}:</div>
                         <p id="mthpMessage-${instance}"></p>
                     </div>
                     <div class="MTHP-DivReply" id="mthpDivReply-${instance}">
@@ -656,15 +655,6 @@ var $eXeMathProblems = {
             answord = $('#mthpEdAnswer-' + instance).val(),
             respuestas = [];
 
-        if (answord.length == 0) {
-            $eXeMathProblems.showMessage(
-                1,
-                mOptions.msgs.msgIndicateWord,
-                instance
-            );
-            return;
-        }
-
         if (!mOptions.gameActived || mOptions.gameOver) {
             return;
         }
@@ -672,9 +662,27 @@ var $eXeMathProblems = {
         answord = answord.replace(/,/g, '.');
         let answords = answord.split('|');
         for (let j = 0; j < answords.length; j++) {
-            let answer = eval(answords[j]) * 1.0;
+            let answer = NaN;
+            try {
+                answer = eval(answords[j]) * 1.0;
+            } catch (e) {
+                // It is not finished, as in 5-
+            }
             answer = parseFloat(answer.toFixed(2));
             respuestas.push(answer);
+        }
+
+        // Nothing is written, or it is not a number. When the time has run out,
+        // it is too late to ask for it.
+        if (respuestas.some(isNaN)) {
+            if (mOptions.activeCounter) {
+                $eXeMathProblems.showMessage(
+                    1,
+                    mOptions.msgs.msgIndicateWord,
+                    instance
+                );
+            }
+            return;
         }
 
         if (
@@ -997,7 +1005,6 @@ var $eXeMathProblems = {
                 $eXeMathProblems.uptateTime(mOptions.counter, instance);
                 if (mOptions.counter <= 0) {
                     mOptions.activeCounter = false;
-                    // First, because an unfinished answer raises an error.
                     $eXeMathProblems.waitForNextQuestion(instance);
                     $eXeMathProblems.answerQuestion(instance);
                     return;

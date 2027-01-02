@@ -348,7 +348,7 @@ describe('mathproblems iDevice export', () => {
                 timeShowSolution: 3,
                 itinerary: {},
                 scorm: {},
-                msgs: { msgSuccesses: '', msgFailures: '' },
+                msgs: { msgSuccesses: '', msgFailures: '', msgIndicateWord: 'Please write the answer' },
             };
             document.body.innerHTML = $eXeMathProblems.createInterfaceMathP(0);
             $eXeMathProblems.addEvents(0);
@@ -409,13 +409,11 @@ describe('mathproblems iDevice export', () => {
             play('1', '2', '3');
             $('#mthpEdAnswer-0').val(answer);
 
-            try {
-                vi.advanceTimersByTime(5000);
-            } catch (error) {
-                expect(error).toBeInstanceOf(SyntaxError);
-            }
+            vi.advanceTimersByTime(5000);
             expect($eXeMathProblems.options[0].hits).toBe(hits);
             expect(shown()).toBe('Question 1');
+            // It is too late to ask for the answer.
+            expect($('#mthpMessage-0').text()).not.toContain('Please write');
             vi.advanceTimersByTime(3000);
             expect(shown()).toBe('Question 2');
         });
@@ -424,6 +422,27 @@ describe('mathproblems iDevice export', () => {
             play('1.5|2.5', '2');
             reply(answer);
 
+            expect($eXeMathProblems.options[0]).toMatchObject({ hits: 1, errors: 0 });
+        });
+
+        it.each([
+            ['right', 'only one of two solutions', '2.5', { hits: 1, errors: 0 }],
+            ['wrong', 'one of two solutions and another number', '2.5|3', { hits: 0, errors: 1 }],
+        ])('counts as %s %s', (_result, _case, answer, score) => {
+            play('1.5|2.5', '2');
+            reply(answer);
+
+            expect($eXeMathProblems.options[0]).toMatchObject(score);
+        });
+
+        it.each(['', ' ', '1-', '1|', 'x'])('asks for the answer, and waits for it, after %j', answer => {
+            play('1', '2');
+            reply(answer);
+
+            expect($('#mthpMessageDiv-0').text().trim()).toBe('Please write the answer');
+            vi.advanceTimersByTime(4000);
+            expect(shown()).toBe('Question 1');
+            reply('1');
             expect($eXeMathProblems.options[0]).toMatchObject({ hits: 1, errors: 0 });
         });
     });

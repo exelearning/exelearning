@@ -290,3 +290,18 @@ describe('mathproblems minimum score text', () => {
         expect(device.ci18n.msgPassScore).toBe('Minimum score needed to pass this activity: %s');
     });
 });
+
+// Without them, screen readers read "undefined:" before each message, and
+// nothing happened after replying with nothing.
+describe('mathproblems texts of the activity', () => {
+    it('saves every text that the activity uses', () => {
+        global.$exeDevice = undefined;
+        const device = global.loadIdevice(join(__dirname, 'mathproblems.js'));
+        device.refreshTranslations();
+        const activity = readFileSync(join(__dirname, '../export/mathproblems.js'), 'utf-8');
+        const used = new Set([...activity.matchAll(/msgs\.(\w+)/g)].map(match => match[1]));
+
+        expect(used).toContain('msgIndicateWord');
+        expect([...used].filter(text => !device.ci18n[text])).toEqual([]);
+    });
+});
