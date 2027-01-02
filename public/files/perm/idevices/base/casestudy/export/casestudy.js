@@ -133,9 +133,45 @@ var $casestudy = {
             </dl>`;
     },
 
+    feedbackIdCount: 0,
+
+    /**
+     * Link the feedback button to its feedback and expose its state to
+     * assistive technologies (aria-controls / aria-expanded). Kept inside
+     * the iDevice: the toggler is a candidate shared component for #2769.
+     * @param {jQuery} $btn - The feedback toggle button
+     */
+    initFeedbackState: function ($btn) {
+        const button = $btn[0];
+        const feedbackEl = $btn.closest('.CSP-ActivityDiv').find('.CSP-FeedbackText')[0];
+        if (!button || !feedbackEl) return;
+        if (!feedbackEl.id) {
+            let id;
+            do {
+                $casestudy.feedbackIdCount += 1;
+                id = `exe-casestudy-feedback-${$casestudy.feedbackIdCount}`;
+            } while (document.getElementById(id));
+            feedbackEl.id = id;
+        }
+        button.setAttribute('aria-controls', feedbackEl.id);
+        $casestudy.setFeedbackState($btn, $(feedbackEl).is(':visible'));
+    },
+
+    /**
+     * Update the state of the feedback button.
+     * @param {jQuery} $btn
+     * @param {boolean} expanded - Whether the feedback is now shown
+     */
+    setFeedbackState: function ($btn, expanded) {
+        if ($btn[0]) $btn[0].setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    },
+
     addEvents: function (data) {
         $(`.CSP-FeedbackBtn`).each(function () {
             const $btn = $(this);
+            if (!$btn.attr('aria-controls')) {
+                $casestudy.initFeedbackState($btn);
+            }
             if ($btn.attr('data-text-a')) return;
             const [textA, textB = textA] = $btn.val().split('|');
             $btn.val(textA).attr('data-text-a', textA).attr('data-text-b', textB);
@@ -145,8 +181,13 @@ var $casestudy = {
             const $btn = $(this);
             const $activityDiv = $btn.closest('.CSP-ActivityDiv');
             const $fb = $activityDiv.find('.CSP-FeedbackText');
+            // Ignore clicks while the feedback is still animating: queued
+            // slideToggle animations would otherwise leave aria-expanded out
+            // of sync with the final visibility (as Text and Markdown Text do).
+            if ($fb.is(':animated')) return;
             const isVisible = $fb.is(':visible');
             $btn.val(isVisible ? $btn.attr('data-text-a') : $btn.attr('data-text-b'));
+            $casestudy.setFeedbackState($btn, !isVisible);
             $fb.slideToggle(200, function () {
                 $exeDevices.iDevice.gamification.math.updateLatex(
                     '.CSP-FeedbackText'

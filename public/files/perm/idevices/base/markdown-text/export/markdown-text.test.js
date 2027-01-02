@@ -446,4 +446,78 @@ describe('markdown-text iDevice export', () => {
       expect(result).toContain('More text');
     });
   });
+
+  describe('feedback button state (aria-controls / aria-expanded)', () => {
+    let origIs;
+    let origFxOff;
+    const build = (feedbackId = '') => {
+      document.body.innerHTML =
+        '<div id="idev-1"><div class="exe-markdown-template">' +
+        '<p>Text</p>' +
+        '<div class="iDevice_buttons feedback-button js-required"><input type="button" class="feedbacktooglebutton" value="Show|Hide"></div>' +
+        `<div class="feedback js-feedback js-hidden"${feedbackId ? ` id="${feedbackId}"` : ''} style="display: none;"><p>Answer</p></div>` +
+        '</div></div>';
+    };
+    const render = () => {
+      $markdowntext.renderBehaviour({ ideviceId: 'idev-1' });
+    };
+
+    beforeEach(() => {
+      // happy-dom/jsdom have no layout, so jQuery's :visible is always false:
+      // read the inline display instead.
+      origIs = $.fn.is;
+      $.fn.is = function (selector) {
+        if (selector === ':visible') return this.length > 0 && this[0].style.display !== 'none';
+        return origIs.call(this, selector);
+      };
+      origFxOff = $.fx.off;
+      $.fx.off = true;
+      build();
+    });
+
+    afterEach(() => {
+      $.fn.is = origIs;
+      $.fx.off = origFxOff;
+      document.body.innerHTML = '';
+    });
+
+    it('links the button to its feedback, collapsed, when rendered', () => {
+      render();
+      const btn = document.querySelector('.feedbacktooglebutton');
+      const feedback = document.querySelector('.feedback');
+      expect(feedback.id).toMatch(/^exe-markdown-feedback-\d+$/);
+      expect(btn.getAttribute('aria-controls')).toBe(feedback.id);
+      expect(btn.getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('keeps an id the feedback already has', () => {
+      build('author-feedback');
+      render();
+      expect(document.querySelector('.feedback').id).toBe('author-feedback');
+      expect(document.querySelector('.feedbacktooglebutton').getAttribute('aria-controls')).toBe('author-feedback');
+    });
+
+    it('does not reuse an id already present in the document', () => {
+      const taken = document.createElement('div');
+      taken.id = `exe-markdown-feedback-${$markdowntext.feedbackIdCount + 1}`;
+      document.body.appendChild(taken);
+      render();
+      const feedback = document.querySelector('.feedback');
+      expect(feedback.id).not.toBe(taken.id);
+      expect(document.querySelectorAll(`[id="${feedback.id}"]`).length).toBe(1);
+      expect(document.querySelector('.feedbacktooglebutton').getAttribute('aria-controls')).toBe(feedback.id);
+    });
+
+    it('reports the state when the feedback is shown and hidden', () => {
+      render();
+      const btn = document.querySelector('.feedbacktooglebutton');
+      $(btn).trigger('click');
+      expect(btn.getAttribute('aria-expanded')).toBe('true');
+      expect(btn.value).toBe('Hide');
+      $markdowntext.working = false;
+      $(btn).trigger('click');
+      expect(btn.getAttribute('aria-expanded')).toBe('false');
+      expect(btn.value).toBe('Show');
+    });
+  });
 });
