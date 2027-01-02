@@ -210,20 +210,80 @@ describe('mathproblems iDevice (edition)', () => {
     });
 
     describe('pasteQuestion', () => {
-        it('moves the question that was cut', () => {
-            const helpers = global.$exeDevices.iDevice.gamification.helpers;
-            helpers.arrayMove = (list, from, to) => list.splice(to, 0, list.splice(from, 1)[0]);
-            vi.spyOn($exeDevice, 'validateQuestion').mockReturnValue(true);
+        const formulas = () => $exeDevice.questions.map(question => question.formula);
+        const helpers = () => global.$exeDevices.iDevice.gamification.helpers;
+
+        beforeEach(() => {
+            helpers().arrayMove = (list, from, to) => list.splice(to, 0, list.splice(from, 1)[0]);
+            vi.spyOn($exeDevice, 'validateQuestion').mockImplementation(() => {
+                const question = { ...$exeDevice.questions[$exeDevice.active], formula: $('#eCQformula').val() };
+                if (question.formula) $exeDevice.questions[$exeDevice.active] = question;
+                return question.formula != '';
+            });
             $exeDevice.questions = ['1', '2', '3'].map(formula => ({ ...$exeDevice.getCuestionDefault(), formula }));
             $exeDevice.active = 0;
+            $exeDevice.showQuestion(0);
+        });
 
+        afterEach(() => {
+            delete helpers().arrayMove;
+        });
+
+        it('moves the question that was cut', () => {
             $exeDevice.cutQuestion();
             $exeDevice.lastQuestion();
             $exeDevice.pasteQuestion();
 
-            expect($exeDevice.questions.map(question => question.formula)).toEqual(['2', '3', '1']);
+            expect(formulas()).toEqual(['2', '3', '1']);
             expect($('#eCQformula').val()).toBe('1');
-            delete helpers.arrayMove;
+        });
+
+        it.each([
+            ['cutQuestion', ['22', '1', '3']],
+            ['copyQuestion', ['1', '22', '1', '3']],
+        ])('keeps the changes in the question where it is pasted after %s', (method, pasted) => {
+            $exeDevice[method]();
+            $exeDevice.nextQuestion();
+            $('#eCQformula').val('22');
+            $exeDevice.pasteQuestion();
+
+            expect(formulas()).toEqual(pasted);
+            expect($('#eCQformula').val()).toBe('1');
+        });
+
+        it.each(['cutQuestion', 'copyQuestion'])('waits after %s until the open question is correct', method => {
+            $exeDevice[method]();
+            $exeDevice.nextQuestion();
+            $('#eCQformula').val('');
+            $exeDevice.pasteQuestion();
+            expect(formulas()).toEqual(['1', '2', '3']);
+            expect($('#eCQformula').val()).toBe('');
+
+            $('#eCQformula').val('2');
+            $exeDevice.pasteQuestion();
+            expect(formulas()).toContain('1');
+            expect($('#eCQformula').val()).toBe('1');
+        });
+
+        // The one that was cut is not in the game that has just been imported.
+        it.each([
+            ['cutQuestion', ['8', '9'], true],
+            ['copyQuestion', ['8', '1', '9'], false],
+        ])('pastes in an imported game only what was copied: %s', (method, pasted, isHidden) => {
+            helpers().isJsonString = JSON.parse;
+            vi.spyOn($exeDevice, 'updateFieldGame').mockImplementation(({ questions }) => {
+                Object.assign($exeDevice, { questions, active: 0 });
+            });
+            $exeDevice.lastQuestion();
+            $exeDevice.firstQuestion();
+            $exeDevice[method]();
+            const questions = ['8', '9'].map(formula => ({ ...$exeDevice.getCuestionDefault(), formula }));
+            $exeDevice.importGame(JSON.stringify({ typeGame: 'MathProblems', questions }));
+
+            expect($('#eCQPaste').css('display') == 'none').toBe(isHidden);
+            $exeDevice.pasteQuestion();
+            expect(formulas()).toEqual(pasted);
+            delete helpers().isJsonString;
         });
     });
 

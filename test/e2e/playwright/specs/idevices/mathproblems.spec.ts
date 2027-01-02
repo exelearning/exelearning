@@ -267,11 +267,13 @@ test('Math problems finds a question by its number and moves it', async ({ authe
     await page.locator('#eCQCut').click();
     await page.locator('#eCQLast').click();
     await expect(page.locator('#eCQformula')).toHaveValue('3');
+    // Pasting shows another question, but this change is not lost.
+    await page.locator('#eCQformula').fill('33');
     await page.locator('#eCQPaste').click();
     await expect(page.locator('#eCQformula')).toHaveValue('1');
 
     await page.locator('#eCQFirst').click();
     await expect(page.locator('#eCQformula')).toHaveValue('2');
     await page.locator('#eCQNext').click();
-    await expect(page.locator('#eCQformula')).toHaveValue('3');
+    await expect(page.locator('#eCQformula')).toHaveValue('33');
 });

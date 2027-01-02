@@ -534,6 +534,8 @@ var $exeDevice = {
     },
 
     pasteQuestion: function () {
+        // It shows another question, so the changes in this one are kept first.
+        if (!$exeDevice.validateQuestion()) return;
         if ($exeDevice.typeEdit == 0) {
             $exeDevice.active++;
             $exeDevice.questions.splice(
@@ -1377,6 +1379,11 @@ var $exeDevice = {
 
         game.id = $exeDevice.getIdeviceID();
         $exeDevice.updateFieldGame(game);
+        // The question that was cut is not in this game.
+        if ($exeDevice.typeEdit == 1) {
+            $exeDevice.typeEdit = -1;
+            $('#eCQPaste').hide();
+        }
         let instructions = game.instructionsExe || game.instructions || '',
             tAfter = game.textAfter || '',
             textFeedBack = game.textFeedBack || '';
