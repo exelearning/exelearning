@@ -231,6 +231,23 @@ describe('mathproblems iDevice export', () => {
             Math.random.mockReturnValue(1 - Number.EPSILON);
             expect(drawProblem('{a}', range).solution).toBe(highest);
         });
+
+        it.each([
+            ['0 - 0.3', [0, 0.1, 0.2, 0.3]],
+            ['-0.3 - 0.3', [-0.3, -0.2, -0.1, 0, 0.1, 0.2, 0.3]],
+            ['0 - 0.6 # 0.2', [0, 0.2, 0.4, 0.6]],
+            ['0 - 1 # 0.4', [0, 0.4, 0.8]],
+            ['0 - 0.4, !0.1 - 0.3', [0, 0.4]],
+            ['1 - 4, !2', [1, 3, 4]],
+        ])('draws every number of the domain %s', (domain, numbers) => {
+            const drawn = new Set();
+            for (let i = 0; i < 100; i++) {
+                Math.random.mockReturnValue(i / 100);
+                drawn.add($eXeMathProblems.getRandomAllowedValue(domain));
+            }
+
+            expect([...drawn]).toEqual(numbers);
+        });
     });
 
     // The editor never reloads the document between pages, and a game's ids

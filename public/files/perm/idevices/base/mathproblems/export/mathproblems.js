@@ -253,7 +253,10 @@ var $eXeMathProblems = {
 
                         let step = 1 / Math.pow(10, minDecimals);
 
-                        for (let i = start; i <= end; i += step) {
+                        // Half a step more, or the last number may be left out:
+                        // 0.1 + 0.1 + 0.1 is 0.30000000000000004. The rounded
+                        // value is the one that must not go past the end.
+                        for (let i = start; i <= end + step / 2; i += step) {
                             let value = Number(i.toFixed(minDecimals));
                             if (value <= end) {
                                 let cleanValue = Number(
@@ -296,7 +299,8 @@ var $eXeMathProblems = {
             decimalsInEnd
         );
 
-        for (let i = start; i <= end; i += step) {
+        // Half a step more, as in processSimpleExpression.
+        for (let i = start; i <= end + step / 2; i += step) {
             let value = Number(i.toFixed(maxDecimals));
             if (value <= end) {
                 let cleanValue = Number(
