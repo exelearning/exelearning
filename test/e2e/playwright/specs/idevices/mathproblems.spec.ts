@@ -184,3 +184,28 @@ test('Math problems refuses a question with other variables or without its numbe
     await page.locator('#mathBtnReply-0').click();
     await expect(page.locator('#mthpPHits-0')).toHaveText('1');
 });
+
+test('Math problems applies the margin of error to a negative solution', async ({ authenticatedPage: page }) => {
+    const ideviceId = (await page.locator('#node-content .idevice_node.mathproblems').getAttribute('id'))!;
+    const options = page.locator('#gameQEIdeviceForm fieldset').filter({ has: page.locator('#eCQRelative') });
+    await options.locator('legend a').click();
+    await page.locator('label[for="eCQRelative"]').click();
+    await page.locator('#eCQPercentajeRelative').fill('0.1');
+    await writeProblem(page, 1, '{a}-{b}', 'What is {a} − {b}?');
+    await defineDomains(page, '1', '11');
+    await writeProblem(page, 2, '{a}-{b}', 'What is {a} − {b}, more or less?');
+    await defineDomains(page, '1', '11');
+    await saveAndCheckProblems(page, ideviceId, 2);
+
+    await page.locator('#mthpStartGame-0').click();
+    await expect(page.locator('#mthpMultimedia-0')).toContainText('What is 1 − 11?');
+    await page.locator('#mthpEdAnswer-0').fill('-10');
+    await page.locator('#mathBtnReply-0').click();
+    await expect(page.locator('#mthpPHits-0')).toHaveText('1');
+
+    await expect(page.locator('#mthpMultimedia-0')).toContainText('What is 1 − 11, more or less?');
+    await page.locator('#mthpEdAnswer-0').fill('-9');
+    await page.locator('#mathBtnReply-0').click();
+    await expect(page.locator('#mthpPHits-0')).toHaveText('2');
+    await expect(page.locator('#mthpPErrors-0')).toHaveText('0');
+});

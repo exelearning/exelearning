@@ -292,6 +292,26 @@ describe('mathproblems iDevice export', () => {
         });
     });
 
+    // A relative margin was negative with a negative solution, so not even the
+    // exact answer was right.
+    describe('the margin of error', () => {
+        it.each([
+            ['10 % of 10', { errorType: 1, errorRelative: 0.1 }, '10', ['9', '10', '11'], ['8.99', '11.01']],
+            ['10 % of -10', { errorType: 1, errorRelative: 0.1 }, '-10', ['-9', '-10', '-11'], ['-8.99', '-11.01', '10']],
+            ['10 % of 0.7', { errorType: 1, errorRelative: 0.1 }, '0.7', ['0.63', '0.77'], ['0.62', '0.78']],
+            ['0.05', { errorType: 2, errorAbsolute: 0.05 }, '12.35', ['12.3', '12.4'], ['12.29', '12.41']],
+            ['nothing', { errorType: 0 }, '-10', ['-10'], ['-9.99', '-10.01', '10']],
+        ])('accepts the answers up to %s away, and no others', (_margin, margin, solution, right, wrong) => {
+            const isRight = answer => {
+                $eXeMathProblems.options[0] = { questions: [{ solution }], activeQuestion: 0, ...margin };
+                return $eXeMathProblems.validateAnswers(answer, 0);
+            };
+
+            expect(right.filter(isRight)).toEqual(right);
+            expect(wrong.filter(isRight)).toEqual([]);
+        });
+    });
+
     // The editor never reloads the document between pages, and a game's ids
     // are numbered by position: the next page's first game takes the ids this
     // one had. The clock used to find that game by id and run it, counting

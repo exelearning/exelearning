@@ -720,10 +720,11 @@ var $eXeMathProblems = {
                 if (mOptions.errorType > 0) {
                     error =
                         mOptions.errorType == 1
-                            ? sSolutions[j] * mOptions.errorRelative
+                            ? Math.abs(sSolutions[j]) * mOptions.errorRelative
                             : mOptions.errorAbsolute;
                 }
-                if (Math.abs(sAnswords[i] - sSolutions[j]) <= error) {
+                // Decimals are not exact: 12.4 - 12.35 is 0.05000000000000071.
+                if (Math.abs(sAnswords[i] - sSolutions[j]) - 1e-9 <= error) {
                     found = true;
                     sSolutions.splice(j, 1);
                     break;
