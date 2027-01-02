@@ -414,8 +414,27 @@ describe('mathproblems iDevice export', () => {
             expect(shown()).toBe('Question 1');
             // It is too late to ask for the answer.
             expect($('#mthpMessage-0').text()).not.toContain('Please write');
+            // And to answer.
+            expect($('#mthpEdAnswer-0').prop('disabled')).toBe(true);
+            reply('1');
+            expect($eXeMathProblems.options[0]).toMatchObject({ hits, errors: 0 });
             vi.advanceTimersByTime(3000);
             expect(shown()).toBe('Question 2');
+            expect($('#mthpEdAnswer-0').prop('disabled')).toBe(false);
+            reply('2');
+            expect($eXeMathProblems.options[0].hits).toBe(hits + 1);
+        });
+
+        // As with its clock, below.
+        it("leaves the next page's game alone while the solution is shown", () => {
+            play('1');
+            reply('1');
+            play('1', '2');
+
+            vi.advanceTimersByTime(3000);
+
+            expect($eXeMathProblems.gameOver).not.toHaveBeenCalled();
+            expect(shown()).toBe('Question 1');
         });
 
         it.each(['1.5|2.5', '1,5|2,5', '2,5|1.5'])('accepts two answers written as %s', answer => {
@@ -444,6 +463,25 @@ describe('mathproblems iDevice export', () => {
             expect(shown()).toBe('Question 1');
             reply('1');
             expect($eXeMathProblems.options[0]).toMatchObject({ hits: 1, errors: 0 });
+        });
+
+        // -10 is near both solutions, and -9 only near the first one.
+        it.each([
+            ['-10|-11', ['-9|-10', '-10|-9', '-10|-11', '-12|-11', '-10', '-12'], ['-9|-9.5', '-9|-8', '-10|-11|-10.5', '-13']],
+            ['10|11|12', ['9|10|11', '11|10|9', '10|11|9', '11|9|10'], ['9|9.5|12', '9|10|14']],
+        ])('takes the answers to %s in any order', (solution, right, wrong) => {
+            const isRight = answer => {
+                $eXeMathProblems.options[0] = {
+                    questions: [{ solution }],
+                    activeQuestion: 0,
+                    errorType: 1,
+                    errorRelative: 0.1,
+                };
+                return $eXeMathProblems.validateAnswers(answer, 0);
+            };
+
+            expect(right.filter(isRight)).toEqual(right);
+            expect(wrong.filter(isRight)).toEqual([]);
         });
     });
 

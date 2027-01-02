@@ -697,10 +697,7 @@ var $eXeMathProblems = {
             return;
         }
         answord = respuestas.join('|');
-        mOptions.gameActived = false;
-        $('#mthpBtnReply-' + instance).prop('disabled', true);
-        $('#mthpBtnMoveOn-' + instance).prop('disabled', true);
-        $('#mthpEdAnswer-' + instance).prop('disabled', true);
+        $eXeMathProblems.closeQuestion(instance);
 
         let correct = $eXeMathProblems.validateAnswers(answord, instance);
         $eXeMathProblems.updateScore(correct, instance);
@@ -708,16 +705,30 @@ var $eXeMathProblems = {
         $eXeMathProblems.waitForNextQuestion(instance);
     },
 
+    // It has been answered, or its time has run out.
+    closeQuestion: function (instance) {
+        $eXeMathProblems.options[instance].gameActived = false;
+        $('#mthpBtnReply-' + instance).prop('disabled', true);
+        $('#mthpBtnMoveOn-' + instance).prop('disabled', true);
+        $('#mthpEdAnswer-' + instance).prop('disabled', true);
+    },
+
     // Shows the solution for a while and then the next question. There is only
     // one wait at a time, and moving on ends it, or a question would be skipped.
     waitForNextQuestion: function (instance) {
         const mOptions = $eXeMathProblems.options[instance],
+            container = document.getElementById(
+                'mthpMainContainer-' + instance
+            ),
             timeShowSolution = mOptions.showSolution
                 ? mOptions.timeShowSolution * 1000
                 : 1000;
 
         clearTimeout(mOptions.nextQuestionTimer);
         mOptions.nextQuestionTimer = setTimeout(function () {
+            // In the editor, the game of another page may be in its place, as
+            // with the clock.
+            if (!container?.isConnected) return;
             if (
                 mOptions.numberQuestions - mOptions.hits - mOptions.errors <=
                 0
@@ -730,32 +741,37 @@ var $eXeMathProblems = {
     },
 
     validateAnswerUnsort: function (answords, instance) {
-        let mOptions = $eXeMathProblems.options[instance],
-            sSolutions =
+        const mOptions = $eXeMathProblems.options[instance],
+            solutions =
                 mOptions.questions[mOptions.activeQuestion].solution.split('|'),
-            sAnswords = answords.split('|'),
-            error = 0;
-        for (let i = 0; i < sAnswords.length; i++) {
-            let found = false;
-            for (let j = 0; j < sSolutions.length; j++) {
+            answers = answords.split('|'),
+            answerOf = [],
+            isNear = (answer, solution) => {
+                let error = 0;
                 if (mOptions.errorType > 0) {
                     error =
                         mOptions.errorType == 1
-                            ? Math.abs(sSolutions[j]) * mOptions.errorRelative
+                            ? Math.abs(solution) * mOptions.errorRelative
                             : mOptions.errorAbsolute;
                 }
                 // Decimals are not exact: 12.4 - 12.35 is 0.05000000000000071.
-                if (Math.abs(sAnswords[i] - sSolutions[j]) - 1e-9 <= error) {
-                    found = true;
-                    sSolutions.splice(j, 1);
-                    break;
-                }
-            }
-            if (!found) {
-                return false;
-            }
-        }
-        return true;
+                return Math.abs(answer - solution) - 1e-9 <= error;
+            },
+            // With a margin, an answer may be near two solutions. If the only
+            // one left for it is taken, the other answer tries to move.
+            findSolution = (i, tried) =>
+                solutions.some((solution, j) => {
+                    if (tried.has(j) || !isNear(answers[i], solution)) {
+                        return false;
+                    }
+                    tried.add(j);
+                    if (j in answerOf && !findSolution(answerOf[j], tried)) {
+                        return false;
+                    }
+                    answerOf[j] = i;
+                    return true;
+                });
+        return answers.every((_answer, i) => findSolution(i, new Set()));
     },
 
     validateAnswerSort: function (answords, instance) {
@@ -1007,6 +1023,7 @@ var $eXeMathProblems = {
                     mOptions.activeCounter = false;
                     $eXeMathProblems.waitForNextQuestion(instance);
                     $eXeMathProblems.answerQuestion(instance);
+                    $eXeMathProblems.closeQuestion(instance);
                     return;
                 }
             }

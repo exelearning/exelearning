@@ -231,6 +231,7 @@ test('Math problems asks every question, one at a time', async ({ authenticatedP
     await writeProblem(page, 2, '2', 'Second question');
     await writeProblem(page, 3, '3', 'Third question');
     await writeProblem(page, 4, '4', 'Fourth question');
+    await page.locator('#eCQTime').fill('2');
     await saveAndCheckProblems(page, ideviceId, 4);
     const question = page.locator('#mthpMultimedia-0');
 
@@ -255,6 +256,14 @@ test('Math problems asks every question, one at a time', async ({ authenticatedP
     await expect(question).toContainText('Third question');
     await page.waitForTimeout(3500);
     await expect(question).toContainText('Third question');
+
+    // When the time runs out without an answer, it is too late to write it.
+    await page.locator('#mthpBtnMoveOn-0').click();
+    await expect(question).toContainText('Fourth question');
+    await page.locator('#mthpEdAnswer-0').fill('4-');
+    await expect(page.locator('#mthpEdAnswer-0')).toBeDisabled();
+    await expect(question).toContainText('Fourth question');
+    await expect(page.locator('#mthpPHits-0')).toHaveText('2');
     await expect(page.locator('#mthpPErrors-0')).toHaveText('0');
 });
 
