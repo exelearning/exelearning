@@ -227,6 +227,23 @@ describe('mathproblems iDevice (edition)', () => {
         });
     });
 
+    describe('loadPreviousValues', () => {
+        it('brings back the custom texts', () => {
+            const helpers = global.$exeDevices.iDevice.gamification.helpers;
+            Object.assign(helpers, { decrypt: text => text, isJsonString: JSON.parse });
+            vi.spyOn($exeDevice, 'updateFieldGame').mockImplementation(() => {});
+            $('#mathproblemsQEIdeviceForm').append('<input type="text" id="ci18n_msgReply" value="Reply" />');
+            const game = { questions: [$exeDevice.getCuestionDefault()], msgs: { msgReply: 'Send' } };
+            $exeDevice.idevicePreviousData = `<div class="mathproblems-DataGame">${JSON.stringify(game)}</div>`;
+
+            $exeDevice.loadPreviousValues();
+
+            expect($('#ci18n_msgReply').val()).toBe('Send');
+            delete helpers.decrypt;
+            delete helpers.isJsonString;
+        });
+    });
+
     describe('edition lifecycle teardown', () => {
         it('rebuilds the variables while the edition is open', () => {
             $exeDevice.addEvents();

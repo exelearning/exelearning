@@ -871,6 +871,9 @@ var $exeDevice = {
             }
 
             $exeDevice.setTexts(dataGame.questions, $wordings, $feeebacks);
+            $exeDevicesEdition.iDevice.gamification.common.setLanguageTabValues(
+                dataGame.msgs
+            );
             $exeDevice.updateFieldGame(dataGame);
 
             const instructions = $('.mathproblems-instructions', wrapper);

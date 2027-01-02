@@ -100,10 +100,17 @@ test('Math problems can be saved and reopened after each question when the fifth
     for (let problem = 1; problem <= PROBLEMS; problem++) {
         const part = problem === PROBLEMS ? 'imaginary' : 'real';
         await addProblem(page, problem, part);
+        if (problem === 1) {
+            // What the author writes here has to come back each time.
+            const tabs = page.locator('#gameQEIdeviceForm .exe-form-tabs a');
+            await tabs.filter({ hasText: 'Custom texts' }).click();
+            await page.locator('#ci18n_msgReply').fill('Send');
+        }
         await saveAndCheckProblems(page, ideviceId, problem);
 
         await editIdevice(page, ideviceId);
         await waitForEditors(page);
+        await expect(page.locator('#ci18n_msgReply')).toHaveValue('Send');
         await expect(page.locator('#eCQNumQuestions')).toHaveText(String(problem));
         await page.locator('#eCQLast').click();
         await expect(page.locator('#eCQNumberQuestion')).toHaveValue(String(problem));
