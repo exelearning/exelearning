@@ -32,12 +32,16 @@ async function waitForEditors(page: Page) {
     );
 }
 
-async function addProblem(page: Page, problem: number, part: keyof typeof FORMULAS) {
+async function writeProblem(page: Page, problem: number, formula: string, wording: string) {
     if (problem > 1) await page.locator('#eCQAdd').click();
     await expect(page.locator('#eCQNumQuestions')).toHaveText(String(problem));
-    const wording = `<p>Given z = {a} + {b}i and w = {c} − {d}i, what is the ${part} part of z · w?</p>`;
-    await page.locator('#eCQformula').fill(FORMULAS[part]);
-    await page.evaluate(html => (window as any).tinymce.get('eCQwording').setContent(html), wording);
+    await page.locator('#eCQformula').fill(formula);
+    await page.evaluate(html => (window as any).tinymce.get('eCQwording').setContent(html), `<p>${wording}</p>`);
+}
+
+async function addProblem(page: Page, problem: number, part: keyof typeof FORMULAS) {
+    const wording = `Given z = {a} + {b}i and w = {c} − {d}i, what is the ${part} part of z · w?`;
+    await writeProblem(page, problem, FORMULAS[part], wording);
     // The real part is positive for 1–5. Fix all four variables at 1 for an imaginary part of zero.
     await page.locator('#eCQmin').fill('1');
     await page.locator('#eCQmax').fill(part === 'real' ? '5' : '1');
@@ -86,4 +90,31 @@ test('Math problems can be saved and reopened after each question when the fifth
         await expect(page.locator('#eCQformula')).toHaveValue(FORMULAS[part]);
         await expect(page.locator('#eCQmax')).toHaveValue(problem === PROBLEMS ? '1' : '5');
     }
+});
+
+test('Math problems keeps to the range of its numbers and accepts negative ones', async ({
+    authenticatedPage: page,
+}) => {
+    const ideviceId = (await page.locator('#node-content .idevice_node.mathproblems').getAttribute('id'))!;
+    await writeProblem(page, 1, '{a}+{b}', 'What is {a} + {b}?');
+    await page.locator('#eCQmin').fill('5');
+    await page.locator('#eCQmax').fill('5');
+
+    await writeProblem(page, 2, '{a}-{b}', 'What is {a} − ({b})?');
+    await page.locator('label[for="eCQDefinidedVariables"]').click();
+    await page.locator('.MTOE-ValuesInput').nth(0).fill('5');
+    await page.locator('.MTOE-ValuesInput').nth(1).fill('-3');
+    await saveAndCheckProblems(page, ideviceId, 2);
+
+    await page.locator('#mthpStartGame-0').click();
+    await expect(page.locator('#mthpMultimedia-0')).toContainText('What is 5 + 5?');
+    await page.locator('#mthpEdAnswer-0').fill('10');
+    await page.locator('#mathBtnReply-0').click();
+    await expect(page.locator('#mthpPHits-0')).toHaveText('1');
+
+    await expect(page.locator('#mthpMultimedia-0')).toContainText('What is 5 − (-3)?');
+    await page.locator('#mthpEdAnswer-0').fill('8');
+    await page.locator('#mathBtnReply-0').click();
+    await expect(page.locator('#mthpPHits-0')).toHaveText('2');
+    await expect(page.locator('#mthpPErrors-0')).toHaveText('0');
 });

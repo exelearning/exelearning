@@ -145,9 +145,8 @@ export function drawValue(name: string, values: ProblemValues, random: RandomSou
     const max = Number.isFinite(values.max) ? (values.max as number) : 10;
     const decimals = Number.isFinite(values.decimals) ? (values.decimals as number) : 0;
 
-    // Kept inside the author's own range. The activity computes `random * max + min`, which runs
-    // past the maximum whenever the minimum is above zero — invisible in the common case, where
-    // the minimum is zero, and plainly not what a stated range means.
+    // Kept inside the author's own range, as in the activity: both ends count, whichever of them
+    // was written first.
     const low = Math.min(min, max);
     const high = Math.max(min, max);
 

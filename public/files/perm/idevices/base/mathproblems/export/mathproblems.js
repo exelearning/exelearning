@@ -374,6 +374,20 @@ var $eXeMathProblems = {
         }
     },
 
+    // A negative number goes in parentheses at the start or after an operator:
+    // (-3)**2, 5-(-3). It does not when its sign is the operator, as in {a}{b},
+    // or when more digits follow it, as in {a}000.
+    replaceInFormula: function (formula, variable, number) {
+        return formula.replace(variable, (name, position) => {
+            const before = formula.slice(0, position),
+                after = formula.slice(position + name.length),
+                isOperand =
+                    /(^|[-+*\/%(,|])\s*$/.test(before) &&
+                    !/^[\w.{]/.test(after);
+            return number < 0 && isOperand ? `(${number})` : number;
+        });
+    },
+
     checkValuesFormule: function (formule, text, values, options, num) {
         let result = {
                 formule: '',
@@ -396,7 +410,7 @@ var $eXeMathProblems = {
                         options.questions[num].domains
                     );
                 mtext = mtext.replace(rg, number);
-                nf = nf.replace(rg, number);
+                nf = $eXeMathProblems.replaceInFormula(nf, rg, number);
             }
         } else {
             for (let j = 0; j < values.length; j++) {
@@ -407,7 +421,7 @@ var $eXeMathProblems = {
                         options.questions[num].decimals
                     );
                 mtext = mtext.replace(rg, number);
-                nf = nf.replace(rg, number);
+                nf = $eXeMathProblems.replaceInFormula(nf, rg, number);
             }
         }
 
@@ -761,9 +775,13 @@ var $eXeMathProblems = {
     },
 
     getRandomNo: function (from, to, decimals) {
+        const min = Math.min(from, to),
+            max = Math.max(from, to);
         if (decimals != 0)
-            return parseFloat((Math.random() * to + from).toFixed(decimals));
-        else return Math.floor(Math.random() * to) + from;
+            return parseFloat(
+                (Math.random() * (max - min) + min).toFixed(decimals)
+            );
+        else return Math.floor(Math.random() * (max - min + 1)) + min;
     },
 
     checkClue: function (instance) {

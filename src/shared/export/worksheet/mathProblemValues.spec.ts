@@ -68,8 +68,6 @@ describe('drawValue', () => {
     });
 
     it('stays inside the range the author stated', () => {
-        // The activity computes random * max + min, which runs past the maximum whenever the
-        // minimum is above zero. A printed problem keeps to what the range says.
         for (const random of [() => 0, () => 0.5, () => 0.999]) {
             const value = drawValue('a', { min: 10, max: 20 }, random);
 

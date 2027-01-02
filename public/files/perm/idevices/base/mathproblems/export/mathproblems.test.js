@@ -195,6 +195,42 @@ describe('mathproblems iDevice export', () => {
             expect($eXeMathProblems.validateAnswers('0', 0)).toBe(true);
             expect($eXeMathProblems.validateAnswers('1', 0)).toBe(false);
         });
+
+        it.each([
+            ['subtracts it', '{a}-{b}', '8'],
+            ['changes its sign', '-{b}*{a}', '15'],
+            ['raises it to a power', '{b}**2-{a}|{b}**2+{a}', '4|14'],
+            ['raises it after an operator', '{a} + {b}**2|{a}*{b}**2|{a}/{b}**2|{a}%{b}**2', '14|45|0.56|5'],
+            ['raises it inside parentheses', '({b}**2-{a})|Math.max({a},{b}**2)', '4|9'],
+            ['takes its sign as the operator', '{a}{b}|{b}{b}|({a}){b}', '2|-6|2'],
+            ['uses it as part of a longer number', '{b}000+{b}.{a}+{b}{a}', '-3038.5'],
+        ])('accepts a negative number when the formula %s', (_case, formula, solution) => {
+            const question = drawProblem(formula, {
+                definedVariables: true,
+                domains: [
+                    { name: 'a', value: '5' },
+                    { name: 'b', value: '-3' },
+                ],
+            });
+
+            expect(question.solution).toBe(solution);
+        });
+
+        it.each([
+            ['1 to 10', { min: 1, max: 10 }, '1', '10'],
+            ['5 to 10', { min: 5, max: 10 }, '5', '10'],
+            ['0 to 5', { min: 0, max: 5 }, '0', '5'],
+            ['5 to 5', { min: 5, max: 5 }, '5', '5'],
+            ['-5 to -1', { min: -5, max: -1 }, '-5', '-1'],
+            ['10 to 5', { min: 10, max: 5 }, '5', '10'],
+            ['5 to 10 with decimals', { min: 5, max: 10, decimals: 2 }, '5', '10'],
+        ])('draws from the smallest to the highest number of the range %s', (_range, range, smallest, highest) => {
+            Math.random.mockReturnValue(0);
+            expect(drawProblem('{a}', range).solution).toBe(smallest);
+
+            Math.random.mockReturnValue(1 - Number.EPSILON);
+            expect(drawProblem('{a}', range).solution).toBe(highest);
+        });
     });
 
     // The editor never reloads the document between pages, and a game's ids
