@@ -33,7 +33,7 @@
         "mermaid": "^11.17.2",
         "mime-types": "^3.0.2",
         "mysql2": "^3.26.1",
-        "nunjucks": "^3.2.4",
+        "nunjucks": "^3.2.5",
         "parse5": "8.1.1",
         "pdfjs-dist": "6.5.438",
         "uuid": "^14.0.3",
@@ -1246,7 +1246,7 @@
 
     "normalize-url": ["normalize-url@6.1.0", "", {}, "sha512-DlL+XwOy3NxAQ8xuC0okPgK46iuVNAK01YN7RueYBqqFeGsBjV9XmCAzAdgt+667bCl5kPh9EqKKDwnaPG1I7A=="],
 
-    "nunjucks": ["nunjucks@3.2.4", "", { "dependencies": { "a-sync-waterfall": "^1.0.0", "asap": "^2.0.3", "commander": "^5.1.0" }, "peerDependencies": { "chokidar": "^3.3.0" }, "optionalPeers": ["chokidar"], "bin": { "nunjucks-precompile": "bin/precompile" } }, "sha512-26XRV6BhkgK0VOxfbU5cQI+ICFUtMLixv1noZn1tGU38kQH5A5nmmbk/O45xdyBhD1esk47nKrY0mvQpZIhRjQ=="],
+    "nunjucks": ["nunjucks@3.2.5", "", { "dependencies": { "a-sync-waterfall": "^1.0.0", "asap": "^2.0.3", "commander": "^5.1.0" }, "peerDependencies": { "chokidar": "^3.3.0" }, "optionalPeers": ["chokidar"], "bin": { "nunjucks-precompile": "bin/precompile" } }, "sha512-VdLtjCagwDbB+oefi2YJr66sEwMsYIsamnNivhg2W7ZsIYh2K4XHe/Og7RFJDORvZ7p6fZMuJ0XEz1hD8CwwMw=="],
 
     "nwsapi": ["nwsapi@2.2.24", "", {}, "sha512-7YRhZ3jS45LwmSCT4b2sVFHt/WuovaktDU07QrtOBY2PXskss5a9jfmR9jptyumwXST+rFjrmppMY1KT/yn35A=="],
 
