@@ -29,7 +29,7 @@ var $exeDevice = {
     },
     idevicePath: '',
     id: false,
-    domains: false,
+    domains: {}, // What is written for each variable: { a: '1 - 5' }
     ci18n: {},
     version: 2,
     active: 0,
@@ -354,12 +354,13 @@ var $exeDevice = {
         $('#eCQdecimals').val(p.decimals);
         $('#eCQformula').val(p.formula);
 
+        $exeDevice.domains = Object.fromEntries(
+            (p.domains || []).map(({ name, value }) => [name, value])
+        );
         $exeDevice.updateVariables();
         $('#eCQDefinidedVariables').prop('checked', p.definedVariables);
 
         if (p.definedVariables && p.domains) {
-            $exeDevice.domains = p.domains;
-            $exeDevice.updateVariablesValues(p.domains);
             $('#eQCVariablesContainer').show();
             $('#eCQAleaContainer').hide();
         } else {
@@ -406,7 +407,7 @@ var $exeDevice = {
                     ),
                     valuesInput = $(
                         "<input type='text' class='MTOE-ValuesInput' placeholder='-9 - 9, !0, 12' />"
-                    );
+                    ).val($exeDevice.domains[variable]);
                 variableDiv.append(label).append(valuesInput);
                 $('#eQCVariablesContainer').append(variableDiv);
                 addedVariables[variable] = true;
@@ -480,26 +481,6 @@ var $exeDevice = {
             });
         });
         return isValid ? variables : false;
-    },
-
-    updateVariablesValues: function (values) {
-        if (values) {
-            $('.MTOE-VariableDiv').each(function () {
-                const valname = $(this)
-                    .find('label.MTOE-VariableName')
-                    .eq(0)
-                    .text()
-                    .trim();
-                for (let i = 0; i < values.length; i++) {
-                    if (valname == values[i].name) {
-                        value = $(this)
-                            .find('input.MTOE-ValuesInput')
-                            .eq(0)
-                            .val(values[i].value);
-                    }
-                }
-            });
-        }
     },
 
     addQuestion: function () {
@@ -615,6 +596,7 @@ var $exeDevice = {
         $('#eCQdecimals').val('0');
         $('#eCQTime').val('180');
         $('#eCQformula').val('');
+        $exeDevice.domains = {};
         tinyMCE.get('eCQwording').setContent('');
         tinyMCE.get('eCQfeedbackQuestion').setContent('');
     },
@@ -841,7 +823,8 @@ var $exeDevice = {
     onlyNumbers: function (e) {
         let str = e.value;
         const lastCharacter = str.slice(-1);
-        if (isNaN(parseFloat(lastCharacter))) {
+        // A minus sign can only be the first one: -5
+        if (str != '-' && isNaN(parseFloat(lastCharacter))) {
             e.value = str.substring(0, str.length - 1);
         }
     },
@@ -1225,6 +1208,8 @@ var $exeDevice = {
                 if (valorFiltrado !== valorInicial) {
                     $(this).val(valorFiltrado);
                 }
+                // These boxes are drawn again with each change in the formula.
+                $exeDevice.domains[$(this).prev().text()] = valorFiltrado;
             }
         );
 

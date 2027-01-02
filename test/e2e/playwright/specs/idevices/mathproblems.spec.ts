@@ -116,17 +116,23 @@ test('Math problems keeps to the range of its numbers and accepts negative ones'
     authenticatedPage: page,
 }) => {
     const ideviceId = (await page.locator('#node-content .idevice_node.mathproblems').getAttribute('id'))!;
-    await writeProblem(page, 1, '{a}+{b}', 'What is {a} + {b}?');
-    await page.locator('#eCQmin').fill('5');
-    await page.locator('#eCQmax').fill('5');
+    // Written key by key, as an author does: the editor reads each one.
+    await writeProblem(page, 1, '{a}+{b}', 'What is {a} + ({b})?');
+    for (const limit of ['#eCQmin', '#eCQmax']) {
+        await page.locator(limit).fill('');
+        await page.locator(limit).pressSequentially('-5');
+    }
 
-    await writeProblem(page, 2, '{a}-{b}', 'What is {a} − ({b})?');
+    // Writing the formula again does not delete the domains.
+    await writeProblem(page, 2, '{a}+{b}', 'What is {a} − ({b})?');
     await defineDomains(page, '5', '-3');
+    await page.locator('#eCQformula').fill('');
+    await page.locator('#eCQformula').pressSequentially('{a}-{b}');
     await saveAndCheckProblems(page, ideviceId, 2);
 
     await page.locator('#mthpStartGame-0').click();
-    await expect(page.locator('#mthpMultimedia-0')).toContainText('What is 5 + 5?');
-    await page.locator('#mthpEdAnswer-0').fill('10');
+    await expect(page.locator('#mthpMultimedia-0')).toContainText('What is -5 + (-5)?');
+    await page.locator('#mthpEdAnswer-0').fill('-10');
     await page.locator('#mathBtnReply-0').click();
     await expect(page.locator('#mthpPHits-0')).toHaveText('1');
 

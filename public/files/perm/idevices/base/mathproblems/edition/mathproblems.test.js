@@ -46,6 +46,7 @@ describe('mathproblems iDevice (edition)', () => {
         if (!$exeDevice.$lifecycle.isDestroyed()) $exeDevice.$lifecycle.destroy();
         delete global.$exeDevicesEdition.iDevice.gamification.itinerary;
         document.body.innerHTML = '';
+        vi.restoreAllMocks();
     });
 
     describe('i18n', () => {
@@ -62,6 +63,59 @@ describe('mathproblems iDevice (edition)', () => {
             $exeDevice.updateVariables();
 
             expect($('#eQCVariablesContainer .MTOE-ValuesInput').length).toBe(2);
+        });
+
+        const write = (field, text) => $(field).val(text).trigger('input');
+        const domains = () => $('.MTOE-ValuesInput').map((_i, field) => field.value).get();
+
+        // The fields are drawn again with each key, and they came back empty.
+        it('keeps the domains while the formula is written again', () => {
+            $exeDevice.addEvents();
+            write('#eCQformula', '{a}-{b}');
+            write($('.MTOE-ValuesInput').eq(0), '1 - 5');
+            write($('.MTOE-ValuesInput').eq(1), '-3');
+
+            for (const formula of ['{a}-{b', '', '{b}', '{b}*{a}+{c}']) write('#eCQformula', formula);
+
+            expect(domains()).toEqual(['-3', '1 - 5', '']);
+        });
+
+        it('shows the domains of each question, and none in a new one', () => {
+            vi.spyOn($exeDevice, 'validateQuestion').mockReturnValue(true);
+            vi.spyOn(tinyMCE, 'get').mockReturnValue({ setContent: () => {} });
+            $exeDevice.addEvents();
+            $exeDevice.questions = ['1 - 5', '7'].map(value => ({
+                ...$exeDevice.getCuestionDefault(),
+                formula: '{a}',
+                domains: [{ name: 'a', value }],
+            }));
+
+            $exeDevice.showQuestion(0);
+            expect(domains()).toEqual(['1 - 5']);
+            $exeDevice.nextQuestion();
+            expect(domains()).toEqual(['7']);
+            $exeDevice.addQuestion();
+            write('#eCQformula', '{a}');
+            expect(domains()).toEqual(['']);
+        });
+    });
+
+    describe('onlyNumbers', () => {
+        it.each([
+            ['12', '12'],
+            ['-5', '-5'],
+            ['--5', '-5'],
+            ['5-', '5'],
+            ['1a0', '10'],
+        ])('turns %s, written key by key, into %s', (keys, number) => {
+            const field = { value: '' };
+
+            for (const key of keys) {
+                field.value += key;
+                $exeDevice.onlyNumbers(field);
+            }
+
+            expect(field.value).toBe(number);
         });
     });
 
@@ -133,8 +187,11 @@ describe('mathproblems iDevice (edition)', () => {
             expect($exeDevice.questions[0].formula).toBe('');
         });
 
-        it.each(['#eCQmin', '#eCQmax'])('refuses a question without the number of %s', field => {
-            $(field).val('');
+        it.each([
+            ['#eCQmin', ''],
+            ['#eCQmax', '-'],
+        ])('refuses a question without the number of %s', (field, text) => {
+            $(field).val(text);
 
             expect(validate('{a}+{b}', 'What is {a} + {b}?')).toBe(false);
             expect(eXe.app.getLastAlert()).toBe('Only the Feedback is optional');
