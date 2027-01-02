@@ -420,10 +420,11 @@ var $exeDevice = {
         if (!allowedCharactersRegex.test(dm)) {
             return false;
         }
-        const formatRegex = /^(!?-?\d+(?:\.\d+)?)(\s+-\s+!?-?\d+(?:\.\d+)?)?$/;
+        const formatRegex = /^(!?-?\d+(?:\.\d+)?)(\s+-\s+-?\d+(?:\.\d+)?)?$/;
         let isValid = formatRegex.test(dm);
         if (isValid && dm.includes(' - ')) {
-            let [start, end] = dm.split(' - ').map(Number);
+            // The first one may be excluding them: !1 - 3
+            let [start, end] = dm.replace('!', '').split(' - ').map(Number);
             isValid = start <= end;
         }
         return isValid;
@@ -431,7 +432,7 @@ var $exeDevice = {
 
     validateIntervalsWithHash: function (domain) {
         const regex =
-            /^-?\d+(?:\.\d+)?\s+-\s*-?\d+(?:\.\d+)?\s*#\s*\d+(?:\.\d+)?$/;
+            /^!?-?\d+(?:\.\d+)?\s+-\s*-?\d+(?:\.\d+)?\s*#\s*\d+(?:\.\d+)?$/;
         let dm = domain.replace(/\s+/g, ' ').trim();
         if (!regex.test(dm)) {
             return false;
@@ -439,7 +440,7 @@ var $exeDevice = {
         if (!dm.includes(' - ')) {
             return false;
         }
-        let [interval, hashNumber] = domain.split('#');
+        let [interval, hashNumber] = domain.replace('!', '').split('#');
         let [start, end] = interval
             .split(' - ')
             .map((str) => Number(str.trim()));
@@ -625,7 +626,10 @@ var $exeDevice = {
 
     validateQuestion: function () {
         let message = '';
-        const p = {};
+        const p = {},
+            msgFormula = _(
+                'The formula is not correct. Use one letter for each variable, * to multiply, ** for powers and a point for decimals, as in 2*{a}**2+0.5'
+            );
 
         p.min = parseInt($('#eCQmin').val());
         p.max = parseInt($('#eCQmax').val());
@@ -654,9 +658,7 @@ var $exeDevice = {
         } else if (p.wording.trim().length == 0) {
             message = _('Please write the question text');
         } else if (!$exeDevice.isFormulaCorrect(p.formula, p.wording)) {
-            message = _(
-                'The formula is not correct. Use one letter for each variable, * to multiply, ** for powers and a point for decimals, as in 2*{a}**2+0.5'
-            );
+            message = msgFormula;
         } else {
             const inWording = $exeDevice.getVariables(p.wording),
                 // Each answer of the formula: {a}+{b}|{a}-{b}
@@ -669,8 +671,20 @@ var $exeDevice = {
         }
 
         p.domains = $exeDevice.areVariablesValid();
-        if (p.definedVariables && p.domains === false) {
+        if (
+            p.definedVariables &&
+            (p.domains === false ||
+                // All its numbers are excluded: 1 - 3, !1 - 5
+                p.domains.some(
+                    ({ value }) => !$exeDevice.getDomainNumbers(value).length
+                ))
+        ) {
             message = _('The domain of at least one variable is not correct');
+        }
+        if (message.length == 0 && !$exeDevice.drawProblem(p).hasSolution) {
+            message = $exeDevice.canWorkOut(p.formula)
+                ? _('The formula has no solution with these numbers')
+                : msgFormula;
         }
         if (message.length == 0) {
             $exeDevice.questions[$exeDevice.active] = Object.assign({}, p);
@@ -682,27 +696,197 @@ var $exeDevice = {
         return message;
     },
 
-    // Whether the activity can work out the formula and get what it seems to
-    // say. In JavaScript, 3^2 is not a power. A number takes the place of its
-    // variable, so 2{a} is 23 when a is 3: right only if the question shows it.
+    // Whether the formula gives what it seems to say. In JavaScript, 3^2 is
+    // not a power. A number takes the place of its variable, so 2{a} is 23
+    // when a is 3: right only if the question shows it.
     isFormulaCorrect: function (formula, wording) {
         const text = wording.replace(/<[^>]*>/g, ''),
-            joined = formula.match(/(\d|\{[a-zA-z]\})\{[a-zA-z]\}/g) || [],
+            joined = formula.match(/(\d|\)|\{[a-zA-z]\})\{[a-zA-z]\}/g) || [],
             numbers = formula.replace(/\{[a-zA-z]\}/g, '1');
-        if (
-            /\^|\{\s*[\p{L}\d_]+\s*\}/u.test(numbers) ||
-            joined.some((pair) => !text.includes(pair))
-        ) {
-            return false;
-        }
-        return numbers.split('|').every((answer) => {
-            try {
-                // One item in a list: 0,5*1 would be two, and nothing, none.
-                return (0, eval)(`[${answer}]`).length == 1;
-            } catch (e) {
-                return false;
+        return (
+            !/\^|\{\s*[\p{L}\d_]+\s*\}/u.test(numbers) &&
+            joined.every((pair) => text.includes(pair)) &&
+            !numbers.split('|').some($exeDevice.hasDecimalComma)
+        );
+    },
+
+    // Whether an answer has a comma for its decimals. In JavaScript, a comma
+    // only separates the numbers of a list or a function: 2*(0,5) is 10, and
+    // Math.sqrt(0,25) is the square root of 0.
+    hasDecimalComma: function (answer) {
+        // How many numbers fit in each open parenthesis. Outside them, one.
+        const fit = [1],
+            marks = /([)\]]|[\w.]*)\s*\(|[[{]|[)\]}]|(\d?)\s*,(?=\s*(\d?))/g;
+        for (const [mark, name, before, after] of answer.matchAll(marks)) {
+            if (mark.endsWith('(')) {
+                let numbers = name ? Infinity : 1;
+                // It closes one and opens another: ((x,y)=>x*y)(2,3)
+                if (/[)\]]/.test(name)) fit.pop();
+                if (/^Math\.(?!max|min|hypot)/.test(name)) {
+                    numbers = Math[name.slice(5)]?.length ?? Infinity;
+                }
+                fit.push(numbers);
+            } else if (/[[{]/.test(mark)) {
+                fit.push(Infinity);
+            } else if (!mark.endsWith(',')) {
+                fit.pop();
+            } else if (
+                --fit[fit.length - 1] < 1 &&
+                (fit.length == 1 || (before && after))
+            ) {
+                return true;
             }
-        });
+        }
+        return false;
+    },
+
+    // Whether the formula can be worked out, even without a solution: 1/0
+    canWorkOut: function (formula) {
+        return formula
+            .replace(/\{[a-zA-z]\}/g, '1')
+            .split('|')
+            .every((answer) => {
+                try {
+                    return (0, eval)(answer) !== undefined;
+                } catch (e) {
+                    return false;
+                }
+            });
+    },
+
+    // Numbers for the variables of a question, and the solution with them. Some
+    // leave the formula without one, as in 4/(4-4) or Math.sqrt(1-5), so others
+    // are drawn. There is a limit because it may not have one with any of them.
+    // The editor and the activity have the same code for this.
+    drawProblem: function (question) {
+        const names = [...new Set(question.formula.match(/\{[a-zA-z]\}/g))],
+            // Only once: a domain may have many numbers.
+            domains = names.map((name) => {
+                if (!question.definedVariables) return null;
+                const domain = (question.domains || []).find(
+                    (variable) => `{${variable.name}}` == name
+                );
+                return this.getDomainNumbers(domain ? domain.value : '1');
+            }),
+            numbers = {};
+        let solutions,
+            draws = 0;
+        do {
+            names.forEach((name, i) => {
+                if (!domains[i]) {
+                    numbers[name] = this.getRandomNo(
+                        question.min,
+                        question.max,
+                        question.decimals
+                    );
+                } else {
+                    const position = Math.random() * domains[i].length;
+                    numbers[name] = domains[i][Math.floor(position)] ?? 1;
+                }
+            });
+            solutions = this.replaceInFormula(question.formula, numbers)
+                .split('|')
+                .map((answer) => {
+                    let solution = NaN;
+                    try {
+                        solution = eval(answer) * 1.0;
+                    } catch (e) {
+                        // The formula is not correct, so it has no solution.
+                    }
+                    return isFinite(solution)
+                        ? parseFloat(solution.toFixed(2))
+                        : NaN;
+                });
+        } while (solutions.some(isNaN) && ++draws < 10000);
+
+        return {
+            numbers,
+            solution: solutions.join('|'),
+            hasSolution: !solutions.some(isNaN),
+        };
+    },
+
+    // A negative number goes in parentheses at the start or after an operator:
+    // (-3)**2, 5-(-3000). It does not when its sign is the operator, as in
+    // {a}{b}. The @ only marks where those numbers start.
+    replaceInFormula: function (formula, numbers) {
+        return formula
+            .replace(/\{[a-zA-z]\}/g, (name) =>
+                numbers[name] < 0 ? `@${numbers[name]}` : numbers[name]
+            )
+            .replace(
+                /((?:^|[-+*\/%(,|<>=?:&![])\s*)@(-[\d.]+(?:e[-+]\d+)?)(?![\w.])/g,
+                '$1($2)'
+            )
+            .replace(/@/g, '');
+    },
+
+    // The numbers of a domain, such as "-9 - 9, !0, 12" or "0 - 1 # 0.25".
+    getDomainNumbers: function (domain) {
+        const LONGEST = 100000,
+            places = (number) => (number.split('.')[1] || '').length,
+            numberAt = ({ start, step, decimals }, i) =>
+                Number((start + i * step).toFixed(decimals)),
+            isIn = (number, range) =>
+                number >= range.start &&
+                number <= range.end &&
+                number ==
+                    numberAt(
+                        range,
+                        Math.round((number - range.start) / range.step)
+                    ),
+            ranges = domain.split(',').map((text) => {
+                const [limits, by = ''] = text
+                        .replace('!', '')
+                        .split('#')
+                        .map((part) => part.trim()),
+                    [from, to = from] = limits
+                        .split(' - ')
+                        .map((limit) => limit.trim()),
+                    start = Number(from),
+                    end = Number(to),
+                    isWhole =
+                        !by && Number.isInteger(start) && Number.isInteger(end),
+                    decimals = isWhole
+                        ? 0
+                        : Math.max(places(from), places(to), places(by)),
+                    step = by ? Number(by) : 1 / Math.pow(10, decimals);
+                return { text, start, end, step, decimals };
+            }),
+            excluded = ranges.filter(({ text }) => text.includes('!')),
+            numbers = new Set();
+
+        for (const range of ranges) {
+            if (excluded.includes(range)) continue;
+            // The steps are counted. Adding them up is not exact, and with huge
+            // numbers the sum does not even grow.
+            const { start, end, step } = range,
+                total = Math.round((end - start) / step) + 1;
+            for (let i = 0; i < Math.min(total, LONGEST); i++) {
+                // Listing a longer range would take too long: any will do.
+                const number = numberAt(
+                    range,
+                    total > LONGEST ? Math.floor(Math.random() * total) : i
+                );
+                if (
+                    number <= end &&
+                    !excluded.some((other) => isIn(number, other))
+                ) {
+                    numbers.add(number);
+                }
+            }
+        }
+        return [...numbers];
+    },
+
+    getRandomNo: function (from, to, decimals) {
+        const min = Math.min(from, to),
+            max = Math.max(from, to);
+        if (decimals != 0)
+            return parseFloat(
+                (Math.random() * (max - min) + min).toFixed(decimals)
+            );
+        else return Math.floor(Math.random() * (max - min + 1)) + min;
     },
 
     // The different variables of a text, in order, to compare them: {a},{b}

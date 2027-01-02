@@ -210,250 +210,160 @@ var $eXeMathProblems = {
         return start < end && hashNum > 0;
     },
 
-    removeTrailingZeros: function (num) {
-        let str = num.toString();
-        if (str.includes('.')) {
-            str = str.replace(/\.?0+$/, '');
-        }
-        return str === '' ? '0' : str;
+    loadProblems: function (options) {
+        options.questions.forEach((question) => {
+            const problem = $eXeMathProblems.drawProblem(question);
+            // Playing again, a question may keep the numbers of the last time.
+            if (!problem.hasSolution && question.solution) return;
+            question.solution = problem.solution;
+            question.wording = (question.wordingseg || '').replace(
+                /\{[a-zA-z]\}/g,
+                (name) => problem.numbers[name] ?? name
+            );
+        });
+        // Nobody can answer a question without a solution, so it is left out,
+        // unless there is no other.
+        const questions = options.questions.filter(
+            ({ solution }) => !solution.includes('NaN')
+        );
+        if (questions.length > 0) options.questions = questions;
     },
 
-    getDecimalPlaces: function (numStr) {
-        const parts = numStr.toString().split('.');
-        return parts.length > 1 ? parts[1].length : 0;
-    },
-
-    processSimpleExpression: function (str) {
-        const elements = str.split(/\s*,\s*/);
-        let definedSet = new Set();
-        let disallowed = new Set();
-        elements.forEach((el) => {
-            const exclude = el.startsWith('!');
-            const value = exclude ? el.substring(1) : el;
-            if (value.includes(' - ')) {
-                if (value.includes('#')) {
-                    this.processRangedExpression(value).forEach((item) =>
-                        definedSet.add(item)
+    // Numbers for the variables of a question, and the solution with them. Some
+    // leave the formula without one, as in 4/(4-4) or Math.sqrt(1-5), so others
+    // are drawn. There is a limit because it may not have one with any of them.
+    // The editor and the activity have the same code for this.
+    drawProblem: function (question) {
+        const names = [...new Set(question.formula.match(/\{[a-zA-z]\}/g))],
+            // Only once: a domain may have many numbers.
+            domains = names.map((name) => {
+                if (!question.definedVariables) return null;
+                const domain = (question.domains || []).find(
+                    (variable) => `{${variable.name}}` == name
+                );
+                return this.getDomainNumbers(domain ? domain.value : '1');
+            }),
+            numbers = {};
+        let solutions,
+            draws = 0;
+        do {
+            names.forEach((name, i) => {
+                if (!domains[i]) {
+                    numbers[name] = this.getRandomNo(
+                        question.min,
+                        question.max,
+                        question.decimals
                     );
                 } else {
-                    let [startStr, endStr] = value
-                        .split(' - ')
-                        .map((s) => s.trim());
-                    let start = Number(startStr);
-                    let end = Number(endStr);
-
-                    if (Number.isInteger(start) && Number.isInteger(end)) {
-                        for (let i = start; i <= end; i++) {
-                            exclude ? disallowed.add(i) : definedSet.add(i);
-                        }
-                    } else {
-                        let decimalsStart = this.getDecimalPlaces(startStr);
-                        let decimalsEnd = this.getDecimalPlaces(endStr);
-                        let minDecimals = Math.max(decimalsStart, decimalsEnd);
-
-                        let step = 1 / Math.pow(10, minDecimals);
-
-                        // Half a step more, or the last number may be left out:
-                        // 0.1 + 0.1 + 0.1 is 0.30000000000000004. The rounded
-                        // value is the one that must not go past the end.
-                        for (let i = start; i <= end + step / 2; i += step) {
-                            let value = Number(i.toFixed(minDecimals));
-                            if (value <= end) {
-                                let cleanValue = Number(
-                                    this.removeTrailingZeros(
-                                        value.toFixed(minDecimals)
-                                    )
-                                );
-                                exclude
-                                    ? disallowed.add(cleanValue)
-                                    : definedSet.add(cleanValue);
-                            }
-                        }
-                    }
+                    const position = Math.random() * domains[i].length;
+                    numbers[name] = domains[i][Math.floor(position)] ?? 1;
                 }
-            } else {
-                exclude
-                    ? disallowed.add(Number(value))
-                    : definedSet.add(Number(value));
-            }
-        });
-        let allowed = [...definedSet].filter((value) => !disallowed.has(value));
-        if (!allowed.length) return [1];
-        return allowed;
-    },
+            });
+            solutions = this.replaceInFormula(question.formula, numbers)
+                .split('|')
+                .map((answer) => {
+                    let solution = NaN;
+                    try {
+                        solution = eval(answer) * 1.0;
+                    } catch (e) {
+                        // The formula is not correct, so it has no solution.
+                    }
+                    return isFinite(solution)
+                        ? parseFloat(solution.toFixed(2))
+                        : NaN;
+                });
+        } while (solutions.some(isNaN) && ++draws < 10000);
 
-    processRangedExpression: function (str) {
-        let [range, stepStr] = str.split('#');
-        let step = Number(stepStr);
-        let [startStr, endStr] = range.split(' - ').map((s) => s.trim());
-        let start = Number(startStr);
-        let end = Number(endStr);
-        let result = [];
-
-        let decimalsInStep = this.getDecimalPlaces(stepStr);
-        let decimalsInStart = this.getDecimalPlaces(startStr);
-        let decimalsInEnd = this.getDecimalPlaces(endStr);
-        let maxDecimals = Math.max(
-            decimalsInStep,
-            decimalsInStart,
-            decimalsInEnd
-        );
-
-        // Half a step more, as in processSimpleExpression.
-        for (let i = start; i <= end + step / 2; i += step) {
-            let value = Number(i.toFixed(maxDecimals));
-            if (value <= end) {
-                let cleanValue = Number(
-                    this.removeTrailingZeros(value.toFixed(maxDecimals))
-                );
-                result.push(cleanValue);
-            }
-        }
-        if (!result.length) return [1];
-        return result;
-    },
-
-    getRandomAllowedValue: function (str) {
-        const elements = str.split(/\s*,\s*/);
-        let possibleValuesSet = new Set();
-        let disallowedValuesSet = new Set();
-        elements.forEach((element) => {
-            const isDisallowed = element.startsWith('!');
-            const value = isDisallowed ? element.substring(1) : element;
-            if (value.includes('#')) {
-                this.processRangedExpression(value).forEach((val) =>
-                    isDisallowed
-                        ? disallowedValuesSet.add(val)
-                        : possibleValuesSet.add(val)
-                );
-            } else {
-                this.processSimpleExpression(value).forEach((val) =>
-                    isDisallowed
-                        ? disallowedValuesSet.add(val)
-                        : possibleValuesSet.add(val)
-                );
-            }
-        });
-        const possibleValues = [...possibleValuesSet].filter(
-            (value) => !disallowedValuesSet.has(value)
-        );
-        if (!possibleValues.length) return 1;
-        const randomIndex = Math.floor(Math.random() * possibleValues.length);
-        return possibleValues[randomIndex];
-    },
-
-    loadProblems: function (options) {
-        const expresion = /\{[a-zA-z]\}/g;
-        for (let i = 0; i < options.questions.length; i++) {
-            const question = options.questions[i],
-                values = $eXeMathProblems.getUniqueElements(
-                    question.formula.match(expresion)
-                );
-            let data,
-                draws = 0;
-
-            // Some numbers leave a formula without a solution, as in 4/(4-4)
-            // or Math.sqrt(1-5), so others are drawn. There is a limit because
-            // a formula may not have a solution with any of them.
-            do {
-                data = $eXeMathProblems.checkValuesFormule(
-                    question.formula,
-                    question.wordingseg,
-                    values,
-                    options,
-                    i
-                );
-            } while (data.solutions.some(isNaN) && ++draws < 100);
-
-            question.solution = data.solutions.join('|');
-            question.wording = data.text;
-        }
+        return {
+            numbers,
+            solution: solutions.join('|'),
+            hasSolution: !solutions.some(isNaN),
+        };
     },
 
     // A negative number goes in parentheses at the start or after an operator:
-    // (-3)**2, 5-(-3). It does not when its sign is the operator, as in {a}{b},
-    // or when more digits follow it, as in {a}000.
-    replaceInFormula: function (formula, variable, number) {
-        return formula.replace(variable, (name, position) => {
-            const before = formula.slice(0, position),
-                after = formula.slice(position + name.length),
-                isOperand =
-                    /(^|[-+*\/%(,|])\s*$/.test(before) &&
-                    !/^[\w.{]/.test(after);
-            return number < 0 && isOperand ? `(${number})` : number;
-        });
+    // (-3)**2, 5-(-3000). It does not when its sign is the operator, as in
+    // {a}{b}. The @ only marks where those numbers start.
+    replaceInFormula: function (formula, numbers) {
+        return formula
+            .replace(/\{[a-zA-z]\}/g, (name) =>
+                numbers[name] < 0 ? `@${numbers[name]}` : numbers[name]
+            )
+            .replace(
+                /((?:^|[-+*\/%(,|<>=?:&![])\s*)@(-[\d.]+(?:e[-+]\d+)?)(?![\w.])/g,
+                '$1($2)'
+            )
+            .replace(/@/g, '');
     },
 
-    checkValuesFormule: function (formule, text, values, options, num) {
-        let result = {
-                formule: '',
-                text: '',
-                solutions: [],
-            },
-            solutions = [],
-            mtext = text,
-            nf = formule;
+    // The numbers of a domain, such as "-9 - 9, !0, 12" or "0 - 1 # 0.25".
+    getDomainNumbers: function (domain) {
+        const LONGEST = 100000,
+            places = (number) => (number.split('.')[1] || '').length,
+            numberAt = ({ start, step, decimals }, i) =>
+                Number((start + i * step).toFixed(decimals)),
+            isIn = (number, range) =>
+                number >= range.start &&
+                number <= range.end &&
+                number ==
+                    numberAt(
+                        range,
+                        Math.round((number - range.start) / range.step)
+                    ),
+            ranges = domain.split(',').map((text) => {
+                const [limits, by = ''] = text
+                        .replace('!', '')
+                        .split('#')
+                        .map((part) => part.trim()),
+                    [from, to = from] = limits
+                        .split(' - ')
+                        .map((limit) => limit.trim()),
+                    start = Number(from),
+                    end = Number(to),
+                    isWhole =
+                        !by && Number.isInteger(start) && Number.isInteger(end),
+                    decimals = isWhole
+                        ? 0
+                        : Math.max(places(from), places(to), places(by)),
+                    step = by ? Number(by) : 1 / Math.pow(10, decimals);
+                return { text, start, end, step, decimals };
+            }),
+            excluded = ranges.filter(({ text }) => text.includes('!')),
+            numbers = new Set();
 
-        if (
-            typeof options.questions[num].definedVariables != 'undefined' &&
-            options.questions[num].definedVariables
-        ) {
-            for (let j = 0; j < values.length; j++) {
-                let rg = new RegExp(values[j], 'g'),
-                    number = $eXeMathProblems.getDefinidedValue(
-                        values[j],
-                        options.questions[num].domains
-                    );
-                mtext = mtext.replace(rg, number);
-                nf = $eXeMathProblems.replaceInFormula(nf, rg, number);
-            }
-        } else {
-            for (let j = 0; j < values.length; j++) {
-                let rg = new RegExp(values[j], 'g'),
-                    number = $eXeMathProblems.getRandomNo(
-                        options.questions[num].min,
-                        options.questions[num].max,
-                        options.questions[num].decimals
-                    );
-                mtext = mtext.replace(rg, number);
-                nf = $eXeMathProblems.replaceInFormula(nf, rg, number);
+        for (const range of ranges) {
+            if (excluded.includes(range)) continue;
+            // The steps are counted. Adding them up is not exact, and with huge
+            // numbers the sum does not even grow.
+            const { start, end, step } = range,
+                total = Math.round((end - start) / step) + 1;
+            for (let i = 0; i < Math.min(total, LONGEST); i++) {
+                // Listing a longer range would take too long: any will do.
+                const number = numberAt(
+                    range,
+                    total > LONGEST ? Math.floor(Math.random() * total) : i
+                );
+                if (
+                    number <= end &&
+                    !excluded.some((other) => isIn(number, other))
+                ) {
+                    numbers.add(number);
+                }
             }
         }
+        return [...numbers];
+    },
 
-        let mformula = nf.split('|'),
-            solution = 0;
-        for (let z = 0; z < mformula.length; z++) {
-            // The editor refuses a formula that is not correct, but there may
-            // be projects with one. It has no solution.
-            try {
-                solution = eval(mformula[z]) * 1.0;
-            } catch (e) {
-                solution = NaN;
-            }
-            // No answer is right when there is no solution: nothing equals NaN.
-            solutions.push(
-                isFinite(solution) ? parseFloat(solution.toFixed(2)) : NaN
+    getRandomNo: function (from, to, decimals) {
+        const min = Math.min(from, to),
+            max = Math.max(from, to);
+        if (decimals != 0)
+            return parseFloat(
+                (Math.random() * (max - min) + min).toFixed(decimals)
             );
-        }
-
-        result.formule = formule;
-        result.text = mtext;
-        result.solutions = solutions;
-
-        return result;
+        else return Math.floor(Math.random() * (max - min + 1)) + min;
     },
-    getDefinidedValue: function (value, domains) {
-        let sval = value.replace(/[{}]/g, '');
-        let domain = '1';
-        for (const domainObj of domains) {
-            if (sval == domainObj.name) {
-                domain = domainObj.value;
-                break;
-            }
-        }
-        let num = $eXeMathProblems.getRandomAllowedValue(domain);
-        return num;
-    },
+
     setTexts: function (questions, $wordings, $feedbacks) {
         for (let i = 0; i < questions.length; i++) {
             let p = questions[i];
@@ -642,10 +552,6 @@ var $eXeMathProblems = {
         return false;
     },
 
-    getUniqueElements: function (arr) {
-        return Array.from(new Set(arr));
-    },
-
     hasDuplicatesElements: function (arr) {
         return new Set(arr).size !== arr.length;
     },
@@ -799,16 +705,6 @@ var $eXeMathProblems = {
         return mOptions.sortAnswers
             ? $eXeMathProblems.validateAnswerSort(answords, instance)
             : $eXeMathProblems.validateAnswerUnsort(answords, instance);
-    },
-
-    getRandomNo: function (from, to, decimals) {
-        const min = Math.min(from, to),
-            max = Math.max(from, to);
-        if (decimals != 0)
-            return parseFloat(
-                (Math.random() * (max - min) + min).toFixed(decimals)
-            );
-        else return Math.floor(Math.random() * (max - min + 1)) + min;
     },
 
     checkClue: function (instance) {
@@ -1218,7 +1114,7 @@ var $eXeMathProblems = {
         if (!correctAnswer) {
             message = $eXeMathProblems.getRetroFeedMessages(false, instance);
         }
-        if (mOptions.showSolution) {
+        if (mOptions.showSolution && !q.solution.includes('NaN')) {
             if (correctAnswer) {
                 message += ' ' + mOptions.msgs.msgSolution + ': ' + q.solution;
             } else {

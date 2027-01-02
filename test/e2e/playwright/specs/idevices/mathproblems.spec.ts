@@ -154,7 +154,7 @@ test('Math problems poses only problems with a solution', async ({ authenticated
     const ideviceId = (await page.locator('#node-content .idevice_node.mathproblems').getAttribute('id'))!;
     // Only the first number of {b} has a solution: with the others, it is the root of a negative number.
     await writeProblem(page, 1, 'Math.sqrt({a}-{b})', 'What is the square root of {a} − {b}?');
-    await defineDomains(page, '10', '1, 11 - 14');
+    await defineDomains(page, '10', '1 - 14, !2 - 10');
 
     // Only the last one has a solution here: with the other, it is a division by zero.
     await writeProblem(page, 2, '{a}/({a}-{b})', 'What is {a} / ({a} − {b})?');
@@ -185,6 +185,12 @@ test('Math problems refuses a question that it cannot pose', async ({ authentica
 
     await page.locator('#eCQformula').fill('{a}+{b}|2{a}-{b}');
     await expectRefused(page, 'The formula is not correct');
+
+    await page.locator('#eCQformula').fill('{a}*(0,5)+{b}');
+    await expectRefused(page, 'The formula is not correct');
+
+    await page.locator('#eCQformula').fill('{a}/({b}-{b})');
+    await expectRefused(page, 'The formula has no solution with these numbers');
 
     await page.locator('#eCQformula').fill('{a}+{b}|{a}-{b}');
     await page.locator('#eCQmin').fill('');

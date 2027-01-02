@@ -177,39 +177,77 @@ describe('mathproblems iDevice export', () => {
             expect(question.wording).toBe(`<p>${wording}</p>`);
         });
 
-        it.each(['{a}/({a}-{a})', 'Math.sqrt(-{a})'])(
-            'finishes, without a right answer, when %s never has a solution',
-            formula => {
-                const question = drawProblem(formula);
+        // Only the last of the thousand numbers has a solution.
+        it('finds the numbers of a formula that hardly ever has a solution', () => {
+            for (let draw = 0; draw < 500; draw++) Math.random.mockReturnValueOnce(draw / 1000);
+            Math.random.mockReturnValueOnce(1 - Number.EPSILON);
+
+            const question = drawProblem('Math.sqrt({a}-1000)', { max: 1000 });
+
+            expect(question.solution).toBe('0');
+            expect(question.wording).toBe('<p>Math.sqrt(1000-1000)</p>');
+        });
+
+        describe('when a formula never has a solution', () => {
+            const impossible = ['{a}/({a}-{a})', 'Math.sqrt(-{a})', '{a}|{a}/0', '{base}*2', '({a}+1', 'sqrt({a})'];
+            const draw = (...formulas) => {
+                const options = {
+                    questions: formulas.map(formula => ({ formula, wordingseg: formula, min: 2, max: 2, decimals: 0 })),
+                };
+                $eXeMathProblems.loadProblems(options);
+                return options.questions;
+            };
+
+            beforeEach(() => {
+                // It takes all the draws to know it.
+                Math.random.mockImplementation(() => 0.5);
+            });
+
+            // A formula that is not correct stopped the activity from loading,
+            // and the ones after it on the page.
+            it.each(impossible)('leaves out the question of %s, and keeps the others', formula => {
+                expect(draw('{a}+1', formula, '{a}+2').map(({ wording, solution }) => [wording, solution])).toEqual([
+                    ['2+1', '3'],
+                    ['2+2', '4'],
+                ]);
+            });
+
+            it.each(['{a}/({a}-{a})', 'Math.sqrt(-{a})', 'sqrt({a})'])('has no right answer, and does not show one, if %s is the only question', formula => {
+                const questions = draw(formula);
                 $eXeMathProblems.options[0] = {
-                    questions: [question],
+                    questions,
                     activeQuestion: 0,
                     errorType: 1,
                     errorRelative: 0.5,
+                    showSolution: true,
+                    msgs: { msgSuccesses: 'Right', msgFailures: 'Wrong', msgNotCorrect: 'The right answer is:' },
                 };
 
-                expect($eXeMathProblems.validateAnswers('0', 0)).toBe(false);
-                expect($eXeMathProblems.validateAnswers('1', 0)).toBe(false);
-            }
-        );
+                expect(questions).toHaveLength(1);
+                expect(['0', '1', '2', 'NaN'].filter(answer => $eXeMathProblems.validateAnswers(answer, 0))).toEqual([]);
+                expect($eXeMathProblems.getMessageAnswer(false, 0)).toBe('Wrong');
+            });
+        });
+
+        it('keeps the numbers of a question that finds no others to play again', () => {
+            const options = {
+                questions: [{ formula: 'Math.sqrt({a}-5)', wordingseg: '{a}', min: 1, max: 9, decimals: 0 }],
+            };
+            Math.random.mockReturnValueOnce(1 - Number.EPSILON);
+            $eXeMathProblems.loadProblems(options);
+            Math.random.mockImplementation(() => 0);
+            $eXeMathProblems.loadProblems(options);
+
+            expect(options.questions).toMatchObject([{ wording: '9', solution: '2' }]);
+        });
 
         // The editor refuses it now, but there may be projects with it. It
         // stopped the activity from loading, and the ones after it on the page.
         it('draws a variable that only the second answer has', () => {
-            const question = drawProblem('{a}+{b}|{a}+{c}', { wordingseg: '<p>{a} + {b}</p>', min: 2, max: 2 });
+            const question = drawProblem('{a}+{b}|{a}+{c}', { wordingseg: '<p>{a} + {b} + {d}</p>', min: 2, max: 2 });
 
             expect(question.solution).toBe('4|4');
-            expect(question.wording).toBe('<p>2 + 2</p>');
-        });
-
-        // The same happened with a formula that is not correct. Only its own
-        // problem is left without a right answer now.
-        it.each(['{base}*2', '({a}+1', 'sqrt({a})'])('draws the other problems when a formula is %s', formula => {
-            const questions = [formula, '{a}+1'].map(formula => ({ formula, wordingseg: '', min: 2, max: 2, decimals: 0 }));
-
-            $eXeMathProblems.loadProblems({ questions });
-
-            expect(questions.map(question => question.solution)).toEqual(['NaN', '3']);
+            expect(question.wording).toBe('<p>2 + 2 + {d}</p>');
         });
 
         it('finishes when the domain of the variables gives zero', () => {
@@ -256,6 +294,8 @@ describe('mathproblems iDevice export', () => {
             ['raises it inside parentheses', '({b}**2-{a})|Math.max({a},{b}**2)', '4|9'],
             ['takes its sign as the operator', '{a}{b}|{b}{b}|({a}){b}', '2|-6|2'],
             ['uses it as part of a longer number', '{b}000+{b}.{a}+{b}{a}', '-3038.5'],
+            ['subtracts that longer number', '{a}-{b}000|{a}-{b}.5|{a}-{b}{a}|{a} - {b}0**2', '3005|8.5|40|-895'],
+            ['compares it', '{b}>{a}?{a}:{b}**2|{a}>{b}&&{b}**2', '9|9'],
         ])('accepts a negative number when the formula %s', (_case, formula, solution) => {
             const question = drawProblem(formula, {
                 definedVariables: true,
@@ -291,14 +331,64 @@ describe('mathproblems iDevice export', () => {
             ['0 - 1 # 0.4', [0, 0.4, 0.8]],
             ['0 - 0.4, !0.1 - 0.3', [0, 0.4]],
             ['1 - 4, !2', [1, 3, 4]],
-        ])('draws every number of the domain %s', (domain, numbers) => {
+            ['7, 1 - 3, 2', [7, 1, 2, 3]],
+            ['1 - 9, !1 - 9 # 2', [2, 4, 6, 8]],
+            ['2 - 4.0', [2, 3, 4]],
+            ['1 - 3, !1 - 5', []],
+            // Adding one to these did not change them, so the loop never ended.
+            ['9007199254740990 - 9007199254740991 # 1', [9007199254740990, 9007199254740991]],
+            ['9007199254740991 - 9007199254740992', [9007199254740991, 9007199254740992]],
+        ])('lists the numbers of the domain %s', (domain, numbers) => {
+            expect($eXeMathProblems.getDomainNumbers(domain)).toEqual(numbers);
+        });
+
+        it('draws every number of a domain', () => {
             const drawn = new Set();
             for (let i = 0; i < 100; i++) {
                 Math.random.mockReturnValueOnce(i / 100);
-                drawn.add($eXeMathProblems.getRandomAllowedValue(domain));
+                const domains = [{ name: 'a', value: '1 - 5, !2' }];
+                drawn.add(drawProblem('{a}', { definedVariables: true, domains }).solution);
             }
 
-            expect([...drawn]).toEqual(numbers);
+            expect([...drawn]).toEqual(['1', '3', '4', '5']);
+        });
+
+        it('draws a question whose text is missing', () => {
+            expect(drawProblem('5-5', { wordingseg: undefined })).toMatchObject({ solution: '0', wording: '' });
+        });
+
+        // 3.toFixed(1) is not correct either, so it is not a matter of the sign.
+        it('does not correct a formula only for its negative numbers', () => {
+            const numbers = { '{a}': -3, '{b}': 3 };
+
+            expect($eXeMathProblems.replaceInFormula('{a}.toFixed(1)+{b}.toFixed(1)', numbers)).toBe(
+                '-3.toFixed(1)+3.toFixed(1)'
+            );
+        });
+
+        // JavaScript writes it as -1e-7.
+        it('subtracts a very small negative number', () => {
+            const domains = [{ name: 'a', value: '-0.0000001' }];
+
+            expect(drawProblem('5-{a}*10000000', { definedVariables: true, domains }).solution).toBe('6');
+        });
+
+        it('draws 1 when all the numbers are excluded, as in the projects that have it', () => {
+            const domains = [{ name: 'a', value: '!3' }];
+
+            expect(drawProblem('{a}', { definedVariables: true, domains }).solution).toBe('1');
+        });
+
+        it('takes only some numbers of a domain that is too long to list', () => {
+            let draws = 0;
+            Math.random.mockImplementation(() => (draws++ % 1000) / 1000);
+
+            const numbers = $eXeMathProblems.getDomainNumbers('1 - 1000000000, !500000001, 7');
+
+            expect(numbers).toHaveLength(1000);
+            expect(Math.max(...numbers)).toBe(999000001);
+            expect(numbers).toContain(7);
+            expect(numbers).not.toContain(500000001);
         });
     });
 
@@ -314,6 +404,25 @@ describe('mathproblems iDevice export', () => {
         ])('accepts the answers up to %s away, and no others', (_margin, margin, solution, right, wrong) => {
             const isRight = answer => {
                 $eXeMathProblems.options[0] = { questions: [{ solution }], activeQuestion: 0, ...margin };
+                return $eXeMathProblems.validateAnswers(answer, 0);
+            };
+
+            expect(right.filter(isRight)).toEqual(right);
+            expect(wrong.filter(isRight)).toEqual([]);
+        });
+
+        // -10 is near both solutions, and -9 only near the first one.
+        it.each([
+            ['-10|-11', ['-9|-10', '-10|-9', '-10|-11', '-12|-11', '-10', '-12'], ['-9|-9.5', '-9|-8', '-10|-11|-10.5', '-13']],
+            ['10|11|12', ['9|10|11', '11|10|9', '10|11|9', '11|9|10'], ['9|9.5|12', '9|10|14']],
+        ])('takes the answers to %s in any order', (solution, right, wrong) => {
+            const isRight = answer => {
+                $eXeMathProblems.options[0] = {
+                    questions: [{ solution }],
+                    activeQuestion: 0,
+                    errorType: 1,
+                    errorRelative: 0.1,
+                };
                 return $eXeMathProblems.validateAnswers(answer, 0);
             };
 
@@ -463,25 +572,6 @@ describe('mathproblems iDevice export', () => {
             expect(shown()).toBe('Question 1');
             reply('1');
             expect($eXeMathProblems.options[0]).toMatchObject({ hits: 1, errors: 0 });
-        });
-
-        // -10 is near both solutions, and -9 only near the first one.
-        it.each([
-            ['-10|-11', ['-9|-10', '-10|-9', '-10|-11', '-12|-11', '-10', '-12'], ['-9|-9.5', '-9|-8', '-10|-11|-10.5', '-13']],
-            ['10|11|12', ['9|10|11', '11|10|9', '10|11|9', '11|9|10'], ['9|9.5|12', '9|10|14']],
-        ])('takes the answers to %s in any order', (solution, right, wrong) => {
-            const isRight = answer => {
-                $eXeMathProblems.options[0] = {
-                    questions: [{ solution }],
-                    activeQuestion: 0,
-                    errorType: 1,
-                    errorRelative: 0.1,
-                };
-                return $eXeMathProblems.validateAnswers(answer, 0);
-            };
-
-            expect(right.filter(isRight)).toEqual(right);
-            expect(wrong.filter(isRight)).toEqual([]);
         });
     });
 

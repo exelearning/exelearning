@@ -130,10 +130,12 @@ describe('mathproblems iDevice (edition)', () => {
                 <input type="text" id="eCQmax" value="10" />`);
         });
 
-        function validate(formula, wording) {
+        function validate(formula, wording, ...domains) {
             $('#eCQformula').val(formula);
             $('#eCQwording').val(wording);
+            $('#eCQDefinidedVariables').prop('checked', domains.length > 0);
             $exeDevice.updateVariables();
+            $('.MTOE-ValuesInput').each((i, field) => $(field).val(domains[i]));
             return $exeDevice.validateQuestion();
         }
 
@@ -164,6 +166,9 @@ describe('mathproblems iDevice (edition)', () => {
             ['digits after a variable', '{a}000+{b}.5', '{a} thousand and {b} and a half'],
             ['digits before a variable that the text shows too', '1{a}+{a}{b}', 'Add 1{a} and <em>{a}</em>{b}'],
             ['a list of numbers', '[31,28,31][{a}-1]', 'How many days does the month {a} have?'],
+            ['commas between the numbers of a function', 'Math.max({a},0.5,2)+Math.pow({a},2)', 'With {a}'],
+            ['commas in a function of its own', '((x,y)=>x*y)({a},2)', 'Twice {a}'],
+            ['commas in a list inside a function', 'Math.round([1,2,3][{a}-1])', 'The number {a}'],
         ])('accepts a formula with %s', (_case, formula, wording) => {
             expect(validate(formula, wording)).toBe(true);
         });
@@ -176,16 +181,80 @@ describe('mathproblems iDevice (edition)', () => {
             ['no sign between a number and a variable', '2{a}', 'Twice {a}'],
             ['no sign between two variables', '{a}+{a}{b}', 'Add {a} to {a} times {b}'],
             ['no sign before a parenthesis', '2({a}+1)', 'Twice the number after {a}'],
+            ['no sign after a parenthesis', '({a}+1){b}', 'The number after {a} times {b}'],
             ['a comma for the decimals', '{a}*0,5', 'Half of {a}'],
+            ['that comma in parentheses', '{a}*(0,5)', 'Half of {a}'],
+            ['that comma in parentheses inside a function', 'Math.max({a}*(0,5),2)', 'Half of {a}, or 2'],
+            ['that comma in a function of one number', 'Math.sqrt(0,25)*{a}', 'Half of {a}'],
+            ['that comma after the numbers of a function', 'Math.pow({a},0,5)', 'The square root of {a}'],
+            ['that comma after a function', '2*Math.sqrt({a}),5', 'With {a}'],
+            ['that comma after a function of its own', '(x=>2*x)({a}),5', 'With {a}'],
+            ['a comma at the end', '5,', 'What is 5?'],
+            // JavaScript takes that point as the one of the decimals.
+            ['a point after a number', '{a}.toFixed(1)', 'What is {a}?'],
             ['a parenthesis left open', '({a}+1)*(2', 'With {a}'],
             ['a function that does not exist', 'sqrt({a})', 'The square root of {a}'],
             ['a second answer that is not correct', '{a}|{a}*', 'With {a}'],
             ['an empty answer', '5|', 'What is 5?'],
         ])('refuses a formula with %s', (_case, formula, wording) => {
+            // A negative number would bring a sign with it: (1+1)-3
+            $('#eCQmin').val('-10');
+
             expect(validate(formula, wording)).toBe(false);
             expect(eXe.app.getLastAlert()).toMatch(/^The formula is not correct\./);
             expect($exeDevice.questions[0].formula).toBe('');
         });
+
+        // The activity could not ask them: 1/0, or the square root of -1.
+        it.each([
+            ['{a}/({a}-{a})', []],
+            ['Math.sqrt(-{a})', []],
+            ['{a}|Math.sqrt({a}-5)', ['1 - 4']],
+            ['1/{a}', ['0']],
+        ])('refuses %s when it has no solution with the numbers of %j', (formula, domains) => {
+            expect(validate(formula, 'With {a}', ...domains)).toBe(false);
+            expect(eXe.app.getLastAlert()).toBe('The formula has no solution with these numbers');
+            expect($exeDevice.questions[0].formula).toBe('');
+        });
+
+        it.each([
+            ['{a}/({a}-5)', ['5, 6']],
+            ['Math.sqrt({a}-1000)', ['1 - 1000']],
+            // The sign of a negative number may be the operator.
+            ['({a}){b}', ['5', '-3']],
+            ['{a}-{b}000', ['5', '-3']],
+        ])('accepts %s when it has one with some numbers of %j', (formula, domains) => {
+            expect(validate(formula, formula, ...domains)).toBe(true);
+        });
+
+        it.each([
+            ['!2 - 4', '1 - 5, !2 - 4'],
+            ['!0.1 - 0.3', '0 - 1.0, !0.1 - 0.3'],
+            ['!-5 - -3', '-9 - 9, !-5 - -3, !0'],
+            ['!1 - 9 # 2', '1 - 9, !1 - 9 # 2'],
+        ])('accepts %s to exclude a range', (_range, domain) => {
+            expect(validate('{a}', 'What is {a}?', domain)).toBe(true);
+            expect($exeDevice.questions[0].domains).toEqual([{ name: 'a', value: domain }]);
+        });
+
+        it.each(['!4 - 2', '5, 1 - !3', '5, !1 - !3', '1 - 5, !', '!3 - 1 # 1', '1 - 9 # !2', '1 - 3, !1 - 5', '!5', ''])(
+            'refuses the domain %j',
+            domain => {
+                expect(validate('{a}', 'What is {a}?', domain)).toBe(false);
+                expect(eXe.app.getLastAlert()).toBe('The domain of at least one variable is not correct');
+            }
+        );
+
+        // Otherwise the editor could accept what the activity cannot ask.
+        it.each(['drawProblem', 'replaceInFormula', 'getDomainNumbers', 'getRandomNo'])(
+            'works out the formula as the activity does: %s',
+            name => {
+                const activity = readFileSync(join(__dirname, '../export/mathproblems.js'), 'utf-8');
+
+                expect($exeDevice[name].toString().length).toBeGreaterThan(100);
+                expect(activity).toContain(`    ${name}: ${$exeDevice[name].toString()},\n`);
+            }
+        );
 
         it.each([
             ['#eCQmin', ''],
