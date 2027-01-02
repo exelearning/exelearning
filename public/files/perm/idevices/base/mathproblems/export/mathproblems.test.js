@@ -312,6 +312,112 @@ describe('mathproblems iDevice export', () => {
         });
     });
 
+    // Each question is followed by a wait that shows its solution. A second
+    // step during that wait, or a second wait, used to skip a question.
+    describe('going on to the next question', () => {
+        beforeEach(() => {
+            vi.useFakeTimers();
+            vi.spyOn($eXeMathProblems, 'uptateTime').mockImplementation(() => {});
+            vi.spyOn($eXeMathProblems, 'gameOver').mockImplementation(() => {});
+        });
+
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        /** Plays questions of five seconds that show their solution for three. */
+        function play(...solutions) {
+            $eXeMathProblems.options[0] = {
+                questions: solutions.map((solution, n) => ({
+                    solution,
+                    wording: `Question ${n + 1}`,
+                    textFeedBack: '',
+                    time: 5,
+                })),
+                showSolution: true,
+                timeShowSolution: 3,
+                itinerary: {},
+                scorm: {},
+                msgs: { msgSuccesses: '', msgFailures: '' },
+            };
+            document.body.innerHTML = $eXeMathProblems.createInterfaceMathP(0);
+            $eXeMathProblems.addEvents(0);
+            $eXeMathProblems.startGame(0);
+        }
+
+        function reply(answer) {
+            $('#mthpEdAnswer-0').val(answer);
+            $('#mathBtnReply-0').trigger('click');
+        }
+
+        const shown = () => $('#mthpMultimedia-0').text();
+
+        it('shows it after the solution', () => {
+            play('1', '2', '3');
+            reply('1');
+
+            vi.advanceTimersByTime(2999);
+            expect(shown()).toBe('Question 1');
+            vi.advanceTimersByTime(1);
+            expect(shown()).toBe('Question 2');
+        });
+
+        it('skips none when moving on while the solution is shown', () => {
+            play('1', '2', '3');
+            reply('1');
+
+            $('#mthpBtnMoveOn-0').trigger('click');
+            expect(shown()).toBe('Question 2');
+            vi.advanceTimersByTime(3000);
+            expect(shown()).toBe('Question 2');
+        });
+
+        it('ends the game once when moving on from the last solution', () => {
+            play('1');
+            reply('1');
+
+            $('#mthpBtnMoveOn-0').trigger('click');
+            vi.advanceTimersByTime(3000);
+
+            expect($eXeMathProblems.gameOver).toHaveBeenCalledTimes(1);
+        });
+
+        it('ends the game once when the time of the last answer runs out', () => {
+            play('1');
+            $('#mthpEdAnswer-0').val('1');
+
+            vi.advanceTimersByTime(5000 + 3000);
+
+            expect($eXeMathProblems.gameOver).toHaveBeenCalledTimes(1);
+        });
+
+        it.each([
+            ['the answer', '1', 1],
+            ['nothing', '', 0],
+            ['an unfinished answer', '1+', 0],
+        ])('skips none when the time runs out with %s written', (_case, answer, hits) => {
+            play('1', '2', '3');
+            $('#mthpEdAnswer-0').val(answer);
+
+            try {
+                vi.advanceTimersByTime(5000);
+            } catch (error) {
+                expect(error).toBeInstanceOf(SyntaxError);
+            }
+            expect($eXeMathProblems.options[0].hits).toBe(hits);
+            expect(shown()).toBe('Question 1');
+            vi.advanceTimersByTime(3000);
+            expect(shown()).toBe('Question 2');
+        });
+
+        it.each(['1.5|2.5', '1,5|2,5', '2,5|1.5'])('accepts two answers written as %s', answer => {
+            play('1.5|2.5', '2');
+            reply(answer);
+
+            expect($eXeMathProblems.options[0]).toMatchObject({ hits: 1, errors: 0 });
+        });
+    });
+
     // The editor never reloads the document between pages, and a game's ids
     // are numbered by position: the next page's first game takes the ids this
     // one had. The clock used to find that game by id and run it, counting

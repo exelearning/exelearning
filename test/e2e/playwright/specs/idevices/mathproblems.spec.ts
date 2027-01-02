@@ -209,3 +209,31 @@ test('Math problems applies the margin of error to a negative solution', async (
     await expect(page.locator('#mthpPHits-0')).toHaveText('2');
     await expect(page.locator('#mthpPErrors-0')).toHaveText('0');
 });
+
+test('Math problems asks every question, one at a time', async ({ authenticatedPage: page }) => {
+    const ideviceId = (await page.locator('#node-content .idevice_node.mathproblems').getAttribute('id'))!;
+    await writeProblem(page, 1, '1.5|2.5', 'First question');
+    await page.locator('#eCQTime').fill('5');
+    await writeProblem(page, 2, '2', 'Second question');
+    await writeProblem(page, 3, '3', 'Third question');
+    await writeProblem(page, 4, '4', 'Fourth question');
+    await saveAndCheckProblems(page, ideviceId, 4);
+    const question = page.locator('#mthpMultimedia-0');
+
+    // The time of the first one runs out with its answer written.
+    await page.locator('#mthpStartGame-0').click();
+    await expect(question).toContainText('First question');
+    await page.locator('#mthpEdAnswer-0').fill('1,5|2,5');
+    await expect(page.locator('#mthpPHits-0')).toHaveText('1', { timeout: 10000 });
+    await expect(question).toContainText('Second question');
+
+    // Moving on does not wait for the solution, which is shown for three seconds.
+    await page.locator('#mthpEdAnswer-0').fill('2');
+    await page.locator('#mathBtnReply-0').click();
+    await expect(page.locator('#mthpPHits-0')).toHaveText('2');
+    await page.locator('#mthpBtnMoveOn-0').click();
+    await expect(question).toContainText('Third question');
+    await page.waitForTimeout(3500);
+    await expect(question).toContainText('Third question');
+    await expect(page.locator('#mthpPErrors-0')).toHaveText('0');
+});

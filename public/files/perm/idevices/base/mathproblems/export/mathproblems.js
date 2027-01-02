@@ -663,7 +663,7 @@ var $eXeMathProblems = {
             return;
         }
 
-        answord = answord.replace(',', '.');
+        answord = answord.replace(/,/g, '.');
         let answords = answord.split('|');
         for (let j = 0; j < answords.length; j++) {
             let answer = eval(answords[j]) * 1.0;
@@ -691,12 +691,19 @@ var $eXeMathProblems = {
         let correct = $eXeMathProblems.validateAnswers(answord, instance);
         $eXeMathProblems.updateScore(correct, instance);
         mOptions.activeCounter = false;
-        let timeShowSolution = 1000;
-        if (mOptions.showSolution) {
-            timeShowSolution = mOptions.timeShowSolution * 1000;
-        }
+        $eXeMathProblems.waitForNextQuestion(instance);
+    },
 
-        setTimeout(function () {
+    // Shows the solution for a while and then the next question. There is only
+    // one wait at a time, and moving on ends it, or a question would be skipped.
+    waitForNextQuestion: function (instance) {
+        const mOptions = $eXeMathProblems.options[instance],
+            timeShowSolution = mOptions.showSolution
+                ? mOptions.timeShowSolution * 1000
+                : 1000;
+
+        clearTimeout(mOptions.nextQuestionTimer);
+        mOptions.nextQuestionTimer = setTimeout(function () {
             if (
                 mOptions.numberQuestions - mOptions.hits - mOptions.errors <=
                 0
@@ -984,23 +991,9 @@ var $eXeMathProblems = {
                 $eXeMathProblems.uptateTime(mOptions.counter, instance);
                 if (mOptions.counter <= 0) {
                     mOptions.activeCounter = false;
+                    // First, because an unfinished answer raises an error.
+                    $eXeMathProblems.waitForNextQuestion(instance);
                     $eXeMathProblems.answerQuestion(instance);
-                    let timeShowSolution = 1000;
-                    if (mOptions.showSolution) {
-                        timeShowSolution = mOptions.timeShowSolution * 1000;
-                    }
-                    setTimeout(function () {
-                        if (
-                            mOptions.numberQuestions -
-                                mOptions.hits -
-                                mOptions.errors <=
-                            0
-                        ) {
-                            $eXeMathProblems.gameOver(0, instance);
-                        } else {
-                            $eXeMathProblems.newQuestion(instance);
-                        }
-                    }, timeShowSolution);
                     return;
                 }
             }
@@ -1020,6 +1013,7 @@ var $eXeMathProblems = {
             ),
             $mthpPNumber = $('#mthpPNumber-' + instance);
 
+        clearTimeout(mOptions.nextQuestionTimer);
         $('#mthpEdAnswer-' + instance).val('');
 
         if (mActiveQuestion === null) {
